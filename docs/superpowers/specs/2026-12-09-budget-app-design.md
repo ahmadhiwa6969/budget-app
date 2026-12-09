@@ -114,6 +114,11 @@ The user chose **A**.
 10. **Web version**: same features in the browser (responsive layout; wider screens may show
     Plan and Accounts side by side).
 
+11. **Inbox semantics fixed now** (my call): transactions have `approved` and
+    `category_source` (manual/learned/captured). Unapproved captured transactions count in
+    account balances *and* in the plan under the guessed category; uncategorised ones sit in a
+    visible "Needs a category" bucket that reduces Ready to Assign until fixed.
+
 ### Stage 2 — automation
 - Android home-screen widgets: Quick add (Expense/Income/Move + recent repeat chips),
   Ready to Assign, Watching (pinned categories), Accounts & wallets with Move money.
