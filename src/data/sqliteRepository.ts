@@ -8,7 +8,7 @@ import { outbox, settings, tables } from './schema';
 // Driver-agnostic: works with better-sqlite3 (sync) and expo-sqlite (async). Every drizzle
 // call is awaited (drizzle query builders are thenable on both), and transactions use explicit
 // BEGIN/COMMIT/ROLLBACK because better-sqlite3's db.transaction() cannot take an async callback.
-type Db = BaseSQLiteDatabase<'sync' | 'async', any, any>;
+export type Db = BaseSQLiteDatabase<'sync' | 'async', any, any>;
 
 /** Per-database state: one lock, one listener set, one monotonic clock (shared by all repos on the db). */
 type DbState = {

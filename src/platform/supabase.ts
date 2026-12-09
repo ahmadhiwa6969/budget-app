@@ -60,6 +60,8 @@ export function createSupabaseClientFor(url: string, anonKey: string): SupabaseC
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: Platform.OS === 'web',
+      // PKCE: OAuth redirects carry a `code` that the app exchanges for a session (native and web).
+      flowType: 'pkce',
     },
   });
 }

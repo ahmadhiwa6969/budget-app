@@ -1,7 +1,9 @@
-import { View } from 'react-native';
+import { type Href, Redirect } from 'expo-router';
 
-import { theme } from '../src/ui/theme';
+import { routeFor, useSession } from '../src/features/session';
 
+/** `/` has no screen of its own: send the user wherever the session says. */
 export default function Index() {
-  return <View style={{ flex: 1, backgroundColor: theme.color.bg }} />;
+  const session = useSession();
+  return <Redirect href={routeFor(session, []) as Href} />;
 }

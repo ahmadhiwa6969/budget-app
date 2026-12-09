@@ -1,0 +1,214 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { createRateServices } from '../data/rateServices';
+import type { Repository, TableName } from '../data/repository';
+import { createServices, type Services } from '../data/services';
+import { createSqliteRepository, type Db, getSetting, setSetting } from '../data/sqliteRepository';
+import { createSupabaseRepository } from '../data/supabaseRepository';
+import { createSyncEngine, isNetworkError, supabaseRemote, type SyncStatus } from '../data/sync/syncEngine';
+import type { CurrencyCode } from '../domain/currency';
+import { computeBudget, type MonthView } from '../domain/budget';
+import { effectiveRate } from '../domain/rates';
+import type { Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
+import { type TipStore, TipStoreProvider } from '../ui/components';
+import { useSession, useSessionInternals } from './session';
+
+export type RepoFactory = (ctx: { budgetId: string; db: Db | null; client: SupabaseClient | null }) => Repository;
+
+/** SQLite on the device, Supabase on web. */
+export const defaultRepoFactory: RepoFactory = ({ budgetId, db, client }) => {
+  if (db) return createSqliteRepository(db, budgetId);
+  if (client) return createSupabaseRepository(client, budgetId);
+  throw new Error('No data store: neither a device database nor a Supabase client is available.');
+};
+
+type RateServices = ReturnType<typeof createRateServices>;
+type Loaded = { repo: Repository; services: Services; rateServices: RateServices };
+type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
+
+const IDLE_SYNC: SyncState = { enabled: false, status: 'idle', lastSyncedAt: null, syncNow: async () => undefined };
+
+const DataCtx = createContext<Loaded | null>(null);
+const SyncCtx = createContext<SyncState>(IDLE_SYNC);
+
+/** getRate for services: the effective rate from the latest rates rows, or a clear error. */
+function rateGetter(rates: { current: RateEntry[] }) {
+  return (c: CurrencyCode): number => {
+    const r = effectiveRate(c, rates.current);
+    if (r === null) throw new Error(`No exchange rate for ${c}. Set one in Settings → Rates.`);
+    return r;
+  };
+}
+
+/**
+ * Provides the repository, services, rate services, sync status and tip store for the
+ * signed-in budget. Children always render; data hooks need useDataReady() to be true.
+ */
+export function DataProvider({ children, repoFactory }: { children: React.ReactNode; repoFactory?: RepoFactory }) {
+  const { user, budgetId } = useSession();
+  const { native, db, client, bindSync } = useSessionInternals();
+  const factory = useRef(repoFactory ?? defaultRepoFactory).current;
+  const userId = user?.id ?? null;
+
+  const repo = useMemo(
+    () => (userId && budgetId ? factory({ budgetId, db, client }) : null),
+    [factory, userId, budgetId, db, client],
+  );
+
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  useEffect(() => {
+    setLoaded(null);
+    if (!repo) return;
+    let alive = true;
+    const rates = { current: [] as RateEntry[] };
+    const reloadRates = async () => {
+      const rows = await repo.list<RateEntry>('rates');
+      if (alive) rates.current = rows;
+    };
+    const rateServices = createRateServices(repo);
+
+    // Refresh live rates once per load. Revaluation needs the seeded system categories, so a
+    // brand-new budget waits until onboarding has seeded it. Self-throttled to hourly; being
+    // offline is expected and silent.
+    let refreshed = false;
+    const refreshWhenSeeded = async () => {
+      if (refreshed) return;
+      const fx = await repo.list<Category>('categories', { systemKey: 'fx_rate_change' });
+      if (!alive || refreshed || fx.length === 0) return;
+      refreshed = true;
+      await rateServices.refreshRates();
+    };
+    const refresh = () =>
+      refreshWhenSeeded().catch((e) => {
+        if (alive && !isNetworkError(e)) console.warn('Rate refresh failed:', e);
+      });
+
+    const unsub = repo.onChange((t) => {
+      if (t === 'rates') reloadRates().catch((e) => console.warn('Could not reload rates:', e));
+      if (t === 'categories' && !refreshed) refresh();
+    });
+    reloadRates()
+      .catch((e) => console.warn('Could not load rates:', e))
+      .then(() => {
+        if (!alive) return;
+        setLoaded({ repo, services: createServices(repo, rateGetter(rates)), rateServices });
+        refresh();
+      });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [repo]);
+
+  // Sync: device build only, when signed in to Supabase with a budget.
+  const [sync, setSync] = useState<SyncState>(IDLE_SYNC);
+  useEffect(() => {
+    if (!repo || !native || !db || !client || !budgetId) return;
+    const engine = createSyncEngine({ db, repo, remote: supabaseRemote(client, budgetId), budgetId, appState: AppState });
+    const syncNow = () => engine.syncNow();
+    const unbind = bindSync({ syncNow, stop: () => engine.stop() });
+    const unsub = engine.status$.subscribe((status) =>
+      setSync({ enabled: true, status, lastSyncedAt: engine.lastSyncedAt, syncNow }),
+    );
+    engine.start();
+    return () => {
+      unsub();
+      unbind();
+      engine.stop();
+      setSync(IDLE_SYNC);
+    };
+  }, [repo, native, db, client, budgetId, bindSync]);
+
+  const tipStore = useMemo(() => (db ? settingsTipStore(db) : webTipStore), [db]);
+
+  return (
+    <DataCtx.Provider value={loaded?.repo === repo ? loaded : null}>
+      <SyncCtx.Provider value={sync}>
+        <TipStoreProvider store={tipStore}>{children}</TipStoreProvider>
+      </SyncCtx.Provider>
+    </DataCtx.Provider>
+  );
+}
+
+function settingsTipStore(db: Db): TipStore {
+  return { get: (k) => getSetting(db, k), set: (k, v) => setSetting(db, k, v) };
+}
+
+const webTipStore: TipStore = {
+  async get(k) {
+    return typeof localStorage === 'undefined' ? null : localStorage.getItem(`budget:${k}`);
+  },
+  async set(k, v) {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(`budget:${k}`, v);
+  },
+};
+
+// ---------------------------------------------------------------- hooks
+
+function useLoaded(): Loaded {
+  const d = useContext(DataCtx);
+  if (!d) throw new Error('Budget data is not loaded yet (check useDataReady() first).');
+  return d;
+}
+
+/** True once the budget's repository, rates and services are available. */
+export function useDataReady(): boolean {
+  return useContext(DataCtx) !== null;
+}
+
+export function useRepo(): Repository {
+  return useLoaded().repo;
+}
+
+export function useServices(): Services {
+  return useLoaded().services;
+}
+
+export function useRateServices(): RateServices {
+  return useLoaded().rateServices;
+}
+
+export function useSyncStatus(): SyncState {
+  return useContext(SyncCtx);
+}
+
+const BUDGET_TABLES: TableName[] = ['categories', 'transactions', 'subtransactions', 'assignments'];
+
+/** The month's budget view; null while loading. Recomputes after writes (bursts coalesced). */
+export function useBudget(month: string): MonthView | null {
+  const repo = useRepo();
+  const [view, setView] = useState<MonthView | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let seq = 0;
+    let queued = false;
+    const load = async () => {
+      const mine = ++seq;
+      const [categories, transactions, subtransactions, assignments] = await Promise.all([
+        repo.list<Category>('categories'),
+        repo.list<Transaction>('transactions'),
+        repo.list<Subtransaction>('subtransactions'),
+        repo.list<Assignment>('assignments'),
+      ]);
+      if (alive && mine === seq) setView(computeBudget({ categories, transactions, subtransactions, assignments }, month));
+    };
+    const run = () => load().catch((e) => console.warn('Could not load the budget:', e));
+    const unsub = repo.onChange((t) => {
+      if (!BUDGET_TABLES.includes(t) || queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (alive) run();
+      });
+    });
+    run();
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [repo, month]);
+
+  return view?.month === month ? view : null;
+}

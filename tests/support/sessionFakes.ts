@@ -1,0 +1,69 @@
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { setSetting } from '../../src/data/sqliteRepository';
+
+type FakeUser = { id: string; email: string | null };
+
+/** Minimal stand-in for the parts of SupabaseClient the session uses. */
+export function fakeSupabase(opts: { user?: FakeUser | null; members?: { budget_id: string }[] } = {}) {
+  let listener: ((event: string, session: unknown) => void) | null = null;
+  const emit = (event: string, user: FakeUser | null) =>
+    listener?.(event, user ? { user, access_token: 't' } : null);
+  const client = {
+    auth: {
+      onAuthStateChange: jest.fn((cb: (event: string, session: unknown) => void) => {
+        listener = cb;
+        Promise.resolve().then(() => emit('INITIAL_SESSION', opts.user ?? null));
+        return { data: { subscription: { unsubscribe: jest.fn(() => (listener = null)) } } };
+      }),
+      signInWithPassword: jest.fn(async ({ email }: { email: string }) => {
+        const user = { id: `id-${email}`, email };
+        return { data: { user, session: { user } }, error: null };
+      }),
+      signOut: jest.fn(async () => {
+        emit('SIGNED_OUT', null);
+        return { error: null };
+      }),
+    },
+    from: jest.fn((_table: string) => ({
+      select: () => ({ limit: async () => ({ data: opts.members ?? [], error: null }) }),
+    })),
+    rpc: jest.fn(async () => ({ data: null, error: null })),
+  };
+  return client;
+}
+
+/** Device DB driver backed by in-memory better-sqlite3; `seed` settings go into every opened db. */
+export function testDeviceDb(seed: Record<string, string> = {}) {
+  const opened: any[] = [];
+  return {
+    opened,
+    open: jest.fn(async () => {
+      const db = drizzle(new Database(':memory:'));
+      migrate(db, { migrationsFolder: './drizzle' });
+      if (opened.length === 0) for (const [k, v] of Object.entries(seed)) await setSetting(db, k, v);
+      opened.push(db);
+      return db as any;
+    }),
+    destroy: jest.fn(async (_db: unknown) => {}),
+  };
+}
+
+/** A sync engine double with a controllable syncNow. */
+export function fakeSyncEngine() {
+  return {
+    syncNow: jest.fn(async () => ({ status: 'idle' as const, pushed: 0, pulled: 0 })),
+    start: jest.fn(),
+    stop: jest.fn(),
+    status$: {
+      subscribe(cb: (s: string) => void) {
+        cb('idle');
+        return () => {};
+      },
+    },
+    status: 'idle' as const,
+    lastError: null,
+    lastSyncedAt: null,
+  };
+}
