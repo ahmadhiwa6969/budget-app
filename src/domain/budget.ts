@@ -57,32 +57,35 @@ export function computeBudget(input: BudgetInput, month: string): MonthView {
   };
   const bump = (idx: Map<string, number>, m: string, v: number) => idx.set(m, (idx.get(m) ?? 0) + v);
 
+  const uncategorised = (m: string, iqd: number) => {
+    bump(needs, m, iqd);
+    bump(inflow, m, iqd);
+    touch(m);
+  };
+
   const line = (m: string, categoryId: string | null, iqd: number, kind: Transaction['kind']) => {
-    if (categoryId === null) {
-      if (kind === 'normal') {
-        bump(needs, m, iqd);
-        bump(inflow, m, iqd);
-        touch(m);
-      } else if (kind === 'adjustment' || kind === 'revaluation') {
-        bump(inflow, m, iqd);
-        touch(m);
-      }
-      return;
-    }
-    if (rtaCats.has(categoryId)) {
+    if (categoryId !== null && rtaCats.has(categoryId)) {
       bump(inflow, m, iqd);
       touch(m);
-    } else if (rowSet.has(categoryId)) {
+    } else if (categoryId !== null && rowSet.has(categoryId)) {
       add(activity, m, categoryId, iqd);
       touch(m);
+    } else if (categoryId === null && (kind === 'adjustment' || kind === 'revaluation')) {
+      bump(inflow, m, iqd);
+      touch(m);
+    } else {
+      // null category (normal) or deleted/unknown category: treat as uncategorised.
+      uncategorised(m, iqd);
     }
   };
 
   const liveParents = new Map<string, Transaction>();
+  const subSums = new Map<string, number>();
   for (const t of input.transactions) {
     if (t.deleted || t.kind === 'transfer') continue;
     if (t.kind === 'split') {
       liveParents.set(t.id, t);
+      subSums.set(t.id, 0);
       continue;
     }
     line(monthOf(t.date), t.categoryId, t.amountIqd, t.kind);
@@ -90,7 +93,13 @@ export function computeBudget(input: BudgetInput, month: string): MonthView {
   for (const s of input.subtransactions) {
     if (s.deleted) continue;
     const p = liveParents.get(s.transactionId);
-    if (p) line(monthOf(p.date), s.categoryId, s.amountIqd, 'normal');
+    if (!p) continue;
+    subSums.set(p.id, (subSums.get(p.id) ?? 0) + s.amountIqd);
+    line(monthOf(p.date), s.categoryId, s.amountIqd, 'normal');
+  }
+  for (const [id, p] of liveParents) {
+    const diff = p.amountIqd - (subSums.get(id) ?? 0);
+    if (diff !== 0) uncategorised(monthOf(p.date), diff);
   }
 
   let totalAssigned = 0;

@@ -123,3 +123,48 @@ test('lines after month do not affect that month', () => {
   expect(v.rows.groceries.activity).toBe(0);
   expect(v.readyToAssign).toBe(100);
 });
+
+describe('orphaned lines', () => {
+  const inc = tx({ cat: 'rta', date: '2026-12-01', iqd: 1000 });
+  test('line on a deleted category goes to needsCategory and RTA', () => {
+    const gone = cat('gone', null, { deleted: true });
+    const v = computeBudget({ ...empty, categories: [...empty.categories, gone], transactions: [inc, tx({ cat: 'gone', date: '2026-12-02', iqd: -300 })] }, '2026-12');
+    expect(v.needsCategory).toBe(-300);
+    expect(v.readyToAssign).toBe(700);
+    expect(v.rows.gone).toBeUndefined();
+  });
+  test('line on an unknown category id goes to needsCategory and RTA', () => {
+    const v = computeBudget({ ...empty, transactions: [inc, tx({ cat: 'nope', date: '2026-12-02', iqd: -300 })] }, '2026-12');
+    expect(v.needsCategory).toBe(-300);
+    expect(v.readyToAssign).toBe(700);
+  });
+  test('split parent with subs not summing to parent routes the difference to uncategorised', () => {
+    // parent -100,000, sub -60,000 -> groceries -60,000; diff -40,000 uncategorised; RTA = 200,000 - 40,000
+    const data = { ...empty,
+      transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 200000 }), tx({ cat: null, date: '2026-12-02', iqd: -100000, kind: 'split', id: 'p' })],
+      subtransactions: [sub('p', 'groceries', -60000)] };
+    const v = computeBudget(data, '2026-12');
+    expect(v.rows.groceries.activity).toBe(-60000);
+    expect(v.needsCategory).toBe(-40000);
+    expect(v.readyToAssign).toBe(160000);
+  });
+  test('split parent with a non-null categoryId is not double-counted', () => {
+    const data = { ...empty,
+      transactions: [tx({ cat: 'eatingOut', date: '2026-12-02', iqd: -100, kind: 'split', id: 'p' })],
+      subtransactions: [sub('p', 'groceries', -100)] };
+    const v = computeBudget(data, '2026-12');
+    expect(v.rows.groceries.activity).toBe(-100);
+    expect(v.rows.eatingOut.activity).toBe(0);
+    expect(v.needsCategory).toBe(0);
+  });
+  test('year boundary: Dec overspend shows at 2027-01', () => {
+    // income 100k Dec, assign 10k, spend 30k -> avail -20k. Jan RTA = 100k-10k-20k = 70k
+    const data = { ...empty,
+      transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 100000 }), tx({ cat: 'groceries', date: '2026-12-05', iqd: -30000 })],
+      assignments: [asg('groceries', '2026-12', 10000)] };
+    const v = computeBudget(data, '2027-01');
+    expect(v.overspentLastMonth).toBe(-20000);
+    expect(v.readyToAssign).toBe(70000);
+    expect(v.rows.groceries.carried).toBe(0);
+  });
+});
