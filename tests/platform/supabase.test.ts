@@ -35,7 +35,7 @@ describe('platform/supabase', () => {
     const big = 'x'.repeat(5000);
     await secureStoreAdapter.setItem('sb-auth-token', big);
     expect(await secureStoreAdapter.getItem('sb-auth-token')).toBe(big);
-    expect([...mockStore.values()].every((v) => v.length <= 2000)).toBe(true);
+    expect([...mockStore.values()].every((v) => v.length <= 1000)).toBe(true);
     await secureStoreAdapter.setItem('sb-auth-token', 'small');
     expect(await secureStoreAdapter.getItem('sb-auth-token')).toBe('small');
     expect(mockStore.size).toBe(2); // stale chunks removed

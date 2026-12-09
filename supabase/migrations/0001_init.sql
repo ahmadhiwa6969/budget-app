@@ -127,7 +127,7 @@ create table public.assignments (
   amount_iqd bigint not null
 );
 create unique index assignments_category_month_uq
-  on public.assignments (category_id, month) where not deleted;
+  on public.assignments (budget_id, category_id, month) where not deleted;
 
 create table public.transfer_shortcuts (
   id uuid primary key,
@@ -182,6 +182,15 @@ begin
   return new;
 end;
 $$;
+
+-- ---------------------------------------------------------------- privileges
+
+-- Hosted Supabase's default privileges grant ALL (incl. DELETE/TRUNCATE) on new public tables,
+-- sequences and functions to anon and authenticated. Start from nothing; the grants below are
+-- the complete client surface.
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+revoke all on all functions in schema public from public, anon, authenticated;
 
 -- ---------------------------------------------------------------- per-table setup
 
@@ -260,5 +269,6 @@ begin
 end;
 $$;
 
-revoke all on function public.create_budget(uuid, text) from public, anon;
+-- Created after the blanket revoke above, so strip the default grants again.
+revoke all on function public.create_budget(uuid, text) from public, anon, authenticated;
 grant execute on function public.create_budget(uuid, text) to authenticated;

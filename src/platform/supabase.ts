@@ -10,7 +10,7 @@ type AuthStorage = {
 
 // SecureStore values are limited to ~2 KB and a Supabase session is often larger, so values are
 // split into chunks: `<key>` holds the chunk count, `<key>.<i>` the chunks.
-const CHUNK = 2000;
+const CHUNK = 1000;
 
 export const secureStoreAdapter: AuthStorage = {
   async getItem(key) {

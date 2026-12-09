@@ -7,7 +7,8 @@ import { startPglite, type TestPg } from '../support/pglite';
 
 const MIGRATION = readFileSync(join(__dirname, '../../supabase/migrations/0001_init.sql'), 'utf8');
 
-// Minimal stand-in for what Supabase provides before migrations run.
+// Minimal stand-in for what Supabase provides before migrations run, including its default
+// privileges (ALL on new public tables/sequences/functions for anon and authenticated).
 const AUTH_STUB = `
   create schema auth;
   create table auth.users (id uuid primary key);
@@ -18,6 +19,9 @@ const AUTH_STUB = `
     if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
   end $$;
   grant usage on schema auth, public to authenticated, anon;
+  alter default privileges in schema public grant all on tables to anon, authenticated;
+  alter default privileges in schema public grant all on sequences to anon, authenticated;
+  alter default privileges in schema public grant all on functions to anon, authenticated;
 `;
 
 const ALICE = '01900000-0000-7000-8000-00000000000a';
@@ -34,12 +38,12 @@ async function as(user: string | null, role = 'authenticated') {
   await db.exec(`set role ${role}`);
 }
 
-async function insertAccount(updatedAt: string, name: string, id = ACC) {
+async function insertAccount(updatedAt: string, name: string, id = ACC, budget = B_ALICE) {
   await db.query(
     `insert into accounts (id, budget_id, updated_at, name, type, currency)
      values ($1, $2, $3, $4, 'cash', 'IQD')
      on conflict (id) do update set updated_at = excluded.updated_at, name = excluded.name`,
-    [id, B_ALICE, updatedAt, name],
+    [id, budget, updatedAt, name],
   );
 }
 
@@ -91,6 +95,63 @@ describe('supabase migration', () => {
     await expect(
       db.query('insert into budget_members (budget_id, user_id) values ($1, $2)', [B_ALICE, BOB]),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  test('a member cannot move a row into a budget they do not belong to', async () => {
+    await as(ALICE);
+    await insertAccount('2026-12-09T10:00:00.000Z', 'Cash');
+    await expect(
+      db.query(
+        `update accounts set budget_id = $1, updated_at = '2026-12-09T11:00:00.000Z' where id = $2`,
+        [B_BOB, ACC],
+      ),
+    ).rejects.toThrow(/row-level security/);
+    const r = await db.query<{ budget_id: string; name: string }>(
+      'select budget_id, name from accounts where id = $1',
+      [ACC],
+    );
+    expect(r.rows).toEqual([{ budget_id: B_ALICE, name: 'Cash' }]);
+  });
+
+  test('a cross-tenant upsert on a colliding id fails and leaves the row unchanged', async () => {
+    await as(ALICE);
+    await insertAccount('2026-12-09T10:00:00.000Z', 'Cash');
+    await as(BOB);
+    await expect(insertAccount('2026-12-09T12:00:00.000Z', 'Stolen', ACC, B_BOB)).rejects.toThrow(
+      /row-level security/,
+    );
+    await as(ALICE);
+    const after = await account();
+    expect(after.name).toBe('Cash');
+    expect(after.updated_at.toISOString()).toBe('2026-12-09T10:00:00.000Z');
+  });
+
+  test('client roles get only the explicit grants despite Supabase defaults', async () => {
+    const priv = async (role: string, table: string, p: string) =>
+      (
+        await db.query<{ ok: boolean }>('select has_table_privilege($1, $2, $3) as ok', [
+          role,
+          table,
+          p,
+        ])
+      ).rows[0].ok;
+    for (const p of ['SELECT', 'INSERT', 'UPDATE']) expect(await priv('authenticated', 'public.accounts', p)).toBe(true);
+    for (const p of ['DELETE', 'TRUNCATE']) expect(await priv('authenticated', 'public.accounts', p)).toBe(false);
+    for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+      expect(await priv('anon', 'public.accounts', p)).toBe(false);
+      expect(await priv('anon', 'public.budget_members', p)).toBe(false);
+    }
+    expect(await priv('authenticated', 'public.budget_members', 'SELECT')).toBe(true);
+    for (const p of ['INSERT', 'UPDATE', 'DELETE']) expect(await priv('authenticated', 'public.budget_members', p)).toBe(false);
+    const fn = async (role: string) =>
+      (
+        await db.query<{ ok: boolean }>(
+          `select has_function_privilege($1, 'public.create_budget(uuid, text)', 'execute') as ok`,
+          [role],
+        )
+      ).rows[0].ok;
+    expect(await fn('authenticated')).toBe(true);
+    expect(await fn('anon')).toBe(false);
   });
 
   test('lww_guard keeps newer row', async () => {
@@ -155,7 +216,7 @@ describe('supabase migration', () => {
 
     await as(ALICE);
     await insertAccount('2026-12-09T10:00:00.000Z', 'Cash');
-    await db.query('delete from accounts').catch(() => undefined);
+    await expect(db.query('delete from accounts')).rejects.toThrow(/permission denied/);
     await as(ALICE);
     expect((await account()).name).toBe('Cash');
   });
