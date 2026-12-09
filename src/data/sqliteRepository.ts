@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import type { Outbox } from '../domain/types';
@@ -169,12 +169,26 @@ export async function applyRemote(
   db: Db,
   table: TableName,
   rows: Record<string, any>[],
+  opts: {
+    /**
+     * Decides per row, inside the same transaction, against the current local row (incl.
+     * deleted; null if absent). Rows it rejects are skipped. Used by sync for last-write-wins
+     * without a read-then-write race against local edits.
+     */
+    accept?: (local: Record<string, any> | null, remote: Record<string, any>) => boolean;
+  } = {},
 ): Promise<void> {
   const d = db as any;
   const t: any = tables[table];
   const s = stateOf(db);
   await runTx(db, async (touched) => {
+    let wrote = false;
     for (const row of rows) {
+      if (opts.accept) {
+        const local = (await d.select().from(t).where(eq(t.id, row.id)).limit(1))[0] ?? null;
+        if (!opts.accept(local, row)) continue;
+      }
+      wrote = true;
       let values = row;
       if (table === 'assignments' && !row.deleted) {
         const clash = await d
@@ -206,7 +220,7 @@ export async function applyRemote(
       }
       await d.insert(t).values(values).onConflictDoUpdate({ target: t.id, set: values });
     }
-    if (rows.length) touched.add(table);
+    if (wrote) touched.add(table);
   });
 }
 
@@ -227,6 +241,17 @@ export function setSetting(db: Db, key: string, value: string): Promise<void> {
       .values({ key, value })
       .onConflictDoUpdate({ target: settings.key, set: { value } });
   });
+}
+
+/** Rows by id as stored locally, including soft-deleted ones (repo.get hides those). */
+export function readRows(
+  db: Db,
+  table: TableName,
+  ids: string[],
+): Promise<Record<string, any>[]> {
+  if (!ids.length) return Promise.resolve([]);
+  const t: any = tables[table];
+  return exclusive(db, async () => await (db as any).select().from(t).where(inArray(t.id, ids)));
 }
 
 export function readOutbox(db: Db, limit: number): Promise<Outbox[]> {

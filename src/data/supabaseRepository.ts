@@ -12,16 +12,16 @@ type Row = Record<string, any>;
 /** Server-only columns that are not part of the domain row types. */
 const SERVER_ONLY = new Set(['server_updated_at']);
 
-const toSnake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
-const toCamel = (k: string) => k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+export const toSnake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+export const toCamel = (k: string) => k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
-function toDb(row: Row): Row {
+export function toDb(row: Row): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(row)) if (v !== undefined) out[toSnake(k)] = v;
   return out;
 }
 
-function fromDb<T>(row: Row): T {
+export function fromDb<T>(row: Row): T {
   const out: Row = {};
   for (const [k, v] of Object.entries(row)) {
     if (SERVER_ONLY.has(k)) continue;
