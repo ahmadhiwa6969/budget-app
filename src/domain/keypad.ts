@@ -1,0 +1,41 @@
+import { CURRENCIES, CurrencyCode } from './currency';
+import { parseAmount } from './money';
+
+export type KeypadKey =
+  | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
+  | '000' | '.' | 'back';
+
+const MAX_INT_DIGITS = 12;
+
+function pushDigit(digits: string, d: string, decimals: number): string {
+  const dot = digits.indexOf('.');
+  if (dot >= 0) {
+    return digits.length - dot - 1 >= decimals ? digits : digits + d;
+  }
+  if (digits === '0') return d; // replace leading zero
+  if (digits.length >= MAX_INT_DIGITS) return digits;
+  return digits + d;
+}
+
+export function applyKey(digits: string, key: KeypadKey, currency: CurrencyCode): string {
+  const { decimals } = CURRENCIES[currency];
+  switch (key) {
+    case 'back':
+      return digits.slice(0, -1);
+    case '.':
+      if (decimals === 0 || digits.includes('.')) return digits;
+      return digits + (digits === '' ? '0.' : '.');
+    case '000': {
+      if (digits === '' || digits === '0') return digits;
+      let out = digits;
+      for (let i = 0; i < 3; i++) out = pushDigit(out, '0', decimals);
+      return out;
+    }
+    default:
+      return pushDigit(digits, key, decimals);
+  }
+}
+
+export function keypadToMinor(digits: string, currency: CurrencyCode): number {
+  return parseAmount(digits, currency) ?? 0;
+}

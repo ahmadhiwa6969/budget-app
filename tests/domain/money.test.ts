@@ -1,0 +1,27 @@
+import { formatMoney, parseAmount, toIqd, parseRate } from '../../src/domain/money';
+
+test('formats IQD and USD', () => {
+  expect(formatMoney(350000,'IQD')).toBe('350,000');
+  expect(formatMoney(-18000,'IQD')).toBe('−18,000');
+  expect(formatMoney(350000,'IQD',{withCode:true})).toBe('IQD 350,000');
+  expect(formatMoney(42000,'USD')).toBe('$420.00');
+});
+test('parses eastern digits', () => {
+  expect(parseAmount('٢٥٬٠٠٠','IQD')).toBe(25000);
+  expect(parseAmount('۲۵,۰۰۰','IQD')).toBe(25000);
+  expect(parseAmount('12.5','USD')).toBe(1250);
+  expect(parseAmount('١٢٫٥','USD')).toBe(1250);
+  expect(parseAmount('abc','IQD')).toBeNull();
+});
+test('handles 12-digit IQD and BigInt conversion', () => {
+  expect(formatMoney(250000000,'IQD')).toBe('250,000,000');
+  expect(toIqd(42000,'USD',1480000)).toBe(621600);
+  expect(toIqd(99999999999,'USD',1480000)).toBe(1479999999985); // 999,999,999.99 × 1480, half away from zero
+  expect(toIqd(-1,'USD',1500)).toBe(0); // −0.01 × 1.5 = −0.015 → rounds to −0, returned as 0
+  expect(toIqd(12500,'IQD',1000)).toBe(12500);
+});
+test('parseRate', () => {
+  expect(parseRate('1480')).toBe(1480000);
+  expect(parseRate('1478.5')).toBe(1478500);
+  expect(parseRate('0')).toBeNull();
+});
