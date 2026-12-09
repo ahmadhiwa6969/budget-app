@@ -1,0 +1,125 @@
+import { computeBudget } from '../../src/domain/budget';
+import type { Assignment, Category, Subtransaction, Transaction } from '../../src/domain/types';
+
+const base = { budgetId: 'b', updatedAt: '2026-01-01T00:00:00.000Z', deleted: false };
+const cat = (id: string, systemKey: Category['systemKey'] = null, extra: Partial<Category> = {}): Category => ({
+  ...base, id, groupId: 'g', name: id, sort: 0, hidden: false, icon: null, color: null, systemKey, target: null, ...extra,
+});
+let n = 0;
+const tx = (o: { cat: string | null; date: string; iqd: number; kind?: Transaction['kind']; deleted?: boolean; id?: string }): Transaction => ({
+  ...base, id: o.id ?? `t${n++}`, accountId: 'a', date: o.date, time: null, amount: o.iqd, amountIqd: o.iqd, rateMilli: 1000,
+  payeeId: null, categoryId: o.cat, name: null, kind: o.kind ?? 'normal', transferPeerId: null, transferAccountId: null,
+  cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, deleted: o.deleted ?? false,
+});
+const sub = (txId: string, c: string, iqd: number, deleted = false): Subtransaction => ({
+  ...base, id: `s${n++}`, transactionId: txId, categoryId: c, amount: iqd, amountIqd: iqd, name: null, deleted,
+});
+const asg = (c: string, month: string, iqd: number): Assignment => ({ ...base, id: `a${n++}`, categoryId: c, month, amountIqd: iqd });
+
+const rta = cat('rta', 'rta');
+const groceries = cat('groceries');
+const eatingOut = cat('eatingOut');
+const empty = { categories: [rta, groceries, eatingOut], transactions: [], subtransactions: [], assignments: [] };
+
+test('income, assignment, spending in one month', () => {
+  const v = computeBudget({ categories: [rta, groceries], transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 1000000 }), tx({ cat: 'groceries', date: '2026-12-05', iqd: -147500 })], subtransactions: [], assignments: [asg('groceries', '2026-12', 330000)] }, '2026-12');
+  expect(v.readyToAssign).toBe(670000);
+  expect(v.rows.groceries).toEqual({ assigned: 330000, activity: -147500, available: 182500, carried: 0 });
+  expect(v.rows.rta).toBeUndefined();
+});
+
+test('positive available carries; overspending hits next month RTA', () => {
+  // Nov: income 100k; assign groceries 40k, eatingOut 50k; spend groceries 20k, eatingOut 68k.
+  // Nov available: groceries 20k, eatingOut -18k. RTA(Nov)=100k-90k-0=10k.
+  // Dec: no data. RTA(Dec)=100k-90k+(-18k)=-8k. groceries carried 20k, eatingOut carried 0.
+  const data = { ...empty,
+    transactions: [tx({ cat: 'rta', date: '2026-11-01', iqd: 100000 }), tx({ cat: 'groceries', date: '2026-11-03', iqd: -20000 }), tx({ cat: 'eatingOut', date: '2026-11-04', iqd: -68000 })],
+    assignments: [asg('groceries', '2026-11', 40000), asg('eatingOut', '2026-11', 50000)] };
+  expect(computeBudget(data, '2026-11').readyToAssign).toBe(10000);
+  const v = computeBudget(data, '2026-12');
+  expect(v.rows.eatingOut.carried).toBe(0);
+  expect(v.rows.eatingOut.available).toBe(0);
+  expect(v.rows.groceries.carried).toBe(20000);
+  expect(v.rows.groceries.available).toBe(20000);
+  expect(v.overspentLastMonth).toBe(-18000);
+  expect(v.readyToAssign).toBe(-8000);
+});
+
+test('future assignment reduces current RTA but not available', () => {
+  // income 500k Dec, assign 100k in 2027-01 -> RTA(Dec)=500k-100k=400k
+  const data = { ...empty, transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 500000 })], assignments: [asg('groceries', '2027-01', 100000)] };
+  const v = computeBudget(data, '2026-12');
+  expect(v.readyToAssign).toBe(400000);
+  expect(v.rows.groceries).toEqual({ assigned: 0, activity: 0, available: 0, carried: 0 });
+});
+
+test('split lines hit each category; transfers ignored', () => {
+  const parent = tx({ cat: null, date: '2026-12-02', iqd: -9000, kind: 'split', id: 'p' });
+  const data = { ...empty,
+    transactions: [parent, tx({ cat: 'groceries', date: '2026-12-02', iqd: -1, kind: 'transfer' }), tx({ cat: 'rta', date: '2026-12-01', iqd: 20000 })],
+    subtransactions: [sub('p', 'groceries', -6000), sub('p', 'eatingOut', -3000), sub('p', 'eatingOut', -500, true)],
+  };
+  const v = computeBudget(data, '2026-12');
+  expect(v.rows.groceries.activity).toBe(-6000);
+  expect(v.rows.eatingOut.activity).toBe(-3000);
+  expect(v.needsCategory).toBe(0);
+  expect(v.readyToAssign).toBe(20000);
+});
+
+test('subtransactions of a deleted parent and deleted transactions are ignored', () => {
+  const p = tx({ cat: null, date: '2026-12-02', iqd: -9000, kind: 'split', id: 'p', deleted: true });
+  const v = computeBudget({ ...empty, transactions: [p, tx({ cat: 'groceries', date: '2026-12-03', iqd: -5, deleted: true })], subtransactions: [sub('p', 'groceries', -9000)] }, '2026-12');
+  expect(v.rows.groceries.activity).toBe(0);
+});
+
+test('uncategorised outflow reduces RTA and shows in needsCategory', () => {
+  const v = computeBudget({ ...empty, transactions: [tx({ cat: null, date: '2026-12-02', iqd: -5000 })] }, '2026-12');
+  expect(v.needsCategory).toBe(-5000);
+  expect(v.readyToAssign).toBe(-5000);
+});
+
+test('adjustment/revaluation with null category and fx_rate_change count as RTA inflow', () => {
+  const fx = cat('fx', 'fx_rate_change');
+  const v = computeBudget({ ...empty, categories: [...empty.categories, fx], transactions: [
+    tx({ cat: null, date: '2026-12-01', iqd: 3000, kind: 'adjustment' }),
+    tx({ cat: null, date: '2026-12-01', iqd: -1000, kind: 'revaluation' }),
+    tx({ cat: 'fx', date: '2026-12-01', iqd: 500 }),
+  ] }, '2026-12');
+  expect(v.readyToAssign).toBe(2500);
+  expect(v.needsCategory).toBe(0);
+  expect(v.rows.fx).toBeUndefined();
+});
+
+test('back-dated edit ripples forward', () => {
+  // Oct: income 100k, assign 50k, spend 10k -> avail 40k. Dec avail carries 40k.
+  const mk = (spend: number) => ({ ...empty,
+    transactions: [tx({ cat: 'rta', date: '2026-10-01', iqd: 100000 }), tx({ cat: 'groceries', date: '2026-10-05', iqd: spend })],
+    assignments: [asg('groceries', '2026-10', 50000)] });
+  const a = computeBudget(mk(-10000), '2026-12');
+  const b = computeBudget(mk(-30000), '2026-12');
+  expect(a.rows.groceries.available).toBe(40000);
+  expect(b.rows.groceries.available).toBe(20000);
+  expect(a.readyToAssign).toBe(50000);
+  expect(b.readyToAssign).toBe(50000); // not overspent, so RTA unchanged
+  // overspend case: spend 70k -> avail -20k in Oct; Dec RTA = 50k - 20k
+  const c = computeBudget(mk(-70000), '2026-12');
+  expect(c.rows.groceries.available).toBe(0);
+  expect(c.readyToAssign).toBe(30000);
+});
+
+test('hidden and bank_fees categories appear in rows; month before data gives zeros', () => {
+  const hid = cat('old', null, { hidden: true });
+  const fees = cat('fees', 'bank_fees');
+  const data = { ...empty, categories: [...empty.categories, hid, fees], transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 100 })] };
+  const v = computeBudget(data, '2026-12');
+  expect(Object.keys(v.rows).sort()).toEqual(['eatingOut', 'fees', 'groceries', 'old']);
+  const z = computeBudget({ ...data, assignments: [asg('groceries', '2027-01', 5)] }, '2026-06');
+  expect(z.readyToAssign).toBe(0);
+  expect(z.rows.groceries).toEqual({ assigned: 0, activity: 0, available: 0, carried: 0 });
+});
+
+test('lines after month do not affect that month', () => {
+  const v = computeBudget({ ...empty, transactions: [tx({ cat: 'rta', date: '2026-11-01', iqd: 100 }), tx({ cat: 'groceries', date: '2027-02-01', iqd: -50 })] }, '2026-12');
+  expect(v.rows.groceries.activity).toBe(0);
+  expect(v.readyToAssign).toBe(100);
+});

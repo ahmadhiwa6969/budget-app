@@ -1,0 +1,136 @@
+import type { Assignment, Category, Subtransaction, Transaction } from './types';
+
+export type BudgetInput = {
+  categories: Category[];
+  transactions: Transaction[];
+  subtransactions: Subtransaction[];
+  assignments: Assignment[];
+};
+
+export type CategoryMonth = { assigned: number; activity: number; available: number; carried: number };
+
+export type MonthView = {
+  month: string;
+  readyToAssign: number;
+  needsCategory: number;
+  overspentLastMonth: number;
+  rows: Record<string, CategoryMonth>;
+};
+
+const monthOf = (date: string) => date.slice(0, 7);
+
+function nextMonth(m: string): string {
+  const y = Number(m.slice(0, 4));
+  const mo = Number(m.slice(5, 7));
+  return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+}
+
+function prevMonth(m: string): string {
+  const y = Number(m.slice(0, 4));
+  const mo = Number(m.slice(5, 7));
+  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+}
+
+export function computeBudget(input: BudgetInput, month: string): MonthView {
+  const rowCats: string[] = [];
+  const rtaCats = new Set<string>();
+  for (const c of input.categories) {
+    if (c.deleted) continue;
+    if (c.systemKey === 'rta' || c.systemKey === 'fx_rate_change') rtaCats.add(c.id);
+    else rowCats.push(c.id);
+  }
+  const rowSet = new Set(rowCats);
+
+  // Per-month indexes.
+  const activity = new Map<string, Map<string, number>>(); // month -> cat -> sum
+  const assigned = new Map<string, Map<string, number>>();
+  const inflow = new Map<string, number>();
+  const needs = new Map<string, number>();
+  const first: { m: string | null } = { m: null };
+  const touch = (m: string) => {
+    if (first.m === null || m < first.m) first.m = m;
+  };
+  const add = (idx: Map<string, Map<string, number>>, m: string, c: string, v: number) => {
+    let inner = idx.get(m);
+    if (!inner) idx.set(m, (inner = new Map()));
+    inner.set(c, (inner.get(c) ?? 0) + v);
+  };
+  const bump = (idx: Map<string, number>, m: string, v: number) => idx.set(m, (idx.get(m) ?? 0) + v);
+
+  const line = (m: string, categoryId: string | null, iqd: number, kind: Transaction['kind']) => {
+    if (categoryId === null) {
+      if (kind === 'normal') {
+        bump(needs, m, iqd);
+        bump(inflow, m, iqd);
+        touch(m);
+      } else if (kind === 'adjustment' || kind === 'revaluation') {
+        bump(inflow, m, iqd);
+        touch(m);
+      }
+      return;
+    }
+    if (rtaCats.has(categoryId)) {
+      bump(inflow, m, iqd);
+      touch(m);
+    } else if (rowSet.has(categoryId)) {
+      add(activity, m, categoryId, iqd);
+      touch(m);
+    }
+  };
+
+  const liveParents = new Map<string, Transaction>();
+  for (const t of input.transactions) {
+    if (t.deleted || t.kind === 'transfer') continue;
+    if (t.kind === 'split') {
+      liveParents.set(t.id, t);
+      continue;
+    }
+    line(monthOf(t.date), t.categoryId, t.amountIqd, t.kind);
+  }
+  for (const s of input.subtransactions) {
+    if (s.deleted) continue;
+    const p = liveParents.get(s.transactionId);
+    if (p) line(monthOf(p.date), s.categoryId, s.amountIqd, 'normal');
+  }
+
+  let totalAssigned = 0;
+  for (const a of input.assignments) {
+    if (a.deleted || !rowSet.has(a.categoryId)) continue;
+    add(assigned, a.month, a.categoryId, a.amountIqd);
+    totalAssigned += a.amountIqd;
+    touch(a.month);
+  }
+
+  const rows: Record<string, CategoryMonth> = {};
+  for (const id of rowCats) rows[id] = { assigned: 0, activity: 0, available: 0, carried: 0 };
+
+  const result: MonthView = { month, readyToAssign: 0, needsCategory: 0, overspentLastMonth: 0, rows };
+  const earliest = first.m;
+  if (earliest === null || month < earliest) return result;
+
+  const prevAvail = new Map<string, number>();
+  let inflowSum = 0;
+  let overspentBefore = 0; // Σ_{k<m} Σ_c min(available,0)
+  const lastMonth = prevMonth(month);
+
+  for (let m: string = earliest; m <= month; m = nextMonth(m)) {
+    inflowSum += inflow.get(m) ?? 0;
+    const isTarget = m === month;
+    let overspent = 0;
+    for (const id of rowCats) {
+      const carried = Math.max(prevAvail.get(id) ?? 0, 0);
+      const a = assigned.get(m)?.get(id) ?? 0;
+      const act = activity.get(m)?.get(id) ?? 0;
+      const available = carried + a + act;
+      prevAvail.set(id, available);
+      if (available < 0) overspent += available;
+      if (isTarget) rows[id] = { assigned: a, activity: act, available, carried };
+    }
+    if (m === lastMonth) result.overspentLastMonth = overspent;
+    if (!isTarget) overspentBefore += overspent;
+  }
+
+  result.needsCategory = needs.get(month) ?? 0;
+  result.readyToAssign = inflowSum - totalAssigned + overspentBefore;
+  return result;
+}
