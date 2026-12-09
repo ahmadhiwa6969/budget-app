@@ -1,0 +1,301 @@
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { createSqliteRepository } from '../../src/data/sqliteRepository';
+import { createServices } from '../../src/data/services';
+import type { CurrencyCode } from '../../src/domain/currency';
+import type {
+  Account,
+  Assignment,
+  Budget,
+  Category,
+  CategoryGroup,
+  Payee,
+  Subtransaction,
+  Transaction,
+} from '../../src/domain/types';
+
+const RATES: Partial<Record<CurrencyCode, number>> = { IQD: 1000, USD: 1_310_000 };
+function setup(rates = RATES) {
+  const db = drizzle(new Database(':memory:'));
+  migrate(db, { migrationsFolder: './drizzle' });
+  const repo = createSqliteRepository(db, 'b1');
+  const svc = createServices(repo, (c) => rates[c] as number);
+  return { repo, svc };
+}
+async function seeded(rates = RATES) {
+  const ctx = setup(rates);
+  await ctx.svc.seedBudget('Home', ['Groceries', 'Fuel', 'Rent']);
+  const cats = await ctx.repo.list<Category>('categories');
+  const byName = (n: string) => cats.find((c) => c.name === n)!.id;
+  return { ...ctx, cats, byName };
+}
+const balance = async (repo: any, accountId: string) =>
+  (await repo.list('transactions', { accountId })).reduce((s: number, t: Transaction) => s + t.amount, 0);
+const D = '2026-12-09';
+
+describe('seedBudget', () => {
+  test('creates budget, selected groups/categories, Money owed and System', async () => {
+    const { repo } = await seeded();
+    const budgets = await repo.list<Budget>('budgets');
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0]).toMatchObject({ name: 'Home', baseCurrency: 'IQD' });
+    const groups = (await repo.list<CategoryGroup>('category_groups')).sort((a, b) => a.sort - b.sort);
+    expect(groups.map((g) => [g.name, g.hidden])).toEqual([
+      ['Bills', false],
+      ['Everyday', false],
+      ['Money owed', false],
+      ['System', true],
+    ]);
+    const cats = await repo.list<Category>('categories');
+    const inGroup = (name: string) =>
+      cats
+        .filter((c) => c.groupId === groups.find((g) => g.name === name)!.id)
+        .sort((a, b) => a.sort - b.sort)
+        .map((c) => [c.name, c.systemKey, c.hidden]);
+    expect(inGroup('Bills')).toEqual([['Rent', null, false]]);
+    expect(inGroup('Everyday')).toEqual([
+      ['Groceries', null, false],
+      ['Fuel', null, false],
+    ]);
+    expect(inGroup('Money owed')).toEqual([]);
+    expect(inGroup('System')).toEqual([
+      ['Inflow: Ready to Assign', 'rta', true],
+      ['Bank fees', 'bank_fees', false],
+      ['Rate change', 'fx_rate_change', true],
+    ]);
+    // sort follows list order
+    const everyday = cats.filter((c) => c.name === 'Groceries' || c.name === 'Fuel');
+    expect(everyday.find((c) => c.name === 'Groceries')!.sort).toBeLessThan(everyday.find((c) => c.name === 'Fuel')!.sort);
+  });
+
+  test('unknown starter name throws', async () => {
+    const { svc } = setup();
+    await expect(svc.seedBudget('Home', ['Nope'])).rejects.toThrow(/Unknown starter/);
+  });
+});
+
+describe('transactions', () => {
+  test('addTransaction defaults: uncategorised, approved, uncleared, rate from getRate', async () => {
+    const { svc } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: usd.id, date: D, amount: -1000 });
+    expect(t).toMatchObject({ categoryId: null, kind: 'normal', approved: true, cleared: 'uncleared', rateMilli: 1_310_000, amountIqd: -13100, time: null, payeeId: null });
+  });
+
+  test('payee learns default category', async () => {
+    const { repo, svc, byName } = await seeded();
+    const acct = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const t1 = await svc.addTransaction({ accountId: acct.id, date: D, amount: -5000, payeeName: 'Carrefour' });
+    expect(t1.payeeId).not.toBeNull();
+    let payees = await repo.list<Payee>('payees');
+    expect(payees).toHaveLength(1);
+    expect(payees[0].defaultCategoryId).toBeNull();
+    const t2 = await svc.addTransaction({ accountId: acct.id, date: D, amount: -7000, payeeName: '  carrefour ', categoryId: byName('Groceries') });
+    expect(t2.payeeId).toBe(t1.payeeId);
+    expect(t2.categorySource).toBe('manual');
+    payees = await repo.list<Payee>('payees');
+    expect(payees).toHaveLength(1);
+    expect(payees[0].defaultCategoryId).toBe(byName('Groceries'));
+  });
+
+  test('split: subs sum to parent; last sub absorbs IQD rounding', async () => {
+    const { repo, svc, byName } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    // 1,310 IQD/USD: $0.05 -> 65.5 -> 66 each; 3 × 66 = 198, parent $0.15 -> 196.5 -> 197
+    const t = await svc.addTransaction({
+      accountId: usd.id,
+      date: D,
+      amount: -15,
+      splits: [
+        { categoryId: byName('Groceries'), amount: -5 },
+        { categoryId: byName('Fuel'), amount: -5 },
+        { categoryId: byName('Rent'), amount: -5, name: 'x' },
+      ],
+    });
+    expect(t).toMatchObject({ kind: 'split', categoryId: null, amountIqd: -197 });
+    const subs = await repo.list<Subtransaction>('subtransactions', { transactionId: t.id });
+    expect(subs).toHaveLength(3);
+    expect(subs.reduce((s, x) => s + x.amountIqd, 0)).toBe(-197);
+    expect(subs.reduce((s, x) => s + x.amount, 0)).toBe(-15);
+  });
+
+  test('split amounts must equal parent', async () => {
+    const { svc, byName } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await expect(
+      svc.addTransaction({ accountId: a.id, date: D, amount: -100, splits: [{ categoryId: byName('Fuel'), amount: -90 }] }),
+    ).rejects.toThrow(/split/i);
+  });
+
+  test('validation: date format, integer amount, rate', async () => {
+    const { svc } = await seeded({ IQD: 1000, USD: 0 });
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await expect(svc.addTransaction({ accountId: a.id, date: '09/12/2026', amount: -1 })).rejects.toThrow(/date/);
+    await expect(svc.addTransaction({ accountId: a.id, date: D, amount: 1.5 })).rejects.toThrow(/amount/);
+    await expect(svc.addTransaction({ accountId: a.id, date: D, amount: 1, rateMilli: -1 })).rejects.toThrow(/rate/);
+    await expect(svc.createAccount({ name: 'U', type: 'cash', currency: 'USD', startingBalance: 100 })).rejects.toThrow(/rate/);
+  });
+
+  test('updateTransaction recomputes amountIqd and refuses reconciled unless forced', async () => {
+    const { svc } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: usd.id, date: D, amount: -1000 });
+    const u1 = await svc.updateTransaction(t.id, { amount: -2000 });
+    expect(u1.amountIqd).toBe(-26200);
+    const u2 = await svc.updateTransaction(t.id, { rateMilli: 1_500_000, cleared: 'reconciled' });
+    expect(u2.amountIqd).toBe(-30000);
+    await expect(svc.updateTransaction(t.id, { name: 'x' })).rejects.toThrow(/reconciled/);
+    const u3 = await svc.updateTransaction(t.id, { name: 'x', force: true });
+    expect(u3.name).toBe('x');
+  });
+
+  test('deleting one transfer side deletes peer', async () => {
+    const { repo, svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const b = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const rows = await svc.addTransfer({ fromAccountId: a.id, toAccountId: b.id, amount: 1000, date: D });
+    await svc.deleteTransaction(rows[1].id);
+    expect(await repo.list<Transaction>('transactions')).toEqual([]);
+  });
+});
+
+describe('transfers', () => {
+  test('fee creates bank_fees expense', async () => {
+    const { repo, svc, byName } = await seeded();
+    const card = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await svc.addTransfer({ fromAccountId: card.id, toAccountId: cash.id, amount: 250000, fee: 2000, date: D, name: 'ATM' });
+    expect(await balance(repo, card.id)).toBe(-252000);
+    expect(await balance(repo, cash.id)).toBe(250000);
+    const fee = (await repo.list<Transaction>('transactions', { kind: 'normal' }))[0];
+    expect(fee).toMatchObject({ categoryId: byName('Bank fees'), amountIqd: -2000, name: 'Transfer fee' });
+  });
+
+  test('USD→IQD exchange uses actual rate', async () => {
+    const { repo, svc } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const iqd = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await svc.addTransfer({ fromAccountId: usd.id, toAccountId: iqd.id, amount: 10000, receivedAmount: 148000, date: D });
+    const rows = await repo.list<Transaction>('transactions', { kind: 'transfer' });
+    const f = rows.find((r) => r.accountId === usd.id)!;
+    const t = rows.find((r) => r.accountId === iqd.id)!;
+    expect([f.rateMilli, f.amountIqd]).toEqual([1_480_000, -148000]);
+    expect([t.rateMilli, t.amountIqd]).toEqual([1000, 148000]);
+  });
+
+  test('transfer to same account throws; zero or negative rate throws', async () => {
+    const { svc } = await seeded({ IQD: 1000, USD: -1 });
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await expect(svc.addTransfer({ fromAccountId: a.id, toAccountId: a.id, amount: 1, date: D })).rejects.toThrow(/same account/);
+    const u = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const v = await svc.createAccount({ name: 'Dollars 2', type: 'cash', currency: 'USD', startingBalance: 0 });
+    await expect(svc.addTransfer({ fromAccountId: u.id, toAccountId: v.id, amount: 1, date: D })).rejects.toThrow(/rate/);
+    await expect(svc.addTransaction({ accountId: u.id, date: D, amount: 1 })).rejects.toThrow(/rate/);
+  });
+
+  test('shortcuts save and list', async () => {
+    const { svc } = await seeded();
+    const s = await svc.saveShortcut({ name: 'ATM', fromAccountId: 'a', toAccountId: 'b', amount: 250000, fee: 2000 });
+    expect(await svc.listShortcuts()).toEqual([s]);
+  });
+});
+
+describe('assignments', () => {
+  test('assign sets value; moveMoney keeps total assigned constant', async () => {
+    const { repo, svc, byName } = await seeded();
+    await svc.assign(byName('Groceries'), '2026-12', 300000);
+    await svc.assign(byName('Groceries'), '2026-12', 200000);
+    await svc.assign(byName('Fuel'), '2026-12', 50000);
+    const total = async () => (await repo.list<Assignment>('assignments')).reduce((s, a) => s + a.amountIqd, 0);
+    expect(await total()).toBe(250000);
+    await svc.moveMoney(byName('Groceries'), byName('Fuel'), '2026-12', 70000);
+    await svc.moveMoney(byName('Groceries'), byName('Rent'), '2026-12', 10000);
+    expect(await total()).toBe(250000);
+    const get = async (n: string) => (await repo.list<Assignment>('assignments', { categoryId: byName(n) }))[0].amountIqd;
+    expect([await get('Groceries'), await get('Fuel'), await get('Rent')]).toEqual([120000, 120000, 10000]);
+  });
+});
+
+describe('categories', () => {
+  test('deleteCategory requires replacement', async () => {
+    const { repo, svc, byName } = await seeded();
+    const g = byName('Groceries');
+    const f = byName('Fuel');
+    await expect(svc.deleteCategory(g, undefined as any)).rejects.toThrow(/replacement/);
+    await expect(svc.deleteCategory(g, g)).rejects.toThrow(/replacement/);
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: a.id, date: D, amount: -100, categoryId: g, payeeName: 'Shop' });
+    const s = await svc.addTransaction({ accountId: a.id, date: D, amount: -100, splits: [{ categoryId: g, amount: -60 }, { categoryId: f, amount: -40 }] });
+    await svc.assign(g, '2026-11', 1000);
+    await svc.assign(g, '2026-12', 2000);
+    await svc.assign(f, '2026-12', 500);
+    await svc.deleteCategory(g, f);
+    expect(await repo.get<Category>('categories', g)).toBeNull();
+    expect((await repo.get<Transaction>('transactions', t.id))!.categoryId).toBe(f);
+    const subs = await repo.list<Subtransaction>('subtransactions', { transactionId: s.id });
+    expect(subs.every((x) => x.categoryId === f)).toBe(true);
+    const asg = (await repo.list<Assignment>('assignments')).map((x) => [x.categoryId, x.month, x.amountIqd]).sort();
+    expect(asg).toEqual([
+      [f, '2026-11', 1000],
+      [f, '2026-12', 2500],
+    ]);
+    expect((await repo.list<Payee>('payees'))[0].defaultCategoryId).toBe(f);
+  });
+
+  test('mergeCategories moves everything to target; system categories cannot be deleted', async () => {
+    const { repo, svc, byName } = await seeded();
+    await svc.assign(byName('Rent'), '2026-12', 7);
+    await svc.mergeCategories(byName('Rent'), byName('Fuel'));
+    expect(await repo.get('categories', byName('Rent'))).toBeNull();
+    expect((await repo.list<Assignment>('assignments'))[0]).toMatchObject({ categoryId: byName('Fuel'), amountIqd: 7 });
+    await expect(svc.deleteCategory(byName('Bank fees'), byName('Fuel'))).rejects.toThrow(/system/);
+  });
+
+  test('create, update, hide, reorder', async () => {
+    const { repo, svc, byName } = await seeded();
+    const groups = await repo.list<CategoryGroup>('category_groups');
+    const bills = groups.find((g) => g.name === 'Bills')!;
+    const c = await svc.createCategory({ groupId: bills.id, name: 'Gym' });
+    expect(c).toMatchObject({ name: 'Gym', hidden: false, systemKey: null, sort: 1 });
+    expect((await svc.updateCategory(c.id, { name: 'Gym & sport' })).name).toBe('Gym & sport');
+    expect((await svc.hideCategory(c.id)).hidden).toBe(true);
+    await svc.reorder('categories', [c.id, byName('Rent')]);
+    expect((await repo.get<Category>('categories', c.id))!.sort).toBe(0);
+    expect((await repo.get<Category>('categories', byName('Rent')))!.sort).toBe(1);
+    const grp = await svc.createGroup('Kids');
+    expect(grp).toMatchObject({ name: 'Kids', hidden: false });
+  });
+});
+
+describe('accounts', () => {
+  test('starting balance is RTA adjustment', async () => {
+    const { repo, svc, byName } = await seeded();
+    const a = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 50000 });
+    expect(a).toMatchObject({ name: 'Dollars', currency: 'USD', closed: false });
+    const [t] = await repo.list<Transaction>('transactions', { accountId: a.id });
+    expect(t).toMatchObject({
+      kind: 'adjustment',
+      categoryId: byName('Inflow: Ready to Assign'),
+      name: 'Starting balance',
+      cleared: 'cleared',
+      amount: 50000,
+      amountIqd: 655000,
+      rateMilli: 1_310_000,
+    });
+    expect(t.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const z = await svc.createAccount({ name: 'Empty', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+    expect(await repo.list('transactions', { accountId: z.id })).toEqual([]);
+  });
+
+  test('deleteAccount refuses when transactions exist', async () => {
+    const { repo, svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 1000 });
+    await expect(svc.deleteAccount(a.id)).rejects.toThrow(/transactions/);
+    await svc.closeAccount(a.id);
+    expect((await repo.get<Account>('accounts', a.id))!.closed).toBe(true);
+    const b = await svc.createAccount({ name: 'Empty', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await svc.deleteAccount(b.id);
+    expect(await repo.get('accounts', b.id)).toBeNull();
+  });
+});
