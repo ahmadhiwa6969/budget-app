@@ -5,8 +5,7 @@ import type { Repository, TableName, UpsertInput } from './repository';
 export const MONTH_RE = /^\d{4}-\d{2}$/;
 
 /** Today in the device's local time zone, YYYY-MM-DD. */
-export function today(): string {
-  const d = new Date();
+export function today(d: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }

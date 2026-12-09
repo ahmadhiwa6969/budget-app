@@ -11,8 +11,8 @@ import { editable, must, systemCategory, today } from './serviceUtils';
 const HOUR = 3600_000;
 
 /** Recompute today's revaluation rows for every foreign currency in use (caller supplies a transaction). */
-async function revalue(tx: Repository): Promise<void> {
-  const date = today();
+async function revalue(tx: Repository, now: Date): Promise<void> {
+  const date = today(now);
   const accounts = await tx.list<Account>('accounts');
   const transactions = await tx.list<Transaction>('transactions');
   const entries = await tx.list<RateEntry>('rates');
@@ -31,7 +31,8 @@ export function createRateServices(repo: Repository) {
       const now = opts?.now ?? new Date();
       const entries = await repo.list<RateEntry>('rates');
       const newest = entries.filter((e) => e.source === 'live').reduce((m, e) => (e.effectiveAt > m ? e.effectiveAt : m), '');
-      const fresh = newest !== '' && now.getTime() - new Date(newest).getTime() < HOUR;
+      const age = now.getTime() - new Date(newest).getTime();
+      const fresh = newest !== '' && age >= 0 && age < HOUR;
       const fetched = fresh ? {} : await fetchLiveRates(opts?.fetchFn);
       await repo.transaction(async (tx) => {
         for (const [currency, rateMilli] of Object.entries(fetched) as [CurrencyCode, number][]) {
@@ -45,11 +46,11 @@ export function createRateServices(repo: Repository) {
             cleared: false,
           });
         }
-        await revalue(tx);
+        await revalue(tx, now);
       });
     },
 
-    async setManualRate(currency: CurrencyCode, rateMilli: number): Promise<void> {
+    async setManualRate(currency: CurrencyCode, rateMilli: number, now: Date = new Date()): Promise<void> {
       if (currency === 'IQD') throw new Error('IQD always uses rate 1000');
       assertRate(rateMilli);
       await repo.transaction(async (tx) => {
@@ -57,18 +58,18 @@ export function createRateServices(repo: Repository) {
           currency,
           rateMilli,
           source: 'manual',
-          effectiveAt: new Date().toISOString(),
+          effectiveAt: now.toISOString(),
           cleared: false,
         });
-        await revalue(tx);
+        await revalue(tx, now);
       });
     },
 
-    async clearManualRate(currency: CurrencyCode): Promise<void> {
+    async clearManualRate(currency: CurrencyCode, now: Date = new Date()): Promise<void> {
       await repo.transaction(async (tx) => {
         const manual = await tx.list<RateEntry>('rates', { currency, source: 'manual' });
         for (const e of manual) if (!e.cleared) await tx.upsert<RateEntry>('rates', { ...editable(e), cleared: true });
-        await revalue(tx);
+        await revalue(tx, now);
       });
     },
 

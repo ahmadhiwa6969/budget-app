@@ -21,3 +21,9 @@ test('reconcile with matching balance creates no adjustment', () => {
   expect(adjustment).toBeNull();
   expect(toReconcile).toEqual(['c']);
 });
+
+test('reconcile ignores revaluation rows', () => {
+  const rev = { ...tx('v', 0, 'cleared'), kind: 'revaluation' as const };
+  const { toReconcile } = reconcile(account, [tx('c', 10000, 'cleared'), rev], 10000, '2026-12-09', 1_310_000, 'rta');
+  expect(toReconcile).toEqual(['c']);
+});

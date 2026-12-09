@@ -428,6 +428,33 @@ describe('rates services', () => {
     expect(await fxTotal(repo)).toBe(0);
   });
 
+  test('future-dated live rate does not count as fresh', async () => {
+    const { svc } = await seeded();
+    await svc.createAccount({ name: 'USD', type: 'cash', currency: 'USD', startingBalance: 42000 });
+    const t0 = new Date();
+    await svc.refreshRates({ now: new Date(t0.getTime() + 10 * 60_000), fetchFn: live(1480) });
+    const spy = jest.fn(live(1500));
+    await svc.refreshRates({ now: t0, fetchFn: spy });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test('closing an account then revaluing at the same rate adds nothing; closed carrier keeps one row', async () => {
+    const { repo, svc } = await seeded();
+    const a1 = await svc.createAccount({ name: 'U1', type: 'cash', currency: 'USD', startingBalance: 42000 });
+    const a2 = await svc.createAccount({ name: 'U2', type: 'cash', currency: 'USD', startingBalance: 10000 });
+    await svc.refreshRates({ fetchFn: live(1480) });
+    const total = await fxTotal(repo);
+    expect(total).toBe(52000 * 170 / 100);
+    await svc.closeAccount(a2.id);
+    await svc.setManualRate('USD', 1_480_000);
+    expect(await fxTotal(repo)).toBe(total);
+    expect(await repo.list('transactions', { kind: 'revaluation' })).toHaveLength(1);
+    await svc.closeAccount(a1.id);
+    await svc.setManualRate('USD', 1_500_000);
+    expect(await repo.list('transactions', { kind: 'revaluation' })).toHaveLength(1);
+    expect(await fxTotal(repo)).toBe(52000 * 190 / 100);
+  });
+
   test('reconcileAccount adjusts to actual and locks cleared rows', async () => {
     const { repo, svc } = await seeded();
     const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100000 });

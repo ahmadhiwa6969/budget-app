@@ -10,7 +10,7 @@ export function reconcile(
   rateMilli: number,
   rtaCategoryId: string,
 ): { adjustment: RevaluationRow | null; toReconcile: string[] } {
-  const mine = transactions.filter((t) => !t.deleted && t.accountId === account.id);
+  const mine = transactions.filter((t) => !t.deleted && t.accountId === account.id && t.kind !== 'revaluation');
   const clearedBalance = mine.filter((t) => t.cleared !== 'uncleared').reduce((s, t) => s + t.amount, 0);
   const diff = actualBalanceMinor - clearedBalance;
   const rate = account.currency === 'IQD' ? 1000 : rateMilli;

@@ -41,3 +41,27 @@ test('closed accounts are ignored; carrier is first open account', () => {
     [tx({ accountId: 'a1' })], () => 1_480_000, D, [], 'fx');
   expect(rows[0].accountId).toBe('a1');
 });
+
+test('closing an account does not change the revaluation (closed money still counts)', () => {
+  const accs = [acc({ id: 'a1', sort: 1 }), acc({ id: 'a2', sort: 2 })];
+  const txs = [tx({ accountId: 'a1' }), tx({ id: 't2', accountId: 'a2' })];
+  const first = computeRevaluation(accs, txs, () => 1_480_000, D, [], 'fx');
+  expect(first[0].amountIqd).toBe(25_200);
+  const saved = tx({ ...first[0], id: 'r1', amount: 0 } as Partial<Transaction>);
+  const closed = [accs[0], { ...accs[1], closed: true }];
+  const again = computeRevaluation(closed, [...txs, saved], () => 1_480_000, D, [saved], 'fx');
+  expect(again).toHaveLength(1);
+  expect(again[0]).toMatchObject({ id: 'r1', amountIqd: 25_200 });
+});
+test('carrier account closed: same-day row is still updated, not duplicated', () => {
+  const accs = [acc({ id: 'a1', sort: 1, closed: true }), acc({ id: 'a2', sort: 2 })];
+  const saved = tx({ id: 'r1', accountId: 'a1', kind: 'revaluation', amount: 0, amountIqd: 12_600, cleared: 'reconciled' });
+  const rows = computeRevaluation(accs, [tx({ accountId: 'a1' }), saved], () => 1_500_000, D, [saved], 'fx');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ id: 'r1', accountId: 'a1', amountIqd: 21_000, cleared: 'reconciled' });
+});
+test('all accounts closed: carrier falls back to first account; null rate leaves things alone', () => {
+  const accs = [acc({ id: 'a1', closed: true })];
+  expect(computeRevaluation(accs, [tx({})], () => 1_480_000, D, [], 'fx')[0].accountId).toBe('a1');
+  expect(computeRevaluation(accs, [tx({})], () => null, D, [], 'fx')).toEqual([]);
+});

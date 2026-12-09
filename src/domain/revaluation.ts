@@ -22,13 +22,16 @@ export function computeRevaluation(
   fxCategoryId: string,
 ): RevaluationRow[] {
   const out: RevaluationRow[] = [];
-  const currencies = new Set(accounts.filter((a) => !a.closed && !a.deleted && a.currency !== 'IQD').map((a) => a.currency));
+  // Closed accounts still hold money, so every non-deleted account of a currency counts.
+  const currencies = new Set(accounts.filter((a) => !a.deleted && a.currency !== 'IQD').map((a) => a.currency));
   for (const currency of [...currencies].sort()) {
     const rate = rates(currency);
+    // No rate: leave any same-day row for this currency untouched (it is simply not returned).
     if (rate === null || rate === undefined) continue;
     const open = accounts
-      .filter((a) => !a.closed && !a.deleted && a.currency === currency)
+      .filter((a) => !a.deleted && a.currency === currency)
       .sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const carrier = open.find((a) => !a.closed) ?? open[0];
     const ids = new Set(open.map((a) => a.id));
     const prior = existing.find((t) => !t.deleted && t.kind === 'revaluation' && t.date === date && ids.has(t.accountId));
     const txs = transactions.filter((t) => !t.deleted && ids.has(t.accountId) && t.id !== prior?.id);
@@ -41,7 +44,7 @@ export function computeRevaluation(
     }
     out.push({
       ...(prior ? { id: prior.id } : {}),
-      accountId: prior ? prior.accountId : open[0].id,
+      accountId: prior ? prior.accountId : carrier.id,
       date,
       time: null,
       amount: 0,
@@ -53,7 +56,7 @@ export function computeRevaluation(
       kind: 'revaluation',
       transferPeerId: null,
       transferAccountId: null,
-      cleared: 'cleared',
+      cleared: prior ? prior.cleared : 'cleared',
       approved: true,
       categorySource: 'manual',
       flag: null,
