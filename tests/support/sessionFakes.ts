@@ -6,7 +6,10 @@ import { setSetting } from '../../src/data/sqliteRepository';
 type FakeUser = { id: string; email: string | null };
 
 /** Minimal stand-in for the parts of SupabaseClient the session uses. */
-export function fakeSupabase(opts: { user?: FakeUser | null; members?: { budget_id: string }[] } = {}) {
+export function fakeSupabase(
+  /** Read on every call, so a test can change `members` / `lookupError` later (e.g. back online). */
+  opts: { user?: FakeUser | null; members?: { budget_id: string }[]; lookupError?: boolean } = {},
+) {
   let listener: ((event: string, session: unknown) => void) | null = null;
   const emit = (event: string, user: FakeUser | null) =>
     listener?.(event, user ? { user, access_token: 't' } : null);
@@ -27,7 +30,12 @@ export function fakeSupabase(opts: { user?: FakeUser | null; members?: { budget_
       }),
     },
     from: jest.fn((_table: string) => ({
-      select: () => ({ limit: async () => ({ data: opts.members ?? [], error: null }) }),
+      select: () => ({
+        limit: async () =>
+          opts.lookupError
+            ? { data: null, error: { message: 'TypeError: Network request failed' }, status: 0 }
+            : { data: opts.members ?? [], error: null },
+      }),
     })),
     rpc: jest.fn(async () => ({ data: null, error: null })),
   };

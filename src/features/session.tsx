@@ -22,6 +22,7 @@ export class UnsyncedChangesError extends Error {
 }
 
 export const NOT_CONFIGURED = "Cloud sign-in isn't configured yet.";
+export const BUDGET_UNREACHABLE = "Can't reach the server to load your budget.";
 const LOCAL_USER: SessionUser = { id: 'local', email: null };
 const KEY_BUDGET = 'budget.id';
 const KEY_USER = 'auth.userId';
@@ -33,6 +34,13 @@ export type Session = {
   cloud: boolean;
   user: SessionUser | null;
   budgetId: string | null;
+  /**
+   * True when the budget lookup failed (offline / server error): the user may or may not have a
+   * budget, so the app shows a retry screen instead of onboarding and createBudget refuses.
+   */
+  budgetUnknown: boolean;
+  /** Retry the budget lookup (used by the "can't reach the server" screen). */
+  retryBudget(): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
   /** confirmEmail: the account was created but needs email confirmation before signing in. */
   signUp(email: string, password: string): Promise<{ confirmEmail: boolean }>;
@@ -83,11 +91,10 @@ export function SessionProvider({
   const native = Platform.OS !== 'web';
   const driver = deviceDb === undefined ? (native ? deviceDbDriver : null) : deviceDb;
 
-  const [state, setState] = useState<{ ready: boolean; user: SessionUser | null; budgetId: string | null }>({
-    ready: false,
-    user: null,
-    budgetId: null,
-  });
+  type State = { ready: boolean; user: SessionUser | null; budgetId: string | null; budgetUnknown: boolean };
+  const [state, setState] = useState<State>({ ready: false, user: null, budgetId: null, budgetUnknown: false });
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [db, setDb] = useState<Db | null>(null);
   const dbRef = useRef<Db | null>(null);
   const syncRef = useRef<SyncBinding | null>(null);
@@ -96,7 +103,8 @@ export function SessionProvider({
   const alive = useRef(true);
 
   const ops = useMemo(() => {
-    const update = (s: typeof state) => alive.current && setState(s);
+    const update = (s: Omit<State, 'budgetUnknown'> & { budgetUnknown?: boolean }) =>
+      alive.current && setState({ budgetUnknown: false, ...s });
 
     /** Session changes run one at a time (auth events, sign-in, sign-out). */
     function serial<R>(fn: () => Promise<R>): Promise<R> {
@@ -107,7 +115,7 @@ export function SessionProvider({
 
     /** Destroy and recreate the device DB. Signs the UI out first so nothing reads the old DB. */
     async function wipe(): Promise<void> {
-      if (alive.current) setState((s) => ({ ...s, user: null, budgetId: null }));
+      if (alive.current) setState((s) => ({ ...s, user: null, budgetId: null, budgetUnknown: false }));
       syncRef.current?.stop();
       const old = dbRef.current;
       if (!driver || !old) return;
@@ -146,15 +154,18 @@ export function SessionProvider({
           if (prev && prev !== user.id) await wipe();
           await setSetting(dbRef.current!, KEY_USER, user.id);
         }
-        let budgetId: string | null = null;
-        try {
-          budgetId = await discoverBudget();
-        } catch (e) {
-          console.warn('Could not look up your budget:', e);
-        }
         adopted.current = user.id;
-        update({ ready: true, user: toUser(user), budgetId });
+        await lookUpBudget(toUser(user));
       });
+
+    /** An error is not "no budget": it leaves the budget unknown (no onboarding) until a retry. */
+    async function lookUpBudget(user: SessionUser): Promise<void> {
+      try {
+        update({ ready: true, user, budgetId: await discoverBudget() });
+      } catch {
+        update({ ready: true, user, budgetId: null, budgetUnknown: true });
+      }
+    }
 
     async function init(): Promise<() => void> {
       if (driver) {
@@ -181,8 +192,14 @@ export function SessionProvider({
       return client;
     }
 
-    const session: Omit<Session, 'ready' | 'user' | 'budgetId'> = {
+    const session: Omit<Session, keyof State> = {
       cloud: client != null,
+
+      retryBudget: () =>
+        serial(async () => {
+          const s = stateRef.current;
+          if (alive.current && s.user && s.budgetUnknown) await lookUpBudget(s.user);
+        }),
 
       async signIn(email, password) {
         const { data, error } = await requireClient().auth.signInWithPassword({ email: email.trim(), password });
@@ -245,6 +262,8 @@ export function SessionProvider({
       },
 
       async createBudget(name) {
+        // The user may already have a budget we could not see: never create a duplicate.
+        if (stateRef.current.budgetUnknown) throw new Error(BUDGET_UNREACHABLE);
         const id = uuidv7();
         const d = dbRef.current;
         if (d) {
@@ -275,7 +294,7 @@ export function SessionProvider({
       })
       .catch((e) => {
         console.error('Session start failed:', e);
-        if (alive.current) setState({ ready: true, user: null, budgetId: null });
+        if (alive.current) setState({ ready: true, user: null, budgetId: null, budgetUnknown: false });
       });
     return () => {
       alive.current = false;
@@ -312,9 +331,14 @@ export function SessionProvider({
  * Where the app must be for this session, or null if the current route is fine:
  * no user → sign-in; no budget → onboarding; otherwise anywhere but auth/onboarding (→ Plan).
  */
-export function routeFor(s: { user: SessionUser | null; budgetId: string | null }, segments: string[]): string | null {
+export function routeFor(
+  s: { user: SessionUser | null; budgetId: string | null; budgetUnknown?: boolean },
+  segments: string[],
+): string | null {
   const first = segments[0];
   if (!s.user) return first === '(auth)' ? null : '/sign-in';
+  // Unknown budget: stay put; the root layout covers the app with the retry screen.
+  if (s.budgetUnknown) return null;
   if (!s.budgetId) return first === 'onboarding' ? null : '/onboarding';
   return first === undefined || first === '(auth)' || first === 'onboarding' || first === 'auth' ? '/plan' : null;
 }
@@ -329,5 +353,5 @@ export function useSessionRedirect(): void {
     if (!s.ready) return;
     const to = routeFor(s, path ? path.split('/') : []);
     if (to) router.replace(to as Href);
-  }, [s.ready, s.user, s.budgetId, path]);
+  }, [s.ready, s.user, s.budgetId, s.budgetUnknown, path]);
 }

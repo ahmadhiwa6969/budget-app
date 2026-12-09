@@ -1,6 +1,6 @@
 import React from 'react';
 import { Text } from 'react-native';
-import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { render } from '@testing-library/react-native';
 import { fakeSupabase, fakeSyncEngine, testDeviceDb } from '../support/sessionFakes';
 
@@ -78,6 +78,22 @@ describe('routing', () => {
     await waitFor(() => expect(screen).toHavePathname('/plan'));
     expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBe('b-remote');
     await waitFor(() => expect(mockEngine.start).toHaveBeenCalled());
+  });
+
+  test('a failed budget lookup shows the retry screen, not onboarding, until the server answers', async () => {
+    const opts = { user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }], lookupError: true };
+    mockClient = fakeSupabase(opts);
+    mockDriver = testDeviceDb();
+    await renderRouter(routes(), { initialUrl: '/' });
+    expect(await screen.findByText("Can't reach the server to load your budget.")).toBeTruthy();
+    expect(screen).not.toHavePathname('/onboarding');
+    expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBeNull();
+
+    opts.lookupError = false; // back online
+    await fireEvent.press(screen.getByLabelText('Retry'));
+    await waitFor(() => expect(screen).toHavePathname('/plan'));
+    expect(screen.queryByText("Can't reach the server to load your budget.")).toBeNull();
+    expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBe('b-remote');
   });
 
   test('local-only (Supabase unconfigured) skips sign-in and uses the stored budget', async () => {
@@ -158,6 +174,16 @@ describe('session', () => {
     expect(driver.destroy).toHaveBeenCalledWith(driver.opened[0]);
     expect(await getSetting(driver.opened[1], 'auth.userId')).toBe('u2');
     expect(out.session.budgetId).toBeNull();
+  });
+
+  test('createBudget refuses while the budget lookup has failed', async () => {
+    const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' }, lookupError: true });
+    const driver = testDeviceDb();
+    const out = await mount(client, driver);
+    await waitFor(() => expect(out.session.budgetUnknown).toBe(true));
+    expect(out.session.budgetId).toBeNull();
+    await expect(out.session.createBudget('Home')).rejects.toThrow("Can't reach the server to load your budget.");
+    expect(await getSetting(driver.opened[0], 'budget.id')).toBeNull();
   });
 
   test('createBudget stores a local budget row and the budget.id setting', async () => {
