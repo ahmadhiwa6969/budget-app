@@ -1,0 +1,155 @@
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import type { Target } from '../domain/types';
+
+const base = {
+  id: text('id').primaryKey(),
+  budgetId: text('budget_id').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  deleted: integer('deleted', { mode: 'boolean' }).notNull().default(false),
+};
+
+export const budgets = sqliteTable('budgets', {
+  ...base,
+  name: text('name').notNull(),
+  baseCurrency: text('base_currency', { enum: ['IQD'] }).notNull().default('IQD'),
+});
+
+export const accounts = sqliteTable('accounts', {
+  ...base,
+  name: text('name').notNull(),
+  type: text('type', { enum: ['cash', 'card', 'wallet', 'liability'] }).notNull(),
+  currency: text('currency', { enum: ['IQD', 'USD', 'EUR', 'GBP', 'TRY', 'AED'] }).notNull(),
+  closed: integer('closed', { mode: 'boolean' }).notNull().default(false),
+  sort: integer('sort').notNull().default(0),
+  icon: text('icon'),
+});
+
+export const categoryGroups = sqliteTable('category_groups', {
+  ...base,
+  name: text('name').notNull(),
+  sort: integer('sort').notNull().default(0),
+  hidden: integer('hidden', { mode: 'boolean' }).notNull().default(false),
+});
+
+export const categories = sqliteTable('categories', {
+  ...base,
+  groupId: text('group_id').notNull(),
+  name: text('name').notNull(),
+  sort: integer('sort').notNull().default(0),
+  hidden: integer('hidden', { mode: 'boolean' }).notNull().default(false),
+  icon: text('icon'),
+  color: text('color'),
+  systemKey: text('system_key', { enum: ['rta', 'bank_fees', 'fx_rate_change'] }),
+  target: text('target', { mode: 'json' }).$type<Target>(),
+});
+
+export const payees = sqliteTable('payees', {
+  ...base,
+  name: text('name').notNull(),
+  defaultCategoryId: text('default_category_id'),
+});
+
+export const transactions = sqliteTable(
+  'transactions',
+  {
+    ...base,
+    accountId: text('account_id').notNull(),
+    date: text('date').notNull(),
+    time: text('time'),
+    amount: integer('amount').notNull(),
+    amountIqd: integer('amount_iqd').notNull(),
+    rateMilli: integer('rate_milli').notNull().default(1000),
+    payeeId: text('payee_id'),
+    categoryId: text('category_id'),
+    name: text('name'),
+    kind: text('kind', { enum: ['normal', 'transfer', 'adjustment', 'revaluation', 'split'] })
+      .notNull()
+      .default('normal'),
+    transferPeerId: text('transfer_peer_id'),
+    transferAccountId: text('transfer_account_id'),
+    cleared: text('cleared', { enum: ['uncleared', 'cleared', 'reconciled'] })
+      .notNull()
+      .default('uncleared'),
+    approved: integer('approved', { mode: 'boolean' }).notNull().default(true),
+    categorySource: text('category_source', { enum: ['manual', 'learned', 'captured'] })
+      .notNull()
+      .default('manual'),
+    flag: text('flag'),
+  },
+  (t) => [index('transactions_account_date_idx').on(t.accountId, t.date)],
+);
+
+export const subtransactions = sqliteTable(
+  'subtransactions',
+  {
+    ...base,
+    transactionId: text('transaction_id').notNull(),
+    categoryId: text('category_id').notNull(),
+    amount: integer('amount').notNull(),
+    amountIqd: integer('amount_iqd').notNull(),
+    name: text('name'),
+  },
+  (t) => [index('subtransactions_txn_idx').on(t.transactionId)],
+);
+
+export const assignments = sqliteTable(
+  'assignments',
+  {
+    ...base,
+    categoryId: text('category_id').notNull(),
+    month: text('month').notNull(),
+    amountIqd: integer('amount_iqd').notNull(),
+  },
+  (t) => [
+    uniqueIndex('assignments_category_month_uq')
+      .on(t.categoryId, t.month)
+      .where(sql`${t.deleted} = 0`),
+  ],
+);
+
+export const transferShortcuts = sqliteTable('transfer_shortcuts', {
+  ...base,
+  name: text('name').notNull(),
+  fromAccountId: text('from_account_id').notNull(),
+  toAccountId: text('to_account_id').notNull(),
+  amount: integer('amount'),
+  fee: integer('fee'),
+});
+
+export const rates = sqliteTable('rates', {
+  ...base,
+  currency: text('currency', { enum: ['IQD', 'USD', 'EUR', 'GBP', 'TRY', 'AED'] }).notNull(),
+  rateMilli: integer('rate_milli').notNull(),
+  source: text('source', { enum: ['live', 'manual'] }).notNull(),
+  effectiveAt: text('effective_at').notNull(),
+  cleared: integer('cleared', { mode: 'boolean' }).notNull().default(false),
+});
+
+// Local-only tables (not synced, not TableName members).
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+export const outbox = sqliteTable(
+  'outbox',
+  {
+    tableName: text('table_name').notNull(),
+    rowId: text('row_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tableName, t.rowId] })],
+);
+
+export const tables = {
+  budgets,
+  accounts,
+  category_groups: categoryGroups,
+  categories,
+  payees,
+  transactions,
+  subtransactions,
+  assignments,
+  transfer_shortcuts: transferShortcuts,
+  rates,
+} as const;
