@@ -189,6 +189,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   };
 
   let inflight: Promise<SyncResult> | null = null;
+  let assignmentCursorReset = false;
   let started = false;
   let debounce: ReturnType<typeof setTimeout> | null = null;
   let interval: ReturnType<typeof setInterval> | null = null;
@@ -198,7 +199,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   async function pullTable(table: TableName): Promise<number> {
     const key = `sync.cursor.${table}`;
-    let cursor = await getSetting(db, key);
+    let cursor = (await getSetting(db, key)) || null; // '' = reset
     let pulled = 0;
     for (;;) {
       const page = await remote.pullSince(table, cursor);
@@ -277,9 +278,12 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         try {
           pushed += await pushTable(table, entries);
           for (const e of entries) done.add(keyOf(e));
+          if (table === 'assignments') assignmentCursorReset = false;
         } catch (e) {
-          if (table !== 'assignments' || !isUniqueViolation(e)) throw e;
-          if (!assignmentRetried) {
+          // Offline: abort the run (nothing else will get through either).
+          if (isNetworkError(e)) throw e;
+          const collision = table === 'assignments' && isUniqueViolation(e);
+          if (collision && !assignmentRetried) {
             // Another device holds this (category, month) under a different id: pull it
             // (applyRemote resolves the collision, queueing a deletion if we win), then retry.
             assignmentRetried = true;
@@ -288,8 +292,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
             restart = true;
             break;
           }
+          // A rejected row (constraint, RLS, schema drift) must not block the other tables or
+          // the pull: park this table's entries for this run and report 'error'. They stay
+          // queued and are retried next sync; pulling meanwhile is safe (accept keeps newer
+          // local rows).
           for (const x of entries) failed.add(keyOf(x));
           errors.push(e);
+          if (collision && !assignmentCursorReset) {
+            // The conflicting server row may lie behind our cursor with a stale local copy:
+            // make the next sync re-pull all assignments (once, until assignments push again).
+            assignmentCursorReset = true;
+            await setSetting(db, 'sync.cursor.assignments', '');
+          }
         }
       }
       if (restart) continue;

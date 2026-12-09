@@ -218,7 +218,8 @@ describe('syncEngine', () => {
     const r1 = await engine.syncNow();
     expect(r1.status).toBe('error');
     expect(remote.rows('accounts')).toEqual([a]); // stored although the push "failed"
-    expect(await readOutbox(db, 10)).toHaveLength(2);
+    // Only the failed table stays queued; later tables went through in the same run.
+    expect(await readOutbox(db, 10)).toEqual([expect.objectContaining({ table: 'accounts' })]);
 
     const r2 = await engine.syncNow();
     expect(r2.status).toBe('idle');
@@ -395,6 +396,37 @@ describe('syncEngine', () => {
     expect(await readOutbox(db, 10)).toEqual([
       expect.objectContaining({ table: 'assignments' }),
     ]);
+    // The cursor is reset so the next sync re-pulls every assignment.
+    expect(await getSetting(db, 'sync.cursor.assignments')).toBe('');
+    remote.pulls = [];
+    await engine.syncNow();
+    expect(remote.pulls.find((x) => x.table === 'assignments')!.cursor).toBeNull();
+    // Reset once only while still stuck: the cursor advances again afterwards.
+    remote.seed('assignments', { id: 'x', budgetId: BUDGET, categoryId: 'other', month: '2026-12', amountIqd: 1, updatedAt: iso(1e12), deleted: false });
+    await engine.syncNow();
+    expect(await getSetting(db, 'sync.cursor.assignments')).toBe(iso(remote.now));
+  });
+
+  test('a push rejected by the server does not block other tables or the pull', async () => {
+    class Rejecting extends FakeRemote {
+      async push(table: string, rows: Row[]) {
+        if (table === 'accounts')
+          throw Object.assign(new Error('violates check constraint'), { code: '23514' });
+        return super.push(table, rows);
+      }
+    }
+    const remote = new Rejecting();
+    const { db, repo, engine } = device(remote);
+    const p = await repo.upsert<Payee>('payees', { name: 'Shop', defaultCategoryId: null });
+    await repo.upsert<Account>('accounts', { ...acct });
+    const theirs = { id: 'r1', budgetId: BUDGET, name: 'Remote', defaultCategoryId: null, updatedAt: iso(1e12), deleted: false };
+    remote.seed('payees', theirs);
+    const r = await engine.syncNow();
+    expect(r.status).toBe('error');
+    expect((engine.lastError as any).code).toBe('23514');
+    expect(remote.get('payees', p.id)).toEqual(p); // later table still pushed
+    expect(await repo.get('payees', 'r1')).toEqual(theirs); // pull still ran
+    expect(await readOutbox(db, 10)).toEqual([expect.objectContaining({ table: 'accounts' })]);
   });
 
   test('syncNow is single-flight', async () => {
