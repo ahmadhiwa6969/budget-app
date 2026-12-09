@@ -517,7 +517,7 @@ test('back-dated edit ripples forward', /* change an Oct spend from −10k to �
 - Consumes: `useBudget`, `assign`, `moveMoney`, `autoAssign`, `neededThisMonth`, `targetProgress`, `pillStatus`.
 - Layout follows mockup B:
   - Header: MonthSwitcher, Search, Edit (→ `categories`).
-  - RTA banner: dark `#15171A` with white text and an "Assign" button that opens auto-assign choices. When RTA is below 0 the banner turns `overBg`/`overFg` with the text "Assigned too much — take some back".
+  - RTA banner: dark `#15171A` with white text, a subtitle "Needed this month: X" (from `totalNeeded`), and an "Assign" button that opens auto-assign choices. When RTA is below 0 the banner turns `overBg`/`overFg` with the text "Assigned too much — take some back".
   - Filter chips: All / Underfunded / Overspent (with a count).
   - Groups: uppercase muted header; white rounded cards; rows show the name, a progress bar (when a target exists), the target subtitle, and an Available pill.
   - A "Needs a category" row appears at the top when `needsCategory ≠ 0`.
@@ -530,6 +530,7 @@ test('back-dated edit ripples forward', /* change an Oct spend from −10k to �
   - `assign sheet sets assignment and RTA updates`
   - `cover overspending moves from chosen category`
   - `negative RTA shows warning copy`
+  - `banner shows Needed this month 200,000`
 - [ ] **Step 2:** Run `npx jest tests/features/plan.test.tsx`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Use FlashList or virtualised `SectionList` for rows.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
