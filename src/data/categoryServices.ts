@@ -1,0 +1,213 @@
+import type { CurrencyCode } from '../domain/currency';
+import { toIqd } from '../domain/money';
+import { ALWAYS_GROUPS, STARTER_CATEGORIES, SYSTEM_CATEGORIES } from '../domain/starterCategories';
+import { assertInt } from '../domain/transfers';
+import type {
+  Account,
+  Assignment,
+  Budget,
+  Category,
+  CategoryGroup,
+  Payee,
+  Subtransaction,
+  Transaction,
+} from '../domain/types';
+import type { Repository, UpsertInput } from './repository';
+import { editable, isInflowCategory, must, systemCategory, today } from './serviceUtils';
+
+export type CategoryInput = {
+  groupId: string;
+  name: string;
+  icon?: string | null;
+  color?: string | null;
+  target?: Category['target'];
+};
+export type CategoryPatch = Partial<Pick<Category, 'groupId' | 'name' | 'icon' | 'color' | 'target' | 'hidden' | 'sort'>>;
+
+export type CreateAccountInput = {
+  name: string;
+  type: Account['type'];
+  currency: CurrencyCode;
+  startingBalance: number;
+};
+
+/** Category, group, account and seeding services (spread into createServices). */
+export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCode) => number) {
+  async function nextSort(tx: Repository, table: 'categories' | 'category_groups' | 'accounts', where?: object) {
+    const rows = await tx.list<{ sort: number }>(table, where as any);
+    return rows.reduce((m, r) => Math.max(m, r.sort + 1), 0);
+  }
+
+  async function updateCategory(id: string, patch: CategoryPatch): Promise<Category> {
+    return repo.transaction(async (tx) => {
+      const c = await must<Category>(tx, 'categories', id, 'Category');
+      return tx.upsert<Category>('categories', { ...editable(c), ...patch });
+    });
+  }
+
+  /** Moves transactions, subtransactions, assignments (summed per month) and payee defaults, then deletes. */
+  async function replaceCategory(sourceId: string, replacementId: string): Promise<void> {
+    if (!replacementId || replacementId === sourceId)
+      throw new Error('A different replacement category is required');
+    await repo.transaction(async (tx) => {
+      const source = await must<Category>(tx, 'categories', sourceId, 'Category');
+      const replacement = await must<Category>(tx, 'categories', replacementId, 'Replacement category');
+      if (source.systemKey) throw new Error('Cannot delete a system category');
+      if (isInflowCategory(replacement))
+        throw new Error('Ready to Assign / Rate change cannot be a replacement category');
+      for (const t of await tx.list<Transaction>('transactions', { categoryId: sourceId }))
+        await tx.upsert<Transaction>('transactions', { ...editable(t), categoryId: replacementId });
+      for (const s of await tx.list<Subtransaction>('subtransactions', { categoryId: sourceId }))
+        await tx.upsert<Subtransaction>('subtransactions', { ...editable(s), categoryId: replacementId });
+      for (const a of await tx.list<Assignment>('assignments', { categoryId: sourceId })) {
+        const [dest] = await tx.list<Assignment>('assignments', { categoryId: replacementId, month: a.month });
+        await tx.softDelete('assignments', a.id);
+        await tx.upsert<Assignment>('assignments', {
+          categoryId: replacementId,
+          month: a.month,
+          amountIqd: (dest?.amountIqd ?? 0) + a.amountIqd,
+        });
+      }
+      for (const p of await tx.list<Payee>('payees', { defaultCategoryId: sourceId }))
+        await tx.upsert<Payee>('payees', { ...editable(p), defaultCategoryId: replacementId });
+      await tx.softDelete('categories', sourceId);
+    });
+  }
+
+  return {
+    async createGroup(name: string): Promise<CategoryGroup> {
+      return repo.transaction(async (tx) =>
+        tx.upsert<CategoryGroup>('category_groups', { name: name.trim(), sort: await nextSort(tx, 'category_groups'), hidden: false }),
+      );
+    },
+
+    async createCategory(input: CategoryInput): Promise<Category> {
+      return repo.transaction(async (tx) => {
+        await must<CategoryGroup>(tx, 'category_groups', input.groupId, 'Category group');
+        return tx.upsert<Category>('categories', {
+          groupId: input.groupId,
+          name: input.name.trim(),
+          sort: await nextSort(tx, 'categories', { groupId: input.groupId }),
+          hidden: false,
+          icon: input.icon ?? null,
+          color: input.color ?? null,
+          systemKey: null,
+          target: input.target ?? null,
+        });
+      });
+    },
+
+    updateCategory,
+
+    hideCategory(id: string, hidden = true): Promise<Category> {
+      return updateCategory(id, { hidden });
+    },
+
+    /** Sets sort = position in `ids`. */
+    async reorder(table: 'categories' | 'category_groups' | 'accounts', ids: string[]): Promise<void> {
+      await repo.transaction(async (tx) => {
+        for (let i = 0; i < ids.length; i++) {
+          const row = await must<Category | CategoryGroup | Account>(tx, table, ids[i], 'Row');
+          await tx.upsert<typeof row>(table, { ...editable(row), sort: i } as UpsertInput<typeof row>);
+        }
+      });
+    },
+
+    deleteCategory(id: string, replacementId: string): Promise<void> {
+      return replaceCategory(id, replacementId);
+    },
+
+    mergeCategories(sourceId: string, targetId: string): Promise<void> {
+      return replaceCategory(sourceId, targetId);
+    },
+
+    /** A non-zero starting balance becomes a cleared RTA adjustment named "Starting balance". */
+    async createAccount(input: CreateAccountInput): Promise<Account> {
+      assertInt(input.startingBalance, 'starting balance');
+      return repo.transaction(async (tx) => {
+        const rateMilli = input.startingBalance !== 0 ? rateFor(input.currency) : 0;
+        const account = await tx.upsert<Account>('accounts', {
+          name: input.name.trim(),
+          type: input.type,
+          currency: input.currency,
+          closed: false,
+          sort: await nextSort(tx, 'accounts'),
+          icon: null,
+        });
+        if (input.startingBalance !== 0) {
+          const rta = await systemCategory(tx, 'rta');
+          await tx.upsert<Transaction>('transactions', {
+            accountId: account.id,
+            date: today(),
+            time: null,
+            amount: input.startingBalance,
+            amountIqd: toIqd(input.startingBalance, input.currency, rateMilli),
+            rateMilli,
+            payeeId: null,
+            categoryId: rta.id,
+            name: 'Starting balance',
+            kind: 'adjustment',
+            transferPeerId: null,
+            transferAccountId: null,
+            cleared: 'cleared',
+            approved: true,
+            categorySource: 'manual',
+            flag: null,
+          });
+        }
+        return account;
+      });
+    },
+
+    async closeAccount(id: string): Promise<Account> {
+      return repo.transaction(async (tx) => {
+        const a = await must<Account>(tx, 'accounts', id, 'Account');
+        return tx.upsert<Account>('accounts', { ...editable(a), closed: true });
+      });
+    },
+
+    async deleteAccount(id: string): Promise<void> {
+      await repo.transaction(async (tx) => {
+        await must<Account>(tx, 'accounts', id, 'Account');
+        if ((await tx.list<Transaction>('transactions', { accountId: id })).length > 0)
+          throw new Error('Account has transactions; close it instead');
+        await tx.softDelete('accounts', id);
+      });
+    },
+
+    /** Creates the budget, the selected starter categories, and the always-created groups (Money owed, System, Fees & charges). */
+    async seedBudget(name: string, selectedStarter: string[]): Promise<Budget> {
+      const selected = new Set(selectedStarter);
+      const known = new Set(STARTER_CATEGORIES.filter((g) => !ALWAYS_GROUPS.has(g.group)).flatMap((g) => g.categories));
+      for (const n of selected) if (!known.has(n)) throw new Error(`Unknown starter category "${n}"`);
+      return repo.transaction(async (tx) => {
+        if ((await tx.list<Category>('categories', { systemKey: 'rta' })).length > 0)
+          throw new Error('Budget is already seeded');
+        const budget = await tx.upsert<Budget>('budgets', { name: name.trim(), baseCurrency: 'IQD' });
+        let groupSort = 0;
+        for (const g of STARTER_CATEGORIES) {
+          const always = ALWAYS_GROUPS.has(g.group);
+          const cats = always ? g.categories : g.categories.filter((c) => selected.has(c));
+          if (cats.length === 0 && !always) continue;
+          const syss = cats.map((c) => SYSTEM_CATEGORIES.find((s) => s.name === c && s.group === g.group) ?? null);
+          // A group is hidden only when every category in it is a hidden system category (i.e. System).
+          const hidden = syss.length > 0 && syss.every((s) => s?.hidden);
+          const group = await tx.upsert<CategoryGroup>('category_groups', { name: g.group, sort: groupSort++, hidden });
+          for (let i = 0; i < cats.length; i++) {
+            await tx.upsert<Category>('categories', {
+              groupId: group.id,
+              name: cats[i],
+              sort: i,
+              hidden: syss[i]?.hidden ?? false,
+              icon: null,
+              color: null,
+              systemKey: syss[i]?.systemKey ?? null,
+              target: null,
+            });
+          }
+        }
+        return budget;
+      });
+    },
+  };
+}

@@ -46,6 +46,7 @@ describe('seedBudget', () => {
       ['Everyday', false],
       ['Money owed', false],
       ['System', true],
+      ['Fees & charges', false],
     ]);
     const cats = await repo.list<Category>('categories');
     const inGroup = (name: string) =>
@@ -61,9 +62,9 @@ describe('seedBudget', () => {
     expect(inGroup('Money owed')).toEqual([]);
     expect(inGroup('System')).toEqual([
       ['Inflow: Ready to Assign', 'rta', true],
-      ['Bank fees', 'bank_fees', false],
       ['Rate change', 'fx_rate_change', true],
     ]);
+    expect(inGroup('Fees & charges')).toEqual([['Bank fees', 'bank_fees', false]]);
     // sort follows list order
     const everyday = cats.filter((c) => c.name === 'Groceries' || c.name === 'Fuel');
     expect(everyday.find((c) => c.name === 'Groceries')!.sort).toBeLessThan(everyday.find((c) => c.name === 'Fuel')!.sort);
@@ -133,7 +134,8 @@ describe('transactions', () => {
     const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
     await expect(svc.addTransaction({ accountId: a.id, date: '09/12/2026', amount: -1 })).rejects.toThrow(/date/);
     await expect(svc.addTransaction({ accountId: a.id, date: D, amount: 1.5 })).rejects.toThrow(/amount/);
-    await expect(svc.addTransaction({ accountId: a.id, date: D, amount: 1, rateMilli: -1 })).rejects.toThrow(/rate/);
+    const u = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    await expect(svc.addTransaction({ accountId: u.id, date: D, amount: 1, rateMilli: -1 })).rejects.toThrow(/rate/);
     await expect(svc.createAccount({ name: 'U', type: 'cash', currency: 'USD', startingBalance: 100 })).rejects.toThrow(/rate/);
   });
 
@@ -297,5 +299,98 @@ describe('accounts', () => {
     const b = await svc.createAccount({ name: 'Empty', type: 'cash', currency: 'IQD', startingBalance: 0 });
     await svc.deleteAccount(b.id);
     expect(await repo.get('accounts', b.id)).toBeNull();
+  });
+});
+
+describe('edit consistency (fix round 1)', () => {
+  async function twoAccounts(currencyB: CurrencyCode = 'IQD') {
+    const ctx = await seeded();
+    const a = await ctx.svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const b = await ctx.svc.createAccount({ name: 'B', type: 'cash', currency: currencyB, startingBalance: 0 });
+    return { ...ctx, a, b };
+  }
+
+  test('updateTransaction refuses amount/rate/category/date/time patches on transfer rows', async () => {
+    const { svc, a, b, byName } = await twoAccounts();
+    const [f] = await svc.addTransfer({ fromAccountId: a.id, toAccountId: b.id, amount: 1000, date: D });
+    for (const patch of [{ amount: -5 }, { rateMilli: 1000 }, { categoryId: byName('Fuel') }, { date: '2026-12-10' }, { time: '10:00' }])
+      await expect(svc.updateTransaction(f.id, patch)).rejects.toThrow(/updateTransfer/);
+    const ok = await svc.updateTransaction(f.id, { name: 'n', flag: 'red', cleared: 'cleared' });
+    expect(ok).toMatchObject({ name: 'n', flag: 'red', cleared: 'cleared' });
+  });
+
+  test('updateTransfer changing amount keeps equal-opposite amountIqd and both ids', async () => {
+    const { repo, svc, a, b } = await twoAccounts('USD');
+    const [f, t] = await svc.addTransfer({ fromAccountId: a.id, toAccountId: b.id, amount: 150000, receivedAmount: 10000, date: D });
+    // call with the to-side id
+    const rows = await svc.updateTransfer(t.id, { fromAccountId: a.id, toAccountId: b.id, amount: 296000, receivedAmount: 20000, date: D, name: 'Buy USD' });
+    expect(rows.map((r) => r.id).sort()).toEqual([f.id, t.id].sort());
+    const nf = (await repo.get<Transaction>('transactions', f.id))!;
+    const nt = (await repo.get<Transaction>('transactions', t.id))!;
+    expect(nf).toMatchObject({ amount: -296000, amountIqd: -296000, rateMilli: 1000, transferPeerId: t.id, name: 'Buy USD' });
+    expect(nt).toMatchObject({ amount: 20000, amountIqd: 296000, rateMilli: 1_480_000, transferPeerId: f.id });
+    expect(await repo.list('transactions')).toHaveLength(2);
+  });
+
+  test('updateTransfer date change moves both sides; fee row untouched', async () => {
+    const { repo, svc, a, b } = await twoAccounts();
+    const [f, t, fee] = await svc.addTransfer({ fromAccountId: a.id, toAccountId: b.id, amount: 1000, fee: 100, date: D });
+    await svc.updateTransfer(f.id, { fromAccountId: a.id, toAccountId: b.id, amount: 1000, date: '2026-12-01' });
+    expect((await repo.get<Transaction>('transactions', f.id))!.date).toBe('2026-12-01');
+    expect((await repo.get<Transaction>('transactions', t.id))!.date).toBe('2026-12-01');
+    expect((await repo.get<Transaction>('transactions', fee.id))!).toMatchObject({ date: D, amount: -100 });
+    await expect(svc.updateTransfer(fee.id, { fromAccountId: a.id, toAccountId: b.id, amount: 1, date: D })).rejects.toThrow(/not a transfer/);
+  });
+
+  test('split parent: rateMilli patch recomputes subs (Σ = parent); categoryId patch refused', async () => {
+    const { repo, svc, byName } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const s = await svc.addTransaction({
+      accountId: usd.id,
+      date: D,
+      amount: -15,
+      splits: [
+        { categoryId: byName('Groceries'), amount: -5 },
+        { categoryId: byName('Fuel'), amount: -5 },
+        { categoryId: byName('Rent'), amount: -5 },
+      ],
+    });
+    // 1,470: $0.05 -> 73.5 -> 74; parent $0.15 -> 220.5 -> 221; last = 221 - 148 = 73
+    const u = await svc.updateTransaction(s.id, { rateMilli: 1_470_000 });
+    expect(u.amountIqd).toBe(-221);
+    const subs = (await repo.list<Subtransaction>('subtransactions', { transactionId: s.id })).sort((x, y) => (x.id < y.id ? -1 : 1));
+    expect(subs.map((x) => x.amountIqd)).toEqual([-74, -74, -73]);
+    await expect(svc.updateTransaction(s.id, { categoryId: byName('Fuel') })).rejects.toThrow(/split/);
+  });
+
+  test('IQD rows always use rateMilli 1000', async () => {
+    const { svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: a.id, date: D, amount: -500, rateMilli: 1_310_000 });
+    expect(t).toMatchObject({ rateMilli: 1000, amountIqd: -500 });
+    await expect(svc.updateTransaction(t.id, { rateMilli: 2000 })).rejects.toThrow(/IQD/);
+  });
+
+  test('deleteTransaction on a reconciled row requires force', async () => {
+    const { repo, svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: a.id, date: D, amount: -500 });
+    await svc.updateTransaction(t.id, { cleared: 'reconciled' });
+    await expect(svc.deleteTransaction(t.id)).rejects.toThrow(/reconciled/);
+    await svc.deleteTransaction(t.id, { force: true });
+    expect(await repo.get('transactions', t.id)).toBeNull();
+  });
+
+  test('split categoryIds must exist and not be rta/fx; rta/fx cannot be a replacement', async () => {
+    const { svc, byName } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const split = (categoryId: string) =>
+      svc.addTransaction({ accountId: a.id, date: D, amount: -10, splits: [{ categoryId: byName('Fuel'), amount: -5 }, { categoryId, amount: -5 }] });
+    await expect(split('missing')).rejects.toThrow(/not found/);
+    await expect(split(byName('Inflow: Ready to Assign'))).rejects.toThrow(/split/i);
+    await expect(split(byName('Rate change'))).rejects.toThrow(/split/i);
+    await expect(split(byName('Bank fees'))).resolves.toBeDefined();
+    await expect(svc.deleteCategory(byName('Fuel'), byName('Inflow: Ready to Assign'))).rejects.toThrow(/replacement/);
+    await expect(svc.mergeCategories(byName('Fuel'), byName('Rate change'))).rejects.toThrow(/replacement/);
   });
 });

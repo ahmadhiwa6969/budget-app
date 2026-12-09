@@ -1,0 +1,43 @@
+import type { CurrencyCode } from '../domain/currency';
+import type { Category } from '../domain/types';
+import type { Repository, TableName, UpsertInput } from './repository';
+
+export const MONTH_RE = /^\d{4}-\d{2}$/;
+
+/** Today in the device's local time zone, YYYY-MM-DD. */
+export function today(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Strip sync metadata so a fetched row can be passed back to upsert. */
+export function editable<T extends { budgetId: string; updatedAt: string; deleted: boolean }>(row: T): UpsertInput<T> {
+  const { budgetId: _b, updatedAt: _u, deleted: _d, ...rest } = row;
+  return rest as unknown as UpsertInput<T>;
+}
+
+export async function must<T>(repo: Repository, table: TableName, id: string, what: string): Promise<T> {
+  const row = await repo.get<T>(table, id);
+  if (!row) throw new Error(`${what} not found: ${id}`);
+  return row;
+}
+
+export async function systemCategory(tx: Repository, key: NonNullable<Category['systemKey']>): Promise<Category> {
+  const [c] = await tx.list<Category>('categories', { systemKey: key });
+  if (!c) throw new Error(`System category "${key}" is missing (budget not seeded?)`);
+  return c;
+}
+
+/** RTA and Rate change are income/system buckets: never valid as a spending or replacement target. */
+export const isInflowCategory = (c: Category) => c.systemKey === 'rta' || c.systemKey === 'fx_rate_change';
+
+/** rateMilli for a currency (IQD is always 1000). Throws on a missing or non-positive rate. */
+export function makeRateFor(getRate: (c: CurrencyCode) => number) {
+  return (currency: CurrencyCode): number => {
+    if (currency === 'IQD') return 1000;
+    const r = getRate(currency);
+    if (!r || !Number.isSafeInteger(r) || r <= 0) throw new Error(`No valid exchange rate for ${currency}: ${r}`);
+    return r;
+  };
+}

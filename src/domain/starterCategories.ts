@@ -1,20 +1,27 @@
 import type { Category } from './types';
 
 export const SYSTEM_GROUP = 'System';
+export const FEES_GROUP = 'Fees & charges';
 export const MONEY_OWED_GROUP = 'Money owed';
 
-/** System categories (in the hidden System group). Bank fees is a real spending category, so it is visible. */
+/**
+ * Categories every budget gets. RTA and Rate change live in the hidden System group; Bank fees is
+ * a real spending category, so it lives in its own visible "Fees & charges" group.
+ */
 export const SYSTEM_CATEGORIES: {
   name: string;
+  group: string;
   systemKey: NonNullable<Category['systemKey']>;
   hidden: boolean;
 }[] = [
-  { name: 'Inflow: Ready to Assign', systemKey: 'rta', hidden: true },
-  { name: 'Bank fees', systemKey: 'bank_fees', hidden: false },
-  { name: 'Rate change', systemKey: 'fx_rate_change', hidden: true },
+  { name: 'Inflow: Ready to Assign', group: SYSTEM_GROUP, systemKey: 'rta', hidden: true },
+  { name: 'Rate change', group: SYSTEM_GROUP, systemKey: 'fx_rate_change', hidden: true },
+  { name: 'Bank fees', group: FEES_GROUP, systemKey: 'bank_fees', hidden: false },
 ];
 
-/** The spec's starter list (section 7), plus the System group. */
+const systemIn = (group: string) => SYSTEM_CATEGORIES.filter((c) => c.group === group).map((c) => c.name);
+
+/** The spec's starter list (section 7), plus the always-created System and Fees & charges groups. */
 export const STARTER_CATEGORIES: { group: string; categories: string[] }[] = [
   {
     group: 'Bills',
@@ -27,5 +34,9 @@ export const STARTER_CATEGORIES: { group: string; categories: string[] }[] = [
   { group: 'Fun', categories: ['Entertainment', 'Hobbies', 'Travel'] },
   { group: 'Goals', categories: ['Emergency fund'] },
   { group: MONEY_OWED_GROUP, categories: [] },
-  { group: SYSTEM_GROUP, categories: SYSTEM_CATEGORIES.map((c) => c.name) },
+  { group: SYSTEM_GROUP, categories: systemIn(SYSTEM_GROUP) },
+  { group: FEES_GROUP, categories: systemIn(FEES_GROUP) },
 ];
+
+/** Groups created on every seed regardless of selection (all their categories are created). */
+export const ALWAYS_GROUPS = new Set([MONEY_OWED_GROUP, SYSTEM_GROUP, FEES_GROUP]);

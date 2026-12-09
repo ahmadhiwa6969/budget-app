@@ -92,7 +92,7 @@ describe('buildTransfer', () => {
 });
 
 describe('STARTER_CATEGORIES', () => {
-  test('matches the spec list plus the System group', () => {
+  test('matches the spec list plus System and Fees & charges groups', () => {
     expect(STARTER_CATEGORIES).toEqual([
       { group: 'Bills', categories: ['Rent', 'Generator', 'National electricity', 'Water', 'Internet', 'Mobile top-up', 'Subscriptions'] },
       { group: 'Everyday', categories: ['Groceries', 'Eating out', 'Fuel', 'Taxi & transport', 'Household'] },
@@ -102,13 +102,14 @@ describe('STARTER_CATEGORIES', () => {
       { group: 'Fun', categories: ['Entertainment', 'Hobbies', 'Travel'] },
       { group: 'Goals', categories: ['Emergency fund'] },
       { group: 'Money owed', categories: [] },
-      { group: 'System', categories: ['Inflow: Ready to Assign', 'Bank fees', 'Rate change'] },
+      { group: 'System', categories: ['Inflow: Ready to Assign', 'Rate change'] },
+      { group: 'Fees & charges', categories: ['Bank fees'] },
     ]);
     expect(SYSTEM_GROUP).toBe('System');
     expect(SYSTEM_CATEGORIES).toEqual([
-      { name: 'Inflow: Ready to Assign', systemKey: 'rta', hidden: true },
-      { name: 'Bank fees', systemKey: 'bank_fees', hidden: false },
-      { name: 'Rate change', systemKey: 'fx_rate_change', hidden: true },
+      { name: 'Inflow: Ready to Assign', group: 'System', systemKey: 'rta', hidden: true },
+      { name: 'Rate change', group: 'System', systemKey: 'fx_rate_change', hidden: true },
+      { name: 'Bank fees', group: 'Fees & charges', systemKey: 'bank_fees', hidden: false },
     ]);
   });
 });
