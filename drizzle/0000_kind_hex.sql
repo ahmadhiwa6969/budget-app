@@ -21,7 +21,7 @@ CREATE TABLE `assignments` (
 	`amount_iqd` integer NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `assignments_category_month_uq` ON `assignments` (`category_id`,`month`) WHERE "assignments"."deleted" = 0;--> statement-breakpoint
+CREATE UNIQUE INDEX `assignments_category_month_uq` ON `assignments` (`category_id`,`month`) WHERE deleted = 0;--> statement-breakpoint
 CREATE TABLE `budgets` (
 	`id` text PRIMARY KEY NOT NULL,
 	`budget_id` text NOT NULL,
@@ -59,6 +59,7 @@ CREATE TABLE `category_groups` (
 CREATE TABLE `outbox` (
 	`table_name` text NOT NULL,
 	`row_id` text NOT NULL,
+	`updated_at` text NOT NULL,
 	PRIMARY KEY(`table_name`, `row_id`)
 );
 --> statement-breakpoint

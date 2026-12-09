@@ -74,4 +74,4 @@ export type RateEntry = RowBase & {
 /** Local only, not synced. */
 export type Setting = { key: string; value: string };
 /** Local only. */
-export type Outbox = { table: string; rowId: string };
+export type Outbox = { table: string; rowId: string; updatedAt: string };

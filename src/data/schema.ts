@@ -104,7 +104,7 @@ export const assignments = sqliteTable(
   (t) => [
     uniqueIndex('assignments_category_month_uq')
       .on(t.categoryId, t.month)
-      .where(sql`${t.deleted} = 0`),
+      .where(sql`deleted = 0`),
   ],
 );
 
@@ -137,6 +137,7 @@ export const outbox = sqliteTable(
   {
     tableName: text('table_name').notNull(),
     rowId: text('row_id').notNull(),
+    updatedAt: text('updated_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.tableName, t.rowId] })],
 );

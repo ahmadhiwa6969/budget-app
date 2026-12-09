@@ -10,26 +10,73 @@ import { outbox, settings, tables } from './schema';
 // BEGIN/COMMIT/ROLLBACK because better-sqlite3's db.transaction() cannot take an async callback.
 type Db = BaseSQLiteDatabase<'sync' | 'async', any, any>;
 
-type Shared = {
-  db: Db;
-  budgetId: string;
-  listeners: Set<(t: TableName) => void>;
+/** Per-database state: one lock, one listener set, one monotonic clock (shared by all repos on the db). */
+type DbState = {
   lock: Promise<unknown>;
+  listeners: Set<(t: TableName) => void>;
+  lastStamp: number;
 };
-
-export function createSqliteRepository(db: Db, budgetId: string): Repository {
-  const shared: Shared = { db, budgetId, listeners: new Set(), lock: Promise.resolve() };
-  return makeRepo(shared, null);
+const states = new WeakMap<object, DbState>();
+function stateOf(db: Db): DbState {
+  let s = states.get(db);
+  if (!s) states.set(db, (s = { lock: Promise.resolve(), listeners: new Set(), lastStamp: 0 }));
+  return s;
 }
 
-function makeRepo(s: Shared, pending: Set<TableName> | null): Repository {
-  const { db, budgetId } = s;
-  const d = db as any;
-  const tbl = (t: TableName): any => tables[t];
+/** ISO timestamp, strictly increasing per db so a re-edit within the same ms is still "newer". */
+function stamp(s: DbState): string {
+  s.lastStamp = Math.max(Date.now(), s.lastStamp + 1);
+  return new Date(s.lastStamp).toISOString();
+}
 
-  const notify = (touched: Set<TableName>) => {
+/** Run fn exclusively (serialized with all other transactions/helpers on this db), no BEGIN. */
+function exclusive<R>(db: Db, fn: () => Promise<R>): Promise<R> {
+  const s = stateOf(db);
+  const next = s.lock.then(fn, fn);
+  s.lock = next.catch(() => undefined);
+  return next;
+}
+
+/** Exclusive BEGIN..COMMIT; `touched` tables are notified after commit. */
+function runTx<R>(db: Db, fn: (touched: Set<TableName>) => Promise<R>): Promise<R> {
+  const s = stateOf(db);
+  const d = db as any;
+  return exclusive(db, async () => {
+    const touched = new Set<TableName>();
+    await d.run(sql.raw('BEGIN'));
+    let result: R;
+    try {
+      result = await fn(touched);
+      await d.run(sql.raw('COMMIT'));
+    } catch (e) {
+      try {
+        await d.run(sql.raw('ROLLBACK'));
+      } catch {
+        /* best effort */
+      }
+      throw e;
+    }
     for (const t of touched) for (const cb of [...s.listeners]) cb(t);
-  };
+    return result;
+  });
+}
+
+const enqueue = (d: any, table: TableName, rowId: string, updatedAt: string) =>
+  d
+    .insert(outbox)
+    .values({ tableName: table, rowId, updatedAt })
+    .onConflictDoUpdate({ target: [outbox.tableName, outbox.rowId], set: { updatedAt } });
+
+export function createSqliteRepository(db: Db, budgetId: string): Repository {
+  const outer = makeRepo(db, budgetId, null);
+  return outer;
+}
+
+function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Repository {
+  const d = db as any;
+  const s = stateOf(db);
+  const tbl = (t: TableName): any => tables[t];
+  let inOwnTx = false; // outer repo only: its transaction callback is running
 
   const repo: Repository = {
     async list<T>(table: TableName, where?: Partial<T>): Promise<T[]> {
@@ -70,18 +117,10 @@ function makeRepo(s: Shared, pending: Set<TableName> | null): Repository {
             .limit(1);
           if (existing[0]) id = existing[0].id;
         }
-        const values = {
-          ...input,
-          id,
-          budgetId,
-          updatedAt: input.updatedAt ?? new Date().toISOString(),
-          deleted: false,
-        };
+        const updatedAt = stamp(s);
+        const values = { ...input, id, budgetId, updatedAt, deleted: false };
         await d.insert(t).values(values).onConflictDoUpdate({ target: t.id, set: values });
-        await d
-          .insert(outbox)
-          .values({ tableName: table, rowId: id })
-          .onConflictDoNothing();
+        await enqueue(d, table, id, updatedAt);
         (tx as any)._touch(table);
         const saved = await d.select().from(t).where(eq(t.id, id)).limit(1);
         return saved[0] as T;
@@ -91,36 +130,25 @@ function makeRepo(s: Shared, pending: Set<TableName> | null): Repository {
     async softDelete(table: TableName, id: string): Promise<void> {
       await repo.transaction(async (tx) => {
         const t = tbl(table);
-        await d
-          .update(t)
-          .set({ deleted: true, updatedAt: new Date().toISOString() })
-          .where(eq(t.id, id));
-        await d.insert(outbox).values({ tableName: table, rowId: id }).onConflictDoNothing();
+        const updatedAt = stamp(s);
+        await d.update(t).set({ deleted: true, updatedAt }).where(eq(t.id, id));
+        await enqueue(d, table, id, updatedAt);
         (tx as any)._touch(table);
       });
     },
 
     async transaction<R>(fn: (r: Repository) => Promise<R>): Promise<R> {
-      if (pending) return fn(repo); // already inside a transaction: join it
-      const run = async (): Promise<R> => {
-        const touched = new Set<TableName>();
-        const txRepo = makeRepo(s, touched);
-        await d.run(sql.raw('BEGIN'));
-        let result: R;
+      if (touched) return fn(repo); // tx repo: join the open transaction
+      if (inOwnTx) throw new Error('use the tx repository inside transaction()');
+      return runTx(db, async (t) => {
+        const txRepo = makeRepo(db, budgetId, t);
+        inOwnTx = true;
         try {
-          result = await fn(txRepo);
-        } catch (e) {
-          await d.run(sql.raw('ROLLBACK'));
-          throw e;
+          return await fn(txRepo);
+        } finally {
+          inOwnTx = false;
         }
-        await d.run(sql.raw('COMMIT'));
-        notify(touched);
-        return result;
-      };
-      // Serialize top-level transactions on the single connection.
-      const next = s.lock.then(run, run);
-      s.lock = next.catch(() => undefined);
-      return next;
+      });
     },
 
     onChange(cb) {
@@ -130,33 +158,103 @@ function makeRepo(s: Shared, pending: Set<TableName> | null): Repository {
       };
     },
   };
-  (repo as any)._touch = (t: TableName) => pending?.add(t);
+  (repo as any)._touch = (t: TableName) => touched?.add(t);
   return repo;
 }
 
-// ---- local-only helpers (settings, outbox) ----
+// ---- sync write path ----
 
-export async function getSetting(db: Db, key: string): Promise<string | null> {
-  const rows = await (db as any).select().from(settings).where(eq(settings.key, key)).limit(1);
-  return rows[0]?.value ?? null;
+/**
+ * Apply rows pulled from the server verbatim (incl. updatedAt and deleted). Does not enqueue
+ * the outbox (except to push a locally-winning assignment collision), and notifies onChange
+ * once per table after commit.
+ */
+export async function applyRemote(
+  db: Db,
+  table: TableName,
+  rows: Record<string, any>[],
+): Promise<void> {
+  const d = db as any;
+  const t: any = tables[table];
+  const s = stateOf(db);
+  await runTx(db, async (touched) => {
+    for (const row of rows) {
+      let values = row;
+      if (table === 'assignments' && !row.deleted) {
+        const clash = await d
+          .select()
+          .from(t)
+          .where(
+            and(
+              eq(t.budgetId, row.budgetId),
+              eq(t.categoryId, row.categoryId),
+              eq(t.month, row.month),
+              eq(t.deleted, false),
+            ),
+          );
+        const local = clash.find((c: any) => c.id !== row.id);
+        if (local) {
+          if (row.updatedAt >= local.updatedAt) {
+            // remote wins: soft-delete local loser, no outbox
+            await d
+              .update(t)
+              .set({ deleted: true, updatedAt: stamp(s) })
+              .where(eq(t.id, local.id));
+          } else {
+            // local wins: store remote row as deleted and push that deletion
+            const updatedAt = stamp(s);
+            values = { ...row, deleted: true, updatedAt };
+            await enqueue(d, table, row.id, updatedAt);
+          }
+        }
+      }
+      await d.insert(t).values(values).onConflictDoUpdate({ target: t.id, set: values });
+    }
+    if (rows.length) touched.add(table);
+  });
 }
 
-export async function setSetting(db: Db, key: string, value: string): Promise<void> {
-  await (db as any)
-    .insert(settings)
-    .values({ key, value })
-    .onConflictDoUpdate({ target: settings.key, set: { value } });
+// ---- local-only helpers (settings, outbox); serialized with transactions ----
+
+export function getSetting(db: Db, key: string): Promise<string | null> {
+  return exclusive(db, async () => {
+    const rows = await (db as any).select().from(settings).where(eq(settings.key, key)).limit(1);
+    return rows[0]?.value ?? null;
+  });
 }
 
-export async function readOutbox(db: Db, limit: number): Promise<Outbox[]> {
-  const rows = await (db as any).select().from(outbox).limit(limit);
-  return rows.map((r: any) => ({ table: r.tableName, rowId: r.rowId }));
-}
-
-export async function clearOutbox(db: Db, ids: { table: string; rowId: string }[]): Promise<void> {
-  for (const { table, rowId } of ids) {
+export function setSetting(db: Db, key: string, value: string): Promise<void> {
+  return exclusive(db, async () => {
     await (db as any)
-      .delete(outbox)
-      .where(and(eq(outbox.tableName, table), eq(outbox.rowId, rowId)));
-  }
+      .insert(settings)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: settings.key, set: { value } });
+  });
+}
+
+export function readOutbox(db: Db, limit: number): Promise<Outbox[]> {
+  return exclusive(db, async () => {
+    const rows = await (db as any).select().from(outbox).limit(limit);
+    return rows.map((r: any) => ({ table: r.tableName, rowId: r.rowId, updatedAt: r.updatedAt }));
+  });
+}
+
+/** Removes only entries whose stored updatedAt equals the pushed version (newer edits stay queued). */
+export function clearOutbox(
+  db: Db,
+  items: { table: string; rowId: string; updatedAt: string }[],
+): Promise<void> {
+  return runTx(db, async () => {
+    for (const { table, rowId, updatedAt } of items) {
+      await (db as any)
+        .delete(outbox)
+        .where(
+          and(
+            eq(outbox.tableName, table),
+            eq(outbox.rowId, rowId),
+            eq(outbox.updatedAt, updatedAt),
+          ),
+        );
+    }
+  });
 }
