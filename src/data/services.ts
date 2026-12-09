@@ -3,6 +3,7 @@ import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer } from '../domain/transfers';
 import type { Account, Assignment, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
 import { createCategoryServices } from './categoryServices';
+import { createRateServices } from './rateServices';
 import type { Repository, UpsertInput } from './repository';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
@@ -80,6 +81,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
 
   return {
     ...createCategoryServices(repo, rateFor),
+    ...createRateServices(repo),
 
     async addTransaction(input: AddTransactionInput): Promise<Transaction> {
       assertDate(input.date);

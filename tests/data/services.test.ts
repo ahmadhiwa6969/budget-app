@@ -394,3 +394,49 @@ describe('edit consistency (fix round 1)', () => {
     await expect(svc.mergeCategories(byName('Fuel'), byName('Rate change'))).rejects.toThrow(/replacement/);
   });
 });
+
+describe('rates services', () => {
+  const live = (usd: number) => (async () => ({ ok: true, json: async () => ({ rates: { USD: 1, IQD: usd } }) })) as unknown as typeof fetch;
+  const fxTotal = async (repo: any) =>
+    (await repo.list('transactions', { kind: 'revaluation' })).reduce((s: number, t: Transaction) => s + t.amountIqd, 0);
+
+  test('refreshRates writes live rate, revalues, and throttles hourly', async () => {
+    const { repo, svc } = await seeded();
+    const usd = await svc.createAccount({ name: 'USD', type: 'cash', currency: 'USD', startingBalance: 42000 });
+    const t0 = new Date();
+    await svc.refreshRates({ now: t0, fetchFn: live(1480) });
+    expect(await fxTotal(repo)).toBe(71_400);
+    expect((await repo.list<any>('rates'))[0]).toMatchObject({ currency: 'USD', rateMilli: 1_480_000, source: 'live' });
+    const spy = jest.fn(live(1500));
+    await svc.refreshRates({ now: new Date(t0.getTime() + 30 * 60_000), fetchFn: spy });
+    expect(spy).not.toHaveBeenCalled();
+    await svc.refreshRates({ now: new Date(t0.getTime() + 61 * 60_000), fetchFn: spy });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await repo.list('transactions', { kind: 'revaluation' })).toHaveLength(1);
+    expect(await fxTotal(repo)).toBe(79_800);
+    expect(usd.id).toBeTruthy();
+  });
+
+  test('manual rate overrides, clearing reverts and removes zero revaluation', async () => {
+    const { repo, svc } = await seeded();
+    await svc.createAccount({ name: 'USD', type: 'cash', currency: 'USD', startingBalance: 42000 });
+    await svc.refreshRates({ fetchFn: live(1310) });
+    expect(await fxTotal(repo)).toBe(0);
+    await svc.setManualRate('USD', 1_480_000);
+    expect(await fxTotal(repo)).toBe(71_400);
+    await svc.clearManualRate('USD');
+    expect(await fxTotal(repo)).toBe(0);
+  });
+
+  test('reconcileAccount adjusts to actual and locks cleared rows', async () => {
+    const { repo, svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100000 });
+    const [open] = await repo.list<Transaction>('transactions', { accountId: a.id });
+    await svc.updateTransaction(open.id, { cleared: 'cleared' });
+    const adj = await svc.reconcileAccount(a.id, 90000, D);
+    expect(adj).toMatchObject({ amount: -10000, amountIqd: -10000, kind: 'adjustment', cleared: 'reconciled' });
+    const rows = await repo.list<Transaction>('transactions', { accountId: a.id });
+    expect(rows.every((r) => r.cleared === 'reconciled')).toBe(true);
+    expect(await svc.reconcileAccount(a.id, 90000, D)).toBeNull();
+  });
+});
