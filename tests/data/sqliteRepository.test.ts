@@ -152,14 +152,33 @@ describe('sqliteRepository', () => {
     expect(await readOutbox(db, 10)).toMatchObject([{ table: 'assignments', rowId: 'rem2' }]);
   });
 
-  test('outer repo inside transaction() throws instead of deadlocking', async () => {
+  test('concurrent outer upsert queues behind an in-flight transaction', async () => {
     const { repo } = setup();
-    await expect(
-      repo.transaction(async () => {
-        await repo.upsert<Account>('accounts', { ...acct });
-      }),
-    ).rejects.toThrow('use the tx repository inside transaction()');
-    expect(await repo.list<Account>('accounts')).toEqual([]);
+    const order: string[] = [];
+    const tx = repo.transaction(async (t) => {
+      await t.upsert<Account>('accounts', { ...acct, name: 'T' });
+      await new Promise((r) => setTimeout(r, 20));
+      order.push('tx-end');
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    const outer = repo.upsert<Account>('accounts', { ...acct, name: 'O' }).then(() => order.push('outer'));
+    await Promise.all([tx, outer]);
+    expect(order).toEqual(['tx-end', 'outer']);
+    expect((await repo.list<Account>('accounts')).map((a) => a.name).sort()).toEqual(['O', 'T']);
+  });
+
+  test('two concurrent transactions serialize', async () => {
+    const { repo } = setup();
+    const order: string[] = [];
+    const run = (n: string) =>
+      repo.transaction(async (t) => {
+        order.push(n + '-start');
+        await t.upsert<Account>('accounts', { ...acct, name: n });
+        await new Promise((r) => setTimeout(r, 10));
+        order.push(n + '-end');
+      });
+    await Promise.all([run('a'), run('b')]);
+    expect(order).toEqual(['a-start', 'a-end', 'b-start', 'b-end']);
   });
 
   test('two repos on one db and helpers are serialized safely', async () => {

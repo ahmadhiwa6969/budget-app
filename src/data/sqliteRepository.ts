@@ -76,7 +76,6 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
   const d = db as any;
   const s = stateOf(db);
   const tbl = (t: TableName): any => tables[t];
-  let inOwnTx = false; // outer repo only: its transaction callback is running
 
   const repo: Repository = {
     async list<T>(table: TableName, where?: Partial<T>): Promise<T[]> {
@@ -137,18 +136,15 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
       });
     },
 
+    /**
+     * Runs fn atomically; concurrent writes/transactions on the same db queue behind it.
+     * Inside fn, use ONLY the provided tx repository. Calling the outer repository, or the
+     * helpers (getSetting/setSetting/readOutbox/clearOutbox/applyRemote), from inside fn would
+     * wait on the lock the transaction itself holds and never complete.
+     */
     async transaction<R>(fn: (r: Repository) => Promise<R>): Promise<R> {
       if (touched) return fn(repo); // tx repo: join the open transaction
-      if (inOwnTx) throw new Error('use the tx repository inside transaction()');
-      return runTx(db, async (t) => {
-        const txRepo = makeRepo(db, budgetId, t);
-        inOwnTx = true;
-        try {
-          return await fn(txRepo);
-        } finally {
-          inOwnTx = false;
-        }
-      });
+      return runTx(db, (t) => fn(makeRepo(db, budgetId, t)));
     },
 
     onChange(cb) {
@@ -214,7 +210,8 @@ export async function applyRemote(
   });
 }
 
-// ---- local-only helpers (settings, outbox); serialized with transactions ----
+// ---- local-only helpers (settings, outbox); queue behind the per-db lock ----
+// Do not call these from inside a transaction() callback (they would wait on the transaction itself).
 
 export function getSetting(db: Db, key: string): Promise<string | null> {
   return exclusive(db, async () => {
