@@ -1,0 +1,157 @@
+import type { Repository } from '../../src/data/repository';
+import type { Account, Assignment, Budget, Category, Transaction } from '../../src/domain/types';
+
+export const CONTRACT_BUDGET = 'b1';
+const acct = { name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
+
+/**
+ * Behaviour every Repository must share with the SQLite reference (src/data/sqliteRepository.ts).
+ * `make` returns a fresh, empty repository for budget CONTRACT_BUDGET.
+ */
+export function describeRepositoryContract(name: string, make: () => Repository) {
+  describe(`${name}: Repository contract`, () => {
+    test('upsert stamps id, budgetId, deleted and an ISO updatedAt; get reads it back', async () => {
+      const repo = make();
+      const a = await repo.upsert<Account>('accounts', { ...acct });
+      expect(a.id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(a.budgetId).toBe(CONTRACT_BUDGET);
+      expect(a.deleted).toBe(false);
+      expect(new Date(a.updatedAt).toISOString()).toBe(a.updatedAt);
+      expect(await repo.get<Account>('accounts', a.id)).toEqual(a);
+      expect(await repo.get<Account>('accounts', 'missing')).toBeNull();
+      const b = await repo.upsert<Account>('accounts', { ...acct, id: a.id, name: 'Wallet' });
+      expect(b.id).toBe(a.id);
+      expect(await repo.list<Account>('accounts')).toEqual([b]);
+    });
+
+    test('passed sync fields are ignored; the budget row always gets the repo budget id', async () => {
+      const repo = make();
+      const a = await repo.upsert<Account>('accounts', {
+        ...acct,
+        budgetId: 'other',
+        deleted: true,
+        updatedAt: '2000-01-01T00:00:00.000Z',
+      } as any);
+      expect(a).toMatchObject({ budgetId: CONTRACT_BUDGET, deleted: false });
+      expect(a.updatedAt > '2000-01-01T00:00:00.000Z').toBe(true);
+      const b = await repo.upsert<Budget>('budgets', { name: 'Home', baseCurrency: 'IQD' });
+      expect(b.id).toBe(CONTRACT_BUDGET);
+    });
+
+    test('omitted columns read back as their defaults or null', async () => {
+      const repo = make();
+      const t = await repo.upsert<Transaction>('transactions', {
+        accountId: 'a', date: '2026-12-01', amount: -5, amountIqd: -5,
+      } as any);
+      expect(t).toMatchObject({
+        kind: 'normal', cleared: 'uncleared', approved: true, rateMilli: 1000, categorySource: 'manual',
+        categoryId: null, payeeId: null, name: null, flag: null, time: null,
+      });
+      expect(await repo.list<Transaction>('transactions', { categoryId: null })).toHaveLength(1);
+    });
+
+    test('upsert of a spread row advances updatedAt', async () => {
+      const repo = make();
+      const a = await repo.upsert<Account>('accounts', { ...acct });
+      const b = await repo.upsert<Account>('accounts', { ...a, name: 'X' });
+      expect(b.updatedAt > a.updatedAt).toBe(true);
+      expect(b.name).toBe('X');
+    });
+
+    test('softDelete hides the row from list and get', async () => {
+      const repo = make();
+      const a = await repo.upsert<Account>('accounts', { ...acct });
+      await repo.softDelete('accounts', a.id);
+      expect(await repo.list<Account>('accounts')).toEqual([]);
+      expect(await repo.get<Account>('accounts', a.id)).toBeNull();
+    });
+
+    test('assignment upsert by (category, month) replaces, not duplicates', async () => {
+      const repo = make();
+      const first = await repo.upsert<Assignment>('assignments', { categoryId: 'c', month: '2026-12', amountIqd: 5 });
+      const second = await repo.upsert<Assignment>('assignments', { categoryId: 'c', month: '2026-12', amountIqd: 9 });
+      expect(second.id).toBe(first.id);
+      await repo.upsert<Assignment>('assignments', { categoryId: 'c', month: '2027-01', amountIqd: 1 });
+      const rows = await repo.list<Assignment>('assignments', { categoryId: 'c', month: '2026-12' });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amountIqd).toBe(9);
+      // A deleted assignment is not reused.
+      await repo.softDelete('assignments', first.id);
+      const third = await repo.upsert<Assignment>('assignments', { categoryId: 'c', month: '2026-12', amountIqd: 2 });
+      expect(third.id).not.toBe(first.id);
+    });
+
+    test('transaction() rolls back on throw and notifies once per table only on commit', async () => {
+      const repo = make();
+      const seen: string[] = [];
+      repo.onChange((t) => seen.push(t));
+      const kept = await repo.upsert<Account>('accounts', { ...acct, name: 'Kept' });
+      seen.length = 0;
+      await expect(
+        repo.transaction(async (tx) => {
+          await tx.upsert<Account>('accounts', { ...acct });
+          await tx.upsert<Account>('accounts', { ...kept, name: 'Changed' });
+          await tx.softDelete('accounts', kept.id);
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(await repo.list<Account>('accounts')).toEqual([kept]);
+      expect(seen).toEqual([]);
+      const result = await repo.transaction(async (tx) => {
+        await tx.upsert<Account>('accounts', { ...acct });
+        await tx.upsert<Account>('accounts', { ...acct, name: 'B' });
+        expect(await tx.list<Account>('accounts')).toHaveLength(3); // tx sees its own writes
+        return 'ok';
+      });
+      expect(result).toBe('ok');
+      expect(await repo.list<Account>('accounts')).toHaveLength(3);
+      expect(seen).toEqual(['accounts']);
+    });
+
+    test('onChange unsubscribe, list filters, JSON target', async () => {
+      const repo = make();
+      const seen: string[] = [];
+      const off = repo.onChange((t) => seen.push(t));
+      const c = await repo.upsert<Category>('categories', {
+        groupId: 'g', name: 'Rent', sort: 0, hidden: false, icon: null, color: null,
+        systemKey: null, target: { type: 'monthly', amount: 500000 },
+      });
+      expect((await repo.get<Category>('categories', c.id))!.target).toEqual({ type: 'monthly', amount: 500000 });
+      expect(await repo.list<Category>('categories', { hidden: true })).toEqual([]);
+      expect(await repo.list<Category>('categories', { systemKey: null })).toHaveLength(1);
+      expect(await repo.list<Category>('categories', { name: 'Rent', systemKey: undefined })).toHaveLength(1);
+      off();
+      await repo.softDelete('categories', c.id);
+      expect(seen).toEqual(['categories']);
+    });
+
+    test('concurrent outer upsert queues behind an in-flight transaction', async () => {
+      const repo = make();
+      const order: string[] = [];
+      const tx = repo.transaction(async (t) => {
+        await t.upsert<Account>('accounts', { ...acct, name: 'T' });
+        await new Promise((r) => setTimeout(r, 20));
+        order.push('tx-end');
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      const outer = repo.upsert<Account>('accounts', { ...acct, name: 'O' }).then(() => order.push('outer'));
+      await Promise.all([tx, outer]);
+      expect(order).toEqual(['tx-end', 'outer']);
+      expect((await repo.list<Account>('accounts')).map((a) => a.name).sort()).toEqual(['O', 'T']);
+    });
+
+    test('two concurrent transactions serialize', async () => {
+      const repo = make();
+      const order: string[] = [];
+      const run = (n: string) =>
+        repo.transaction(async (t) => {
+          order.push(n + '-start');
+          await t.upsert<Account>('accounts', { ...acct, name: n });
+          await new Promise((r) => setTimeout(r, 10));
+          order.push(n + '-end');
+        });
+      await Promise.all([run('a'), run('b')]);
+      expect(order).toEqual(['a-start', 'a-end', 'b-start', 'b-end']);
+    });
+  });
+}

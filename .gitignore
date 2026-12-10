@@ -46,3 +46,8 @@ example
 .superpowers/
 *.keystore
 .env*
+
+# web smoke test output
+dist-e2e/
+test-results/
+playwright-report/

@@ -10,6 +10,7 @@ import { type DeviceDbDriver, deviceDbDriver } from '../data/deviceDb';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
+import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
 export type SessionUser = { id: string; email: string | null };
 
@@ -21,7 +22,7 @@ export class UnsyncedChangesError extends Error {
   }
 }
 
-export const NOT_CONFIGURED = "Cloud sign-in isn't configured yet.";
+export const NOT_CONFIGURED = 'Not connected — configure Supabase';
 export const BUDGET_UNREACHABLE = "Can't reach the server to load your budget.";
 const LOCAL_USER: SessionUser = { id: 'local', email: null };
 const KEY_BUDGET = 'budget.id';
@@ -105,11 +106,11 @@ const toUser = (u: User): SessionUser => ({ id: u.id, email: u.email ?? null });
 
 export function SessionProvider({
   children,
-  client = supabase,
+  client = FAKE_REPO ? null : supabase,
   deviceDb,
 }: {
   children: React.ReactNode;
-  /** Defaults to the app's Supabase client (null when unconfigured). */
+  /** Defaults to the app's Supabase client (null when unconfigured, and in the test-only fake-repo build). */
   client?: SupabaseClient | null;
   /** Defaults to the expo-sqlite device DB on native and none on web. */
   deviceDb?: DeviceDbDriver | null;
@@ -248,6 +249,11 @@ export function SessionProvider({
 
     async function start(): Promise<void> {
       await ensureDb();
+      if (!client && FAKE_REPO) {
+        // Test-only web build: local-only with a fixed in-memory budget (see fakeRepo.ts).
+        update({ user: LOCAL_USER, budgetId: FAKE_BUDGET_ID });
+        return;
+      }
       if (!client) {
         // Unconfigured: local-only on the device, sign-in screen with a notice on web.
         const budgetId = dbRef.current ? await getSetting(dbRef.current, KEY_BUDGET) : null;

@@ -20,7 +20,7 @@ export function RtaBanner({
         <Text style={[styles.label, { color: fg }]}>
           {over ? 'Assigned too much — take some back' : 'Ready to Assign'}
         </Text>
-        <Text style={[styles.amount, { color: fg }]}>{formatMoney(readyToAssign, 'IQD', { withCode: true })}</Text>
+        <Text testID="rta-amount" style={[styles.amount, { color: fg }]}>{formatMoney(readyToAssign, 'IQD', { withCode: true })}</Text>
         {!over && needed > 0 ? (
           <Text style={[styles.sub, { color: fg }]}>{`Needed this month: ${formatMoney(needed, 'IQD')}`}</Text>
         ) : null}

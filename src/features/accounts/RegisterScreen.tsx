@@ -17,7 +17,8 @@ import { useLedger } from './useLedger';
 
 type Filter = 'all' | 'uncleared' | 'flagged';
 
-export function RegisterScreen({ id }: { id: string }) {
+/** `embedded`: shown beside Plan in the wide layout (no Back; stays put after closing the account). */
+export function RegisterScreen({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const router = useRouter();
   const rateServices = useRateServices();
   const ledger = useLedger();
@@ -34,12 +35,13 @@ export function RegisterScreen({ id }: { id: string }) {
     [ledger, id],
   );
   const back = () => router.navigate('/accounts' as Href);
+  const onBack = embedded ? undefined : back;
 
   if (!ledger) return <View style={styles.root} />;
   if (!account)
     return (
       <View style={styles.root}>
-        <Header title="Account" onBack={back} />
+        <Header title="Account" onBack={onBack} />
         <Text style={styles.empty}>This account no longer exists.</Text>
       </View>
     );
@@ -56,7 +58,7 @@ export function RegisterScreen({ id }: { id: string }) {
     <View style={styles.root}>
       <Header
         title={account.name}
-        onBack={back}
+        onBack={onBack}
         onActions={account.closed ? undefined : () => setSheet('actions')}
       />
       <FlatList
@@ -117,7 +119,7 @@ export function RegisterScreen({ id }: { id: string }) {
         />
       ) : null}
       {sheet === 'actions' ? (
-        <CloseAccountSheet account={account} balance={totals.balance} onClosed={back} onClose={() => setSheet(null)} />
+        <CloseAccountSheet account={account} balance={totals.balance} onClosed={onBack} onClose={() => setSheet(null)} />
       ) : null}
     </View>
   );
@@ -132,7 +134,7 @@ function CloseAccountSheet({
 }: {
   account: Account;
   balance: number;
-  onClosed: () => void;
+  onClosed?: () => void;
   onClose: () => void;
 }) {
   const services = useServices();
@@ -144,7 +146,7 @@ function CloseAccountSheet({
       if (balance !== 0) throw new Error('Bring the balance to 0 before closing this account.');
       await services.closeAccount(account.id);
       onClose();
-      onClosed();
+      onClosed?.();
     });
   return (
     <Sheet visible onClose={onClose}>
@@ -163,12 +165,14 @@ function CloseAccountSheet({
   );
 }
 
-function Header({ title, onBack, onActions }: { title: string; onBack: () => void; onActions?: () => void }) {
+function Header({ title, onBack, onActions }: { title: string; onBack?: () => void; onActions?: () => void }) {
   return (
     <View style={styles.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back" style={styles.iconButton} onPress={onBack}>
-        <Feather name="chevron-left" size={26} color={theme.color.ink2} />
-      </Pressable>
+      {onBack ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" style={styles.iconButton} onPress={onBack}>
+          <Feather name="chevron-left" size={26} color={theme.color.ink2} />
+        </Pressable>
+      ) : null}
       <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
         {title}
       </Text>

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import { createMemoryRepository } from '../data/memoryRepository';
 import { createRateServices } from '../data/rateServices';
 import type { Repository, TableName } from '../data/repository';
 import { createServices, type Services } from '../data/services';
@@ -12,12 +13,14 @@ import { computeBudget, type MonthView } from '../domain/budget';
 import { effectiveRate } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
+import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
 
 export type RepoFactory = (ctx: { budgetId: string; db: Db | null; client: SupabaseClient | null }) => Repository;
 
-/** SQLite on the device, Supabase on web. */
+/** SQLite on the device, Supabase on web; in memory in the test-only fake-repo web build. */
 export const defaultRepoFactory: RepoFactory = ({ budgetId, db, client }) => {
+  if (FAKE_REPO) return createMemoryRepository(budgetId);
   if (db) return createSqliteRepository(db, budgetId);
   if (client) return createSupabaseRepository(client, budgetId);
   throw new Error('No data store: neither a device database nor a Supabase client is available.');
