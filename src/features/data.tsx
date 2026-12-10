@@ -200,6 +200,31 @@ export function useRateServices(): RateServices {
   return useLoaded().rateServices;
 }
 
+/**
+ * Whether the signed-in budget has been seeded (has its Ready to Assign category); null while that
+ * is unknown (no budget yet, loading, or a failed load). Drives the onboarding guard.
+ */
+export function useBudgetSeeded(): boolean | null {
+  const repo = useContext(DataCtx)?.repo ?? null;
+  const [state, setState] = useState<{ repo: Repository; seeded: boolean } | null>(null);
+  useEffect(() => {
+    if (!repo) return;
+    let alive = true;
+    const check = () =>
+      repo.list<Category>('categories', { systemKey: 'rta' }).then(
+        (rows) => alive && setState({ repo, seeded: rows.length > 0 }),
+        () => undefined,
+      );
+    const unsub = repo.onChange((t) => t === 'categories' && void check());
+    void check();
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [repo]);
+  return repo && state?.repo === repo ? state.seeded : null;
+}
+
 export function useSyncStatus(): SyncState {
   return useContext(SyncCtx);
 }

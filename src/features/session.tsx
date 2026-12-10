@@ -410,10 +410,18 @@ export function SessionProvider({
 
 /**
  * Where the app must be for this session, or null if the current route is fine:
- * no user → sign-in; no budget → onboarding; otherwise anywhere but auth/onboarding (→ Plan).
+ * no user → sign-in; no budget, or a budget not yet seeded → onboarding; otherwise anywhere but
+ * auth/onboarding (→ Plan). `seeded` is null while that is still being read (stay put); omitted
+ * means seeded. `holdOnboarding` keeps the app on onboarding while it is finishing.
  */
 export function routeFor(
-  s: { user: SessionUser | null; budgetId: string | null; budgetUnknown?: boolean },
+  s: {
+    user: SessionUser | null;
+    budgetId: string | null;
+    budgetUnknown?: boolean;
+    seeded?: boolean | null;
+    holdOnboarding?: boolean;
+  },
   segments: string[],
 ): string | null {
   const first = segments[0];
@@ -421,18 +429,21 @@ export function routeFor(
   // Unknown budget: stay put; the root layout covers the app with the retry screen.
   if (s.budgetUnknown) return null;
   if (!s.budgetId) return first === 'onboarding' ? null : '/onboarding';
+  if (s.seeded === null) return null;
+  if (s.seeded === false) return first === 'onboarding' ? null : '/onboarding';
+  if (s.holdOnboarding && first === 'onboarding') return null;
   return first === undefined || first === '(auth)' || first === 'onboarding' || first === 'auth' ? '/plan' : null;
 }
 
 /** Root-layout guard: keeps the current route consistent with the session. */
-export function useSessionRedirect(): void {
+export function useSessionRedirect(extra: { seeded?: boolean | null; holdOnboarding?: boolean } = {}): void {
   const s = useSession();
   const segments = useSegments() as string[];
   const router = useRouter();
   const path = segments.join('/');
   useEffect(() => {
     if (!s.ready) return;
-    const to = routeFor(s, path ? path.split('/') : []);
+    const to = routeFor({ ...s, ...extra }, path ? path.split('/') : []);
     if (to) router.replace(to as Href);
-  }, [s.ready, s.user, s.budgetId, s.budgetUnknown, path]);
+  }, [s.ready, s.user, s.budgetId, s.budgetUnknown, extra.seeded, extra.holdOnboarding, path]);
 }

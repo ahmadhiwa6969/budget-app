@@ -12,7 +12,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, View } from 'react-native';
 
 import { getSetting } from '../src/data/sqliteRepository';
-import { DataProvider } from '../src/features/data';
+import { DataProvider, useBudgetSeeded } from '../src/features/data';
+import { useOnboardingInProgress } from '../src/features/onboarding/progress';
 import {
   BUDGET_UNREACHABLE,
   SessionProvider,
@@ -50,7 +51,9 @@ export default function RootLayout() {
 
 function AppShell() {
   const session = useSession();
-  useSessionRedirect();
+  const seeded = useBudgetSeeded();
+  const holdOnboarding = useOnboardingInProgress();
+  useSessionRedirect({ seeded, holdOnboarding });
 
   useEffect(() => {
     if (session.ready || session.error) SplashScreen.hideAsync();

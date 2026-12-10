@@ -36,12 +36,18 @@ jest.mock('expo-local-authentication', () => ({
 import { createSqliteRepository, getSetting, readOutbox } from '../../src/data/sqliteRepository';
 import { DataProvider, useDataReady, useRepo } from '../../src/features/data';
 import { SessionProvider, UnsyncedChangesError, useSession } from '../../src/features/session';
-import type { Account } from '../../src/domain/types';
+import type { Account, Budget, Category } from '../../src/domain/types';
 
 const CASH = { name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
 /** An unsynced local write by the previous account. */
 const unsyncedRow = async (db: any) => {
   await createSqliteRepository(db, 'b-old').upsert<Account>('accounts', { ...CASH });
+};
+/** Marks the budget as already seeded (it has its Ready to Assign category), so it routes to Plan. */
+const seededBudget = (budgetId: string) => async (db: any) => {
+  await createSqliteRepository(db, budgetId).upsert<Category>('categories', {
+    groupId: 'g', name: 'Inflow: Ready to Assign', sort: 0, hidden: true, icon: null, color: null, systemKey: 'rta', target: null,
+  });
 };
 const OLD_ACCOUNT = { 'budget.id': 'b-old', 'auth.userId': 'u1', 'auth.email': 'old@example.com' };
 const CONFLICT_TEXT = "This phone has changes from old@example.com that haven't synced.";
@@ -87,7 +93,7 @@ describe('routing', () => {
 
   test('a discovered budget membership is stored and routes to the tabs', async () => {
     mockClient = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }] });
-    mockDriver = testDeviceDb();
+    mockDriver = testDeviceDb({}, seededBudget('b-remote'));
     await renderRouter(routes(), { initialUrl: '/' });
     await waitFor(() => expect(screen).toHavePathname('/plan'));
     expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBe('b-remote');
@@ -97,7 +103,7 @@ describe('routing', () => {
   test('a failed budget lookup shows the retry screen, not onboarding, until the server answers', async () => {
     const opts = { user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }], lookupError: true };
     mockClient = fakeSupabase(opts);
-    mockDriver = testDeviceDb();
+    mockDriver = testDeviceDb({}, seededBudget('b-remote'));
     await renderRouter(routes(), { initialUrl: '/' });
     expect(await screen.findByText("Can't reach the server to load your budget.")).toBeTruthy();
     expect(screen).not.toHavePathname('/onboarding');
@@ -128,7 +134,7 @@ describe('routing', () => {
 
   test('local-only (Supabase unconfigured) skips sign-in and uses the stored budget', async () => {
     mockClient = null;
-    mockDriver = testDeviceDb({ 'budget.id': 'b-local' });
+    mockDriver = testDeviceDb({ 'budget.id': 'b-local' }, seededBudget('b-local'));
     await renderRouter(routes(), { initialUrl: '/' });
     await waitFor(() => expect(screen).toHavePathname('/plan'));
     expect(mockEngine.start).not.toHaveBeenCalled();
@@ -292,5 +298,18 @@ describe('session', () => {
     await screen.findByText('ready');
     expect(await out.repo!.get<{ name: string }>('budgets', id)).toMatchObject({ name: 'Home' });
     expect(client.rpc).not.toHaveBeenCalled(); // remote creation is left to sync's ensureBudget
+  });
+});
+
+describe('routing: unseeded budget', () => {
+  test('a budget that was created but never seeded goes back to onboarding with its name prefilled', async () => {
+    mockClient = null;
+    mockDriver = testDeviceDb({ 'budget.id': 'b-half' }, async (db) => {
+      await createSqliteRepository(db, 'b-half').upsert<Budget>('budgets', { name: 'Half done', baseCurrency: 'IQD' });
+    });
+    await renderRouter(routes(), { initialUrl: '/plan' });
+    await waitFor(() => expect(screen).toHavePathname('/onboarding'));
+    await fireEvent.press(await screen.findByLabelText('Continue'));
+    expect(await screen.findByDisplayValue('Half done')).toBeTruthy();
   });
 });
