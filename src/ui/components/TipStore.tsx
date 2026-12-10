@@ -3,6 +3,8 @@ import React, { createContext, useContext } from 'react';
 export type TipStore = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
+  /** Removes every key starting with `prefix`. Optional so older stores keep working. */
+  clear?(prefix: string): Promise<void>;
 };
 
 function memoryStore(): TipStore {
@@ -11,6 +13,9 @@ function memoryStore(): TipStore {
     get: async (k) => m.get(k) ?? null,
     set: async (k, v) => {
       m.set(k, v);
+    },
+    clear: async (prefix) => {
+      for (const k of [...m.keys()]) if (k.startsWith(prefix)) m.delete(k);
     },
   };
 }

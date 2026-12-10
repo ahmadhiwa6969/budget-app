@@ -243,6 +243,13 @@ export function setSetting(db: Db, key: string, value: string): Promise<void> {
   });
 }
 
+/** Deletes every setting whose key starts with `prefix`. */
+export function clearSettings(db: Db, prefix: string): Promise<void> {
+  return exclusive(db, async () => {
+    await (db as any).delete(settings).where(sql`substr(${settings.key}, 1, ${prefix.length}) = ${prefix}`);
+  });
+}
+
 /** Rows by id as stored locally, including soft-deleted ones (repo.get hides those). */
 export function readRows(
   db: Db,

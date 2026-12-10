@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { createRateServices } from '../data/rateServices';
 import type { Repository, TableName } from '../data/repository';
 import { createServices, type Services } from '../data/services';
-import { createSqliteRepository, type Db, getSetting, setSetting } from '../data/sqliteRepository';
+import { clearSettings, createSqliteRepository, type Db, getSetting, setSetting } from '../data/sqliteRepository';
 import { createSupabaseRepository } from '../data/supabaseRepository';
 import { createSyncEngine, isNetworkError, supabaseRemote, type SyncStatus } from '../data/sync/syncEngine';
 import type { CurrencyCode } from '../domain/currency';
@@ -195,7 +195,11 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
 }
 
 function settingsTipStore(db: Db): TipStore {
-  return { get: (k) => getSetting(db, k), set: (k, v) => setSetting(db, k, v) };
+  return {
+    get: (k) => getSetting(db, k),
+    set: (k, v) => setSetting(db, k, v),
+    clear: (prefix) => clearSettings(db, prefix),
+  };
 }
 
 const webTipStore: TipStore = {
@@ -204,6 +208,11 @@ const webTipStore: TipStore = {
   },
   async set(k, v) {
     if (typeof localStorage !== 'undefined') localStorage.setItem(`budget:${k}`, v);
+  },
+  async clear(prefix) {
+    if (typeof localStorage === 'undefined') return;
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith(`budget:${prefix}`));
+    for (const k of keys) localStorage.removeItem(k);
   },
 };
 

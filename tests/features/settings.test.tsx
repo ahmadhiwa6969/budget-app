@@ -1,0 +1,220 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { getSetting, setSetting } from '../../src/data/sqliteRepository';
+import type { Repository } from '../../src/data/repository';
+import type { Services } from '../../src/data/services';
+import { effectiveRate } from '../../src/domain/rates';
+import type { RateEntry } from '../../src/domain/types';
+import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
+import { SessionProvider } from '../../src/features/session';
+import { ExportScreen } from '../../src/features/settings/ExportScreen';
+import { MoreScreen } from '../../src/features/settings/MoreScreen';
+import { RatesScreen } from '../../src/features/settings/RatesScreen';
+import { SecurityScreen } from '../../src/features/settings/SecurityScreen';
+import { shareFile } from '../../src/platform/export';
+import { testDeviceDb } from '../support/sessionFakes';
+
+const mockFetchLive = jest.fn(async (): Promise<Record<string, number>> => ({}));
+jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: (...a: unknown[]) => (mockFetchLive as any)(...a) }));
+jest.mock('../../src/platform/export', () => ({
+  ...jest.requireActual('../../src/platform/export'),
+  shareFile: jest.fn(async () => undefined),
+}));
+
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+
+const mockPush = jest.fn();
+const mockBack = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockPush, back: mockBack, navigate: jest.fn(), replace: jest.fn() }),
+}));
+
+type Out = { services?: Services; repo?: Repository };
+function Probe({ out, children }: { out: Out; children: () => React.ReactNode }) {
+  return useDataReady() ? <Inner out={out}>{children}</Inner> : null;
+}
+function Inner({ out, children }: { out: Out; children: () => React.ReactNode }) {
+  out.services = useServices();
+  out.repo = useRepo();
+  return <>{children()}</>;
+}
+
+async function mount(
+  seed: (s: Services, repo: Repository) => Promise<void>,
+  ui: () => React.ReactNode,
+  settings: Record<string, string> = { 'budget.id': 'b1' },
+) {
+  const out: Out = {};
+  const device = testDeviceDb(settings);
+  let ready = false;
+  const view = { render: () => (ready ? ui() : null) };
+  const tree = () => (
+    <SessionProvider client={null} deviceDb={device}>
+      <DataProvider>
+        <Probe out={out}>{view.render}</Probe>
+      </DataProvider>
+    </SessionProvider>
+  );
+  const r = await render(tree());
+  await waitFor(() => expect(out.services).toBeDefined());
+  const { services, repo } = out as Required<Out>;
+  await act(async () => {
+    await services.seedBudget('Home', ['Groceries']);
+    await seed(services, repo);
+  });
+  ready = true;
+  await r.rerender(tree());
+  return { services, repo, db: () => device.opened[0] };
+}
+
+const liveUsd = (repo: Repository, rateMilli = 1_310_000) =>
+  repo.upsert<RateEntry>('rates', {
+    currency: 'USD', rateMilli, source: 'live', effectiveAt: '2026-12-09T08:30:00.000Z', cleared: false,
+  });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFetchLive.mockResolvedValue({});
+});
+
+describe('rates screen', () => {
+  test('manual rate override shows and clears', async () => {
+    const { repo } = await mount(
+      async (s, repo) => {
+        await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+        await liveUsd(repo);
+      },
+      () => <RatesScreen />,
+    );
+    expect(await screen.findByText('Live 1,310')).toBeTruthy();
+    expect(screen.queryByText('Use live rate')).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText('USD manual rate'), '1500.5');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save USD rate' }));
+    expect(await screen.findByText('Manual 1,500.5 in use')).toBeTruthy();
+    expect(effectiveRate('USD', await repo.list<RateEntry>('rates'))).toBe(1_500_500);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Use live rate' }));
+    await waitFor(() => expect(screen.queryByText('Use live rate')).toBeNull());
+    expect(screen.getByText('Live 1,310')).toBeTruthy();
+    expect(effectiveRate('USD', await repo.list<RateEntry>('rates'))).toBe(1_310_000);
+  });
+
+  test('USD is always listed; invalid input is rejected inline; other account currencies appear', async () => {
+    await mount(
+      async (s) => {
+        await s.createAccount({ name: 'Euros', type: 'cash', currency: 'EUR', startingBalance: 0 });
+      },
+      () => <RatesScreen />,
+    );
+    expect(await screen.findByLabelText('USD manual rate')).toBeTruthy();
+    expect(screen.getByLabelText('EUR manual rate')).toBeTruthy();
+    expect(screen.queryByLabelText('GBP manual rate')).toBeNull();
+    expect(screen.getAllByText('No rate yet').length).toBe(2);
+    await fireEvent.changeText(screen.getByLabelText('USD manual rate'), 'abc');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save USD rate' }));
+    expect(await screen.findByText('Enter a rate like 1310 or 1310.5')).toBeTruthy();
+  });
+
+  test('Refresh now fetches live rates and shows offline errors inline', async () => {
+    await mount(
+      async (s) => {
+        await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      },
+      () => <RatesScreen />,
+    );
+    mockFetchLive.mockRejectedValueOnce(new Error('Network request failed'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Refresh now' }));
+    expect(await screen.findByText('Network request failed')).toBeTruthy();
+    mockFetchLive.mockResolvedValueOnce({ USD: 1_320_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh now' }));
+    expect(await screen.findByText('Live 1,320')).toBeTruthy();
+    expect(screen.queryByText('Network request failed')).toBeNull();
+  });
+});
+
+describe('security screen', () => {
+  test('toggle and timeout write the settings the app lock reads', async () => {
+    const { db } = await mount(async () => undefined, () => <SecurityScreen />);
+    const toggle = await screen.findByLabelText('App lock');
+    expect(toggle.props.value).toBe(true);
+    await fireEvent(toggle, 'valueChange', false);
+    await waitFor(async () => expect(await getSetting(db(), 'lock.enabled')).toBe('false'));
+    await fireEvent(screen.getByLabelText('App lock'), 'valueChange', true);
+    await waitFor(async () => expect(await getSetting(db(), 'lock.enabled')).toBe('true'));
+
+    expect(screen.getByRole('button', { name: '1 min' }).props.accessibilityState.selected).toBe(true);
+    await fireEvent.press(screen.getByRole('button', { name: '5 min' }));
+    await waitFor(async () => expect(await getSetting(db(), 'lock.timeoutSec')).toBe('300'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Immediately' }));
+    await waitFor(async () => expect(await getSetting(db(), 'lock.timeoutSec')).toBe('0'));
+    expect(screen.getByRole('button', { name: 'Immediately' }).props.accessibilityState.selected).toBe(true);
+  });
+
+  test('shows stored values', async () => {
+    await mount(async () => undefined, () => <SecurityScreen />, {
+      'budget.id': 'b1', 'lock.enabled': 'false', 'lock.timeoutSec': '300',
+    });
+    expect((await screen.findByLabelText('App lock')).props.value).toBe(false);
+    expect(screen.getByRole('button', { name: '5 min' }).props.accessibilityState.selected).toBe(true);
+  });
+});
+
+describe('export screen', () => {
+  test('shares the JSON and CSV files', async () => {
+    await mount(
+      async (s) => {
+        await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 1000 });
+      },
+      () => <ExportScreen />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Export budget (JSON)' }));
+    await waitFor(() => expect(shareFile).toHaveBeenCalledTimes(1));
+    const [name, content, mime] = (shareFile as jest.Mock).mock.calls[0];
+    expect(name).toMatch(/^budget-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(mime).toBe('application/json');
+    expect(JSON.parse(content).version).toBe(1);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Export transactions (CSV)' }));
+    await waitFor(() => expect(shareFile).toHaveBeenCalledTimes(2));
+    const [csvName, csv, csvMime] = (shareFile as jest.Mock).mock.calls[1];
+    expect(csvName).toMatch(/^transactions-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(csvMime).toBe('text/csv');
+    expect(csv.split('\n')[0]).toBe('date,account,payee,name,category,amount,currency,amount_iqd,rate,cleared');
+  });
+
+  test('a failing share shows the error', async () => {
+    (shareFile as jest.Mock).mockRejectedValueOnce(new Error('Sharing is not available'));
+    await mount(async () => undefined, () => <ExportScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Export budget (JSON)' }));
+    expect(await screen.findByText('Sharing is not available')).toBeTruthy();
+  });
+});
+
+describe('more screen', () => {
+  test('links to categories, rates, security, export', async () => {
+    await mount(async () => undefined, () => <MoreScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: /^Categories/ }));
+    expect(mockPush).toHaveBeenLastCalledWith('/categories');
+    await fireEvent.press(screen.getByRole('button', { name: /^Rates/ }));
+    expect(mockPush).toHaveBeenLastCalledWith('/settings/rates');
+    await fireEvent.press(screen.getByRole('button', { name: /^Security/ }));
+    expect(mockPush).toHaveBeenLastCalledWith('/settings/security');
+    await fireEvent.press(screen.getByRole('button', { name: /^Export/ }));
+    expect(mockPush).toHaveBeenLastCalledWith('/settings/export');
+  });
+
+  test('Show tips again clears every tip key and confirms', async () => {
+    const { db } = await mount(async () => undefined, () => <MoreScreen />);
+    await act(async () => {
+      await setSetting(db(), 'tip:plan', '1');
+      await setSetting(db(), 'tip:add', '1');
+    });
+    await fireEvent.press(await screen.findByRole('button', { name: /^Show tips again/ }));
+    expect(await screen.findByText('Tips will show again.')).toBeTruthy();
+    expect(await getSetting(db(), 'tip:plan')).toBeNull();
+    expect(await getSetting(db(), 'tip:add')).toBeNull();
+    expect(await getSetting(db(), 'budget.id')).toBe('b1');
+  });
+});
