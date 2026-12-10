@@ -35,8 +35,14 @@ export type TransactionPatch = Partial<
   payeeName?: string | null;
 };
 
-/** New money for a split (or a normal row becoming one): amounts carry the transaction's sign. */
-export type ReplaceSplitsInput = { amount: number; splits: SplitInput[]; rateMilli?: number; force?: boolean };
+/**
+ * New money for a split (or a normal row becoming one): amounts carry the transaction's sign. The
+ * optional non-money fields are written in the same transaction (payeeName as in TransactionPatch).
+ */
+export type ReplaceSplitsInput = { amount: number; splits: SplitInput[]; rateMilli?: number; force?: boolean } & Pick<
+  TransactionPatch,
+  'date' | 'time' | 'name' | 'payeeName'
+>;
 
 export type AddTransferInput = {
   fromAccountId: string;
@@ -193,8 +199,9 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         }
         const next = { ...editable(t), ...changes };
         if (payeeName !== undefined) {
-          const category = changes.categoryId !== undefined ? changes.categoryId : t.categoryId;
-          next.payeeId = payeeName?.trim() ? (await resolvePayee(tx, payeeName, category)).id : null;
+          // The payee learns a category only when this patch sets one.
+          const learn = changes.categoryId !== undefined ? changes.categoryId : null;
+          next.payeeId = payeeName?.trim() ? (await resolvePayee(tx, payeeName, learn)).id : null;
         }
         if (changes.amount !== undefined || changes.rateMilli !== undefined)
           next.amountIqd = toIqd(next.amount, account.currency, next.rateMilli);
@@ -221,6 +228,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     async replaceSplits(id: string, input: ReplaceSplitsInput): Promise<Transaction> {
       assertInt(input.amount, 'amount');
       if (input.rateMilli !== undefined) assertRate(input.rateMilli);
+      if (input.date !== undefined) assertDate(input.date);
       if (input.splits.length < 2) throw new Error('A split needs at least two parts');
       return repo.transaction(async (tx) => {
         const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
@@ -229,8 +237,18 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         const account = await must<Account>(tx, 'accounts', t.accountId, 'Account');
         await checkSplits(tx, input.splits, input.amount);
         const rateMilli = account.currency === 'IQD' ? 1000 : (input.rateMilli ?? t.rateMilli);
+        const payeeId =
+          input.payeeName === undefined
+            ? t.payeeId
+            : input.payeeName?.trim()
+              ? (await resolvePayee(tx, input.payeeName, null)).id
+              : null;
         const parent = await tx.upsert<Transaction>('transactions', {
           ...editable(t),
+          date: input.date ?? t.date,
+          time: input.time !== undefined ? input.time : t.time,
+          name: input.name !== undefined ? input.name : t.name,
+          payeeId,
           kind: 'split',
           categoryId: null,
           categorySource: 'manual',

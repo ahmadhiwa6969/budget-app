@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { Transaction } from '../../domain/types';
@@ -22,15 +22,17 @@ import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuick
 export function QuickAdd({ mode, accountId, id }: { mode?: Mode; accountId?: string; id?: string }) {
   const router = useRouter();
   const data = useQuickAddData();
+  // Set when a delete starts: the row then vanishes from `data` while the screen closes.
+  const deleting = useRef(false);
   const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/(tabs)/plan' as Href);
   }, [router]);
-  if (!data) return <View style={styles.root} />;
+  if (!data || deleting.current) return <View style={styles.root} />;
   const edit = id ? data.transactions.find((t) => t.id === id) : undefined;
   if (id && !edit) return <Message title="Transaction" body="This transaction no longer exists." onClose={leave} />;
   if (edit && (edit.kind === 'adjustment' || edit.kind === 'revaluation')) return <ReadOnly tx={edit} data={data} onClose={leave} />;
-  return <Editor data={data} initialMode={mode ?? 'expense'} accountId={accountId} edit={edit} onDone={leave} />;
+  return <Editor data={data} initialMode={mode ?? 'expense'} accountId={accountId} edit={edit} deleting={deleting} onDone={leave} />;
 }
 
 function Editor({
@@ -38,12 +40,14 @@ function Editor({
   initialMode,
   accountId,
   edit,
+  deleting,
   onDone,
 }: {
   data: QuickAddData;
   initialMode: Mode;
   accountId?: string;
   edit?: Transaction;
+  deleting: React.MutableRefObject<boolean>;
   onDone: () => void;
 }) {
   const [mode, setMode] = useState<Mode>(() => (!edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
@@ -62,7 +66,7 @@ function Editor({
   const allowed: Mode[] = !edit ? ['expense', 'income', 'transfer'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
   return (
     <View testID="quick-add" style={styles.root}>
-      <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} onDeleted={onDone} /> : null} />
+      <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
       <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
       <View style={styles.body}>
         {mode === 'transfer' ? <TransferForm common={common} /> : <EntryForm mode={mode} common={common} />}
@@ -72,7 +76,17 @@ function Editor({
 }
 
 /** Deletes at once; a reconciled row (or transfer side) asks first and is deleted with force. */
-function DeleteButton({ tx, data, onDeleted }: { tx: Transaction; data: QuickAddData; onDeleted: () => void }) {
+function DeleteButton({
+  tx,
+  data,
+  deleting,
+  onDeleted,
+}: {
+  tx: Transaction;
+  data: QuickAddData;
+  deleting: React.MutableRefObject<boolean>;
+  onDeleted: () => void;
+}) {
   const services = useServices();
   const { run, busy, error } = useAction();
   const [confirming, setConfirming] = useState(false);
@@ -80,7 +94,13 @@ function DeleteButton({ tx, data, onDeleted }: { tx: Transaction; data: QuickAdd
   const reconciled = tx.cleared === 'reconciled' || peer?.cleared === 'reconciled';
   const remove = () =>
     run(async () => {
-      await services.deleteTransaction(tx.id, { force: reconciled });
+      deleting.current = true;
+      try {
+        await services.deleteTransaction(tx.id, { force: reconciled });
+      } catch (e) {
+        deleting.current = false;
+        throw e;
+      }
       onDeleted();
     });
   return (

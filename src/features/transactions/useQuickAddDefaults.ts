@@ -29,11 +29,11 @@ export const openAccounts = (accounts: Account[]) => accounts.filter((a) => !a.c
 export const onBudgetAccounts = (accounts: Account[]) => openAccounts(accounts).filter((a) => a.type !== 'liability');
 
 /**
- * The `param` account if it exists; else the account of the latest-written user transaction (normal,
+ * The `param` account if it exists and is open; else the account of the latest-written user transaction (normal,
  * split or transfer) if open and on budget; else the first open on-budget account.
  */
 export function defaultAccountId(accounts: Account[], transactions: Transaction[], param?: string): string | null {
-  if (param && accounts.some((a) => a.id === param)) return param;
+  if (param && accounts.some((a) => a.id === param && !a.closed)) return param;
   const candidates = onBudgetAccounts(accounts);
   const last = transactions
     .filter((t) => !t.deleted && (t.kind === 'normal' || t.kind === 'split' || t.kind === 'transfer'))

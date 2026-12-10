@@ -459,3 +459,195 @@ describe('quick add: edit mode', () => {
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
   });
 });
+
+describe('quick add: fix round 1', () => {
+  /** Cash plus a Carrefour payee whose learned default is Groceries. */
+  const withCarrefour = async (s: Services, repo: Repository) => {
+    const c = await cash(s);
+    await s.addTransaction({ accountId: c.id, date: today(), amount: -1, payeeName: 'Carrefour', categoryId: (await cat(repo, 'Groceries')).id });
+    return c;
+  };
+
+  test('a category picked by hand survives choosing a payee', async () => {
+    const { repo } = await mount(async (s, repo) => void (await withCarrefour(s, repo)));
+    await fireEvent.press(screen.getByRole('button', { name: 'Category, None' }));
+    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Fuel' }));
+    await fireEvent.press(within(screen.getByTestId('payee-suggestions')).getByRole('button', { name: 'Carrefour' }));
+    expect(screen.getByRole('button', { name: /^Category, Fuel/ })).toBeTruthy();
+    await type('9');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo)).find((t) => t.amount === -9)).toMatchObject({ categoryId: (await cat(repo, 'Fuel')).id });
+  });
+
+  test('a suggestion chip also counts as an explicit choice', async () => {
+    await mount(async (s, repo) => {
+      const c = await withCarrefour(s, repo);
+      await s.addTransaction({ accountId: c.id, date: today(), amount: -1, categoryId: (await cat(repo, 'Rent')).id });
+    });
+    await fireEvent.press(within(screen.getByTestId('suggested')).getByRole('button', { name: 'Rent' }));
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Carrefour');
+    expect(screen.getByRole('button', { name: /^Category, Rent/ })).toBeTruthy();
+  });
+
+  test('editing: retyping the payee keeps the stored category and teaches the payee nothing', async () => {
+    let id = '';
+    const { repo } = await mount(async (s, repo) => {
+      const c = await withCarrefour(s, repo);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, payeeName: 'Kiosk', categoryId: (await cat(repo, 'Fuel')).id })).id;
+      return { id };
+    });
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Carrefour');
+    expect(screen.getByRole('button', { name: /^Category, Fuel/ })).toBeTruthy();
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const payees = await repo.list<Payee>('payees');
+    const carrefour = payees.find((p) => p.name === 'Carrefour')!;
+    expect(await repo.get<Transaction>('transactions', id)).toMatchObject({ payeeId: carrefour.id, categoryId: (await cat(repo, 'Fuel')).id });
+    expect(carrefour.defaultCategoryId).toBe((await cat(repo, 'Groceries')).id);
+  });
+
+  test('editing an income keeps the Income tab, a positive sign and its category', async () => {
+    let id = '';
+    const { repo } = await mount(async (s, repo) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: 100_000, categoryId: (await rta(repo)).id, name: 'Salary' })).id;
+      return { id };
+    });
+    expect(screen.getByRole('tab', { name: 'Income', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Category, Ready to Assign/ })).toBeTruthy();
+    await type('5');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await repo.get<Transaction>('transactions', id)).toMatchObject({ amount: 1_000_005, categoryId: (await rta(repo)).id });
+  });
+
+  test('editing an uncategorised income leaves its category empty', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: 50_000, name: 'Refund' })).id;
+      return { id };
+    });
+    expect(screen.getByRole('button', { name: 'Category, None' })).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Refund from shop');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await repo.get<Transaction>('transactions', id)).toMatchObject({ name: 'Refund from shop', categoryId: null, amount: 50_000 });
+  });
+
+  test('income on an I owe account defaults to no category', async () => {
+    const { repo } = await mount(async (s) => {
+      await cash(s);
+      const loan = await s.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 0 });
+      return { mode: 'income', accountId: loan.id };
+    });
+    expect(screen.getByRole('button', { name: 'To, Ali loan' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Category, None' })).toBeTruthy();
+    await type('5');
+    await fireEvent.press(save('Save income'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo))[0]).toMatchObject({ amount: 5, categoryId: null });
+  });
+
+  test('invalid mode, unknown and closed accountId fall back to the defaults', async () => {
+    await mount(async (s) => {
+      await cash(s);
+      const old = await s.createAccount({ name: 'Old card', type: 'card', currency: 'IQD', startingBalance: 0 });
+      await s.closeAccount(old.id);
+      return { mode: 'bogus', accountId: old.id };
+    });
+    expect(screen.getByRole('tab', { name: 'Expense', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'From, Cash' })).toBeTruthy();
+  });
+
+  test('an unknown accountId falls back too', async () => {
+    await mount(async (s) => {
+      await cash(s);
+      return { accountId: 'nope' };
+    });
+    expect(screen.getByRole('button', { name: 'From, Cash' })).toBeTruthy();
+  });
+
+  test('a failed shortcut save never re-adds the transfer', async () => {
+    const { services, repo } = await mount(async (s) => {
+      await cash(s);
+      await s.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+      return { mode: 'transfer' };
+    });
+    jest.spyOn(services, 'saveShortcut').mockRejectedValueOnce(new Error('disk full'));
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'FIB' }));
+    await type('5', '000');
+    await fireEvent(screen.getByLabelText('Save as shortcut'), 'valueChange', true);
+    await fireEvent.press(save('Save transfer'));
+    expect(await screen.findByText("Transfer saved, but the shortcut couldn't be saved.")).toBeTruthy();
+    expect(save('Save transfer')).toBeDisabled();
+    await fireEvent.press(save('Save transfer'));
+    expect(await userTxs(repo)).toHaveLength(2);
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  test('turning a borrowing into a debt payment drops Ready to Assign', async () => {
+    await mount(async (s) => {
+      await cash(s);
+      await s.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 0 });
+      return { mode: 'transfer' };
+    });
+    const from = () => screen.getByTestId('from-accounts');
+    const to = () => screen.getByTestId('to-accounts');
+    await fireEvent.press(within(from()).getByRole('button', { name: 'Ali loan' }));
+    await fireEvent.press(within(to()).getByRole('button', { name: 'Cash' }));
+    await type('4', '000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Category, Choose' }));
+    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Ready to Assign' }));
+    expect(save('Save transfer')).toBeEnabled();
+    await fireEvent.press(within(from()).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(to()).getByRole('button', { name: 'Ali loan' }));
+    expect(screen.getByRole('button', { name: 'Category, Choose' })).toBeTruthy();
+    expect(save('Save transfer')).toBeDisabled();
+  });
+
+  test('no "no longer exists" screen after a delete', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, name: 'Gone' })).id;
+      return { id };
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    await waitFor(async () => expect(await repo.get('transactions', id)).toBeNull());
+    await act(() => repo.list('transactions'));
+    expect(screen.queryByText(/no longer exists/)).toBeNull();
+  });
+
+  test('editing a split with money changes writes the new name in the same call', async () => {
+    let id = '';
+    const { services } = await mount(async (s, repo) => {
+      const c = await cash(s);
+      id = (
+        await s.addTransaction({
+          accountId: c.id, date: today(), amount: -9_000,
+          splits: [
+            { categoryId: (await cat(repo, 'Groceries')).id, amount: -4_000 },
+            { categoryId: (await cat(repo, 'Fuel')).id, amount: -5_000 },
+          ],
+        })
+      ).id;
+      return { id };
+    });
+    const update = jest.spyOn(services, 'updateTransaction');
+    const replace = jest.spyOn(services, 'replaceSplits');
+    await type('back', '8');
+    await fireEvent.press(screen.getByRole('button', { name: /^Category, Split/ }));
+    const editor = await screen.findByTestId('split-editor');
+    await fireEvent.changeText(within(editor).getByLabelText('Split 1 amount'), '4008');
+    await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Shop');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(update).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledWith(id, expect.objectContaining({ amount: -9_008, name: 'Shop' }));
+  });
+});

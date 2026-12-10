@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
@@ -42,6 +42,9 @@ export function TransferForm({ common }: { common: FormCommon }) {
   const [asShortcut, setAsShortcut] = useState(false);
   const [target, setTarget] = useState<Field>('amount');
   const [picking, setPicking] = useState(false);
+  // Set once addTransfer succeeds, so a failed shortcut save can never add the transfer twice.
+  const added = useRef(false);
+  const [saved, setSaved] = useState(false);
 
   const fromCur = from?.currency ?? 'IQD';
   const toCur = to?.currency ?? fromCur;
@@ -52,15 +55,17 @@ export function TransferForm({ common }: { common: FormCommon }) {
   const receivedMinor = keypadToMinor(fitDigits(received, toCur), toCur);
   const liability = !!from && !!to && isLiabilityTransfer(from, to);
   const borrowed = liability && from!.type === 'liability';
+  const picked = data.categories.find((c) => c.id === categoryId);
+  // Ready to Assign fits only borrowed money; a debt payment needs a spending category.
+  const category = liability && picked && (borrowed || picked.systemKey !== 'rta') ? picked : undefined;
   const canSave =
-    !!from && !!to && from.id !== to.id && amount > 0 && (!cross || receivedMinor > 0) && (!liability || !!categoryId) && !busy;
+    !!from && !!to && from.id !== to.id && amount > 0 && (!cross || receivedMinor > 0) && (!liability || !!category) && !busy && !saved;
   const field = target === 'received' && !cross ? 'amount' : target;
   const keypad = {
     amount: { digits, set: common.setDigits, currency: fromCur },
     fee: { digits: fitDigits(fee, fromCur), set: setFee, currency: fromCur },
     received: { digits: fitDigits(received, toCur), set: setReceived, currency: toCur },
   }[field];
-  const category = data.categories.find((c) => c.id === categoryId);
 
   const applyShortcut = (s: TransferShortcut) => {
     setFromId(s.fromAccountId);
@@ -85,21 +90,30 @@ export function TransferForm({ common }: { common: FormCommon }) {
         date: common.date,
         time: common.time,
         name: common.name.trim() || null,
-        categoryId: liability ? categoryId : undefined,
+        categoryId: liability ? category!.id : undefined,
       };
       if (edit) {
         const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
         await services.updateTransfer(edit.id, { ...input, force });
       } else {
-        await services.addTransfer({ ...input, fee: feeMinor || undefined });
-        if (asShortcut)
-          await services.saveShortcut({
-            name: `${from!.name} → ${to!.name}`,
-            fromAccountId: from!.id,
-            toAccountId: to!.id,
-            amount,
-            fee: feeMinor || null,
-          });
+        if (!added.current) {
+          await services.addTransfer({ ...input, fee: feeMinor || undefined });
+          added.current = true;
+        }
+        if (asShortcut) {
+          try {
+            await services.saveShortcut({
+              name: `${from!.name} → ${to!.name}`,
+              fromAccountId: from!.id,
+              toAccountId: to!.id,
+              amount,
+              fee: feeMinor || null,
+            });
+          } catch {
+            setSaved(true);
+            throw new Error("Transfer saved, but the shortcut couldn't be saved.");
+          }
+        }
       }
       common.onDone();
     });
@@ -181,7 +195,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
           groups={data.groups}
           budgetRows={budget?.rows}
           includeRta={borrowed}
-          selectedId={categoryId}
+          selectedId={category?.id ?? null}
           onPick={(id) => {
             setCategoryId(id);
             setPicking(false);

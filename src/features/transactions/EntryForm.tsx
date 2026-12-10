@@ -45,6 +45,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const [accountId, setAccountId] = useState(edit?.accountId ?? common.defaultAccountId);
   const [payee, setPayee] = useState(() => data.payees.find((p) => p.id === edit?.payeeId)?.name ?? '');
   const [categoryId, setCategoryId] = useState<string | null>(edit?.categoryId ?? null);
+  // Chosen by the user (picker, suggestion chip) or loaded with the edited row: a payee's default won't replace it.
+  const [explicit, setExplicit] = useState(!!edit);
   const [rateText, setRateText] = useState<string | null>(null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
 
@@ -59,8 +61,9 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   );
 
   const rtaId = data.categories.find((c) => c.systemKey === 'rta')?.id ?? null;
-  // Income defaults to Ready to Assign; an expense never goes there.
-  const category = mode === 'income' && categoryId === null ? rtaId : mode === 'expense' && categoryId === rtaId ? null : categoryId;
+  // A new income on an on-budget account defaults to Ready to Assign; an expense never goes there.
+  const auto = !edit && mode === 'income' && categoryId === null && account?.type !== 'liability' ? rtaId : categoryId;
+  const category = mode === 'expense' && auto === rtaId ? null : auto;
   const digits = fitDigits(common.digits, currency);
   const minor = keypadToMinor(digits, currency);
   const baseRate = currency === 'IQD' ? 1000 : edit ? edit.rateMilli : effectiveRate(currency, data.rates);
@@ -75,7 +78,11 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const onPayee = (text: string) => {
     setPayee(text);
     const d = data.categories.find((c) => c.id === payeeNamed(data.payees, text)?.defaultCategoryId);
-    if (d && !d.deleted && (mode === 'income' || !isInflowCategory(d))) setCategoryId(d.id);
+    if (!explicit && d && !d.deleted && (mode === 'income' || !isInflowCategory(d))) setCategoryId(d.id);
+  };
+  const pickCategory = (id: string) => {
+    setCategoryId(id);
+    setExplicit(true);
   };
 
   const save = () =>
@@ -99,16 +106,18 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       } else {
         const force = edit.cleared === 'reconciled';
         const newRate = rate !== undefined && rate !== edit.rateMilli ? rate : undefined;
-        if (parts) {
-          const was = editSubs.map((s) => ({ categoryId: s.categoryId, amount: s.amount }));
-          if (edit.kind !== 'split' || amount !== edit.amount || newRate !== undefined || partsKey(parts) !== partsKey(was))
-            await services.replaceSplits(edit.id, { amount, splits: parts, rateMilli: newRate, force });
-          await services.updateTransaction(edit.id, { date: common.date, name, payeeName: payee, force });
+        const rest = { date: common.date, name, payeeName: payee, force };
+        const was = editSubs.map((s) => ({ categoryId: s.categoryId, amount: s.amount }));
+        if (parts && (edit.kind !== 'split' || amount !== edit.amount || newRate !== undefined || partsKey(parts) !== partsKey(was))) {
+          await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
+        } else if (parts) {
+          await services.updateTransaction(edit.id, rest);
         } else {
           await services.updateTransaction(edit.id, {
             amount,
             date: common.date,
-            categoryId: category,
+            // Only a changed category is sent: the stored one (and payee learning) stays otherwise.
+            categoryId: category !== edit.categoryId ? category : undefined,
             name,
             payeeName: payee,
             rateMilli: newRate,
@@ -157,7 +166,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
               <View testID="suggested" style={formStyles.chipRow}>
                 <Text style={formStyles.caption}>Suggested</Text>
                 {suggested.map((c) => (
-                  <Chip key={c.id} label={c.name} selected={c.id === category} onPress={() => setCategoryId(c.id)} />
+                  <Chip key={c.id} label={c.name} selected={c.id === category} onPress={() => pickCategory(c.id)} />
                 ))}
               </View>
             ) : null}
@@ -180,7 +189,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
           includeRta={mode === 'income'}
           selectedId={category}
           onPick={(id) => {
-            setCategoryId(id);
+            pickCategory(id);
             setSheet(null);
           }}
           onClose={() => setSheet(null)}

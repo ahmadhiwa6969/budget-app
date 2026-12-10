@@ -715,3 +715,34 @@ test('updateTransaction treats explicitly undefined fields as unchanged', async 
   const u = await svc.updateTransaction(t.id, { amount: -200, rateMilli: undefined, name: undefined });
   expect(u).toMatchObject({ amount: -200, rateMilli: 1_310_000, amountIqd: -2620 });
 });
+
+describe('fix round 1 (task 15)', () => {
+  test('replaceSplits applies date, time, name and payee in the same write', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const s = await svc.addTransaction({
+      accountId: cash.id, date: D, amount: -9000,
+      splits: [{ categoryId: byName('Groceries'), amount: -4000 }, { categoryId: byName('Fuel'), amount: -5000 }],
+    });
+    const u = await svc.replaceSplits(s.id, {
+      amount: -10000,
+      splits: [{ categoryId: byName('Groceries'), amount: -5000 }, { categoryId: byName('Fuel'), amount: -5000 }],
+      date: '2026-12-01', time: '09:30', name: 'Weekly shop', payeeName: 'Carrefour',
+    });
+    const carrefour = (await repo.list<Payee>('payees'))[0];
+    expect(carrefour).toMatchObject({ name: 'Carrefour', defaultCategoryId: null });
+    expect(u).toMatchObject({ amount: -10000, date: '2026-12-01', time: '09:30', name: 'Weekly shop', payeeId: carrefour.id });
+    await expect(svc.replaceSplits(s.id, { amount: -10000, splits: [], date: 'bad' })).rejects.toThrow();
+  });
+
+  test('updateTransaction payeeName learns only an explicitly changed category', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await svc.addTransaction({ accountId: cash.id, date: D, amount: -1, payeeName: 'Carrefour', categoryId: byName('Groceries') });
+    const t = await svc.addTransaction({ accountId: cash.id, date: D, amount: -7000, payeeName: 'Kiosk', categoryId: byName('Fuel') });
+    await svc.updateTransaction(t.id, { payeeName: 'Carrefour' });
+    const carrefour = (await repo.list<Payee>('payees')).find((p) => p.name === 'Carrefour')!;
+    expect(carrefour.defaultCategoryId).toBe(byName('Groceries'));
+    expect((await repo.get<Transaction>('transactions', t.id))!).toMatchObject({ payeeId: carrefour.id, categoryId: byName('Fuel') });
+  });
+});
