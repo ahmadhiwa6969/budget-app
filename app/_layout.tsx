@@ -22,6 +22,7 @@ import {
   useSessionRedirect,
 } from '../src/features/session';
 import { StatusScreen } from '../src/features/StatusScreen';
+import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useAppLock } from '../src/platform/appLock';
 import { theme } from '../src/ui/theme';
 
@@ -40,6 +41,7 @@ export default function RootLayout() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.bg }}>
       <StatusBar style="dark" />
+      <TestBuildBanner />
       <SessionProvider>
         <DataProvider>
           <AppShell />

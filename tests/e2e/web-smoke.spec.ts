@@ -29,6 +29,8 @@ test('add an expense: Ready to Assign changes and the register shows the row', a
   // "Signs in": local-only, so there is no sign-in screen; a new budget lands on onboarding.
   await page.goto('/');
   await expect(page).toHaveURL(/\/onboarding/);
+  // A fake-repo build always says so.
+  await expect(page.getByTestId('test-build-banner')).toHaveText('Test build — data is not saved');
   await onboard(page);
 
   const rta = page.getByTestId('rta-amount');
@@ -66,6 +68,7 @@ test('add an expense: Ready to Assign changes and the register shows the row', a
     await expect(page.getByRole('button', { name: /^Bread, −12,000/ })).toBeVisible();
   }
 
+  await expect(page.getByTestId('test-build-banner')).toBeVisible();
   await page.screenshot({ path: info.outputPath('plan.png'), fullPage: true });
   expect(errors).toEqual([]);
 });

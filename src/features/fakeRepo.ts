@@ -9,7 +9,8 @@ import { Platform } from 'react-native';
  *
  * This is the only place the variable is read. Never set it in app.json, eas.json or an .env file:
  * only the Playwright webServer command sets it, and it exports into dist-e2e, not dist. It has no
- * effect outside web builds.
+ * effect outside web builds. Guards: production builds go through `npm run build:web`, which refuses
+ * to build with it set (scripts/build-web.mjs), and such a build shows TestBuildBanner on every screen.
  */
 export const FAKE_REPO = Platform.OS === 'web' && process.env.EXPO_PUBLIC_FAKE_REPO === '1';
 
