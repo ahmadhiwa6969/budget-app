@@ -20,10 +20,44 @@ export interface Repository {
   list<T>(table: TableName, where?: Partial<T>): Promise<T[]>;
   /** Null for missing or deleted rows. */
   get<T>(table: TableName, id: string): Promise<T | null>;
-  /** Always sets updatedAt = now (strictly increasing), deleted = false; enqueues outbox on SQLite. */
+  /**
+   * Always sets updatedAt = max(now, last stamp + 1 ms, stored row's updatedAt + 1 ms) — strictly
+   * increasing per client and per row, so a device whose clock runs behind still wins with a later
+   * edit — and deleted = false; enqueues outbox on SQLite.
+   */
   upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T>;
+  /**
+   * upsert() for several rows of one table, as one write: atomic on SQLite and in memory (joins an
+   * open transaction), a single INSERT … ON CONFLICT statement on Supabase. Returns rows in input order.
+   */
+  upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]>;
+  /** Stamps updatedAt past the stored row's, so an edit always beats the version it replaces. */
   softDelete(table: TableName, id: string): Promise<void>;
   transaction<R>(fn: (repo: Repository) => Promise<R>): Promise<R>;
   /** Fires after a write commits (once per touched table per transaction). Returns unsubscribe. */
   onChange(cb: (table: TableName) => void): () => void;
+  /**
+   * Web only: announce every table as changed so views re-read data other devices wrote (the
+   * web has no sync engine to tell it). Absent where local writes are the only source of change.
+   */
+  refresh?(): void;
 }
+
+export const ALL_TABLES: TableName[] = [
+  'budgets',
+  'accounts',
+  'category_groups',
+  'categories',
+  'payees',
+  'transactions',
+  'subtransactions',
+  'assignments',
+  'transfer_shortcuts',
+  'rates',
+];
+
+/** ISO ms → epoch ms (0 for a missing or malformed value). */
+export const isoMs = (iso: string | null | undefined): number => {
+  const ms = iso ? new Date(iso).getTime() : NaN;
+  return Number.isFinite(ms) ? ms : 0;
+};

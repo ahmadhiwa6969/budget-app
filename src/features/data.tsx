@@ -27,6 +27,11 @@ export const defaultRepoFactory: RepoFactory = ({ budgetId, db, client }) => {
 };
 
 type RateServices = ReturnType<typeof createRateServices>;
+
+/** Live rates are re-checked this often while the app is open (refreshRates also throttles to hourly). */
+const RATE_REFRESH_MS = 3_600_000;
+/** Web only: how often an open, visible tab re-reads data other devices may have written. */
+const WEB_REFETCH_MS = 60_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
@@ -86,32 +91,65 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     };
     const rateServices = createRateServices(repo);
 
-    // Refresh live rates once per load. Revaluation needs the seeded system categories, so a
-    // brand-new budget waits until onboarding has seeded it. Self-throttled to hourly; being
-    // offline is expected and silent.
-    let refreshed = false;
-    const refreshWhenSeeded = async () => {
-      if (refreshed) return;
-      const fx = await repo.list<Category>('categories', { systemKey: 'fx_rate_change' });
-      if (!alive || refreshed || fx.length === 0) return;
-      refreshed = true;
+    // Refresh live rates (which also revalues foreign balances, so the Accounts total and the Plan
+    // agree) on load, whenever the app returns to the foreground, and hourly while it stays open.
+    // refreshRates throttles its own fetch to hourly; being offline is expected and silent.
+    // Revaluation needs the seeded system categories, so a brand-new budget waits for onboarding.
+    let seeded = false;
+    let running: Promise<void> | null = null;
+    const refreshRates = async () => {
+      if (!seeded) {
+        const fx = await repo.list<Category>('categories', { systemKey: 'fx_rate_change' });
+        if (!alive || fx.length === 0) return;
+        seeded = true;
+      }
       await rateServices.refreshRates();
     };
-    const refresh = () =>
-      refreshWhenSeeded().catch((e) => {
-        if (alive && !isNetworkError(e)) console.warn('Rate refresh failed:', e);
-      });
+    const refresh = () => {
+      if (running || !alive) return;
+      running = refreshRates()
+        .catch((e) => {
+          if (alive && !isNetworkError(e)) console.warn('Rate refresh failed:', e);
+        })
+        .finally(() => {
+          running = null;
+        });
+    };
 
     const unsub = repo.onChange((t) => {
       if (t === 'rates') reloadRates().catch((e) => console.warn('Could not reload rates:', e));
-      if (t === 'categories' && !refreshed) refresh();
+      if (t === 'categories' && !seeded) refresh();
     });
+    const appState = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      refresh();
+      repo.refresh?.(); // web: pick up what other devices wrote while the tab was hidden
+    });
+    const hourly = setInterval(refresh, RATE_REFRESH_MS);
+    // Web: nothing pushes other devices' writes here, so re-read every minute while visible.
+    const poll = repo.refresh
+      ? setInterval(() => {
+          if (AppState.currentState !== 'background') repo.refresh?.();
+        }, WEB_REFETCH_MS)
+      : null;
+    const onFocus = () => repo.refresh?.();
+    const win: any = typeof window !== 'undefined' ? window : null;
+    const listenFocus = !!repo.refresh && typeof win?.addEventListener === 'function';
+    if (listenFocus) win.addEventListener('focus', onFocus);
+
     // Services are exposed only with the rates loaded; a failure surfaces through useDataStatus().
     reloadRates().then(
       () => {
         if (!alive) return;
-        setLoaded({ repo, services: createServices(repo, rateGetter(rates)), rateServices });
-        refresh();
+        const services = createServices(repo, rateGetter(rates));
+        setLoaded({ repo, services, rateServices });
+        // A budget seeded only part-way (web seeding is not atomic) gets its system categories back.
+        services
+          .repairSystemCategories()
+          .catch((e) => {
+            if (alive && !isNetworkError(e)) console.warn('Could not repair system categories:', e);
+          })
+          .finally(refresh);
       },
       (e) => {
         if (alive) setLoadError({ repo, message: e instanceof Error ? e.message : String(e) });
@@ -120,6 +158,10 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     return () => {
       alive = false;
       unsub();
+      appState?.remove();
+      clearInterval(hourly);
+      if (poll) clearInterval(poll);
+      if (listenFocus) win.removeEventListener('focus', onFocus);
     };
   }, [repo, attempt]);
 

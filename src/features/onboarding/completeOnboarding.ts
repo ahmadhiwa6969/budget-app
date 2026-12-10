@@ -2,6 +2,7 @@ import type { createRateServices } from '../../data/rateServices';
 import type { Repository } from '../../data/repository';
 import type { Services } from '../../data/services';
 import { effectiveRate } from '../../domain/rates';
+import { SYSTEM_CATEGORIES } from '../../domain/starterCategories';
 import type { Account, Category, RateEntry } from '../../domain/types';
 import type { OnboardingDraft } from './draft';
 
@@ -35,7 +36,9 @@ export async function completeOnboarding(draft: OnboardingDraft, deps: Onboardin
   if (!budgetId) throw new Error('Could not create the budget.');
   const { repo, services, rateServices } = await deps.getData();
 
-  if ((await repo.list<Category>('categories', { systemKey: 'rta' })).length === 0)
+  // Seeded only once every system category exists; seedBudget fills in just what a failed run missed.
+  const keys = new Set((await repo.list<Category>('categories')).map((c) => c.systemKey));
+  if (!SYSTEM_CATEGORIES.every((c) => keys.has(c.systemKey)))
     await services.seedBudget(draft.name, draft.selectedCategories);
 
   await rateServices.refreshRates({ fetchFn: deps.fetchFn });

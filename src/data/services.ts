@@ -290,9 +290,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         await checkTransferCategory(tx, input.categoryId);
         const fees = await systemCategory(tx, 'bank_fees');
         const rows = buildTransfer({ ...input, from, to, feeCategoryId: fees.id, rateMilliFrom: rateFor(from.currency) });
-        const saved: Transaction[] = [];
-        for (const r of rows) saved.push(await tx.upsert<Transaction>('transactions', editable(r)));
-        return saved;
+        // Both legs (and the fee) in one write: a single statement on the web, so never one-sided.
+        return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
       });
     },
 
@@ -324,10 +323,10 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           rateMilliFrom: rateFor(from.currency),
         });
         const keep = (old: Transaction) => ({ id: old.id, cleared: old.cleared, approved: old.approved, flag: old.flag, payeeId: old.payeeId });
-        return [
-          await tx.upsert<Transaction>('transactions', { ...editable(bf), ...keep(oldFrom), transferPeerId: oldTo.id }),
-          await tx.upsert<Transaction>('transactions', { ...editable(bt), ...keep(oldTo), transferPeerId: oldFrom.id }),
-        ];
+        return tx.upsertMany<Transaction>('transactions', [
+          { ...editable(bf), ...keep(oldFrom), transferPeerId: oldTo.id },
+          { ...editable(bt), ...keep(oldTo), transferPeerId: oldFrom.id },
+        ]);
       });
     },
 

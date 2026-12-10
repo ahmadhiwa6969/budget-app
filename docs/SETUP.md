@@ -37,9 +37,12 @@ Open **Authentication** in your project.
    3. Open **Credentials → Create credentials → OAuth client ID**, type **Web application**.
    4. Under "Authorized redirect URIs" paste the callback URL that Supabase shows on the Google provider page.
    5. Copy the **Client ID** and **Client secret** into the Supabase Google provider page and save.
-3. **URL Configuration → Redirect URLs**: add both of these.
+3. **URL Configuration → Site URL**: set it to `https://<github-user>.github.io/budget-app/`
+   (replace `<github-user>` with your GitHub username). Supabase's default, `http://localhost:3000`,
+   would send sign-up confirmation emails and any unlisted redirect to a page that does not exist.
+4. **URL Configuration → Redirect URLs**: add both of these.
    - `budgetapp://auth`
-   - `https://<github-user>.github.io/budget-app/` (replace `<github-user>` with your GitHub username)
+   - `https://<github-user>.github.io/budget-app/` (the same Pages URL, with the trailing slash)
 
 ### 4. Expo access token
 

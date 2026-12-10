@@ -1,6 +1,6 @@
 import { getTableColumns } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import type { Repository, TableName, UpsertInput } from './repository';
+import { isoMs, type Repository, type TableName, type UpsertInput } from './repository';
 import { tables } from './schema';
 
 // In-memory Repository with the same semantics as sqliteRepository (the reference): stamped,
@@ -35,8 +35,9 @@ export function createMemoryRepository(budgetId: string): Repository {
   let lock: Promise<unknown> = Promise.resolve();
   let lastStamp = 0;
 
-  const stamp = () => {
-    lastStamp = Math.max(Date.now(), lastStamp + 1);
+  /** Strictly increasing, and past the row's stored updatedAt (see Repository.upsert). */
+  const stamp = (stored?: string | null) => {
+    lastStamp = Math.max(Date.now(), lastStamp + 1, isoMs(stored) + 1);
     return new Date(lastStamp).toISOString();
   };
 
@@ -77,17 +78,26 @@ export function createMemoryRepository(budgetId: string): Repository {
           if (existing) id = existing.id;
         }
         const t = rows(table, true);
-        const saved = { ...defaultsOf(table), ...t.get(id), ...input, id, budgetId, updatedAt: stamp(), deleted: false };
+        const prev = t.get(id);
+        const saved = { ...defaultsOf(table), ...prev, ...input, id, budgetId, updatedAt: stamp(prev?.updatedAt), deleted: false };
         t.set(id, saved);
         touched.add(table);
         return copy(saved) as T;
+      },
+
+      async upsertMany<T>(table: TableName, input: UpsertInput<T>[]): Promise<T[]> {
+        if (input.length === 0) return [];
+        if (!touched) return repo.transaction((tx) => tx.upsertMany<T>(table, input));
+        const out: T[] = [];
+        for (const row of input) out.push(await repo.upsert<T>(table, row));
+        return out;
       },
 
       async softDelete(table: TableName, id: string): Promise<void> {
         if (!touched) return repo.transaction((tx) => tx.softDelete(table, id));
         const t = rows(table, true);
         const r = t.get(id);
-        if (r) t.set(id, { ...r, deleted: true, updatedAt: stamp() });
+        if (r) t.set(id, { ...r, deleted: true, updatedAt: stamp(r.updatedAt) });
         touched.add(table);
       },
 

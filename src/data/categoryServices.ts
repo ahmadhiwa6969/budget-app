@@ -1,3 +1,4 @@
+import { uuidv7 } from 'uuidv7';
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
 import { ALWAYS_GROUPS, FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP, STARTER_CATEGORIES, SYSTEM_CATEGORIES } from '../domain/starterCategories';
@@ -13,7 +14,10 @@ import type {
   Transaction,
 } from '../domain/types';
 import type { Repository, UpsertInput } from './repository';
-import { editable, isInflowCategory, must, systemCategory, today } from './serviceUtils';
+import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable, isInflowCategory, must, systemCategory, today } from './serviceUtils';
+
+/** A budget is seeded once it has all of these. */
+const SYSTEM_KEYS = SYSTEM_CATEGORIES.map((c) => c.systemKey);
 
 export type CategoryInput = {
   groupId: string;
@@ -92,6 +96,49 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
         await tx.upsert<Payee>('payees', { ...editable(p), defaultCategoryId: replacementId });
       await tx.softDelete('categories', sourceId);
     });
+  }
+
+  /** Writes the starter groups/categories (always-created ones plus `selected`) that do not exist yet. */
+  async function seedMissing(tx: Repository, selected: Set<string>, cats: Category[]): Promise<void> {
+    const groups = await tx.list<CategoryGroup>('category_groups');
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    let groupSort = groups.reduce((m, g) => Math.max(m, g.sort + 1), 0);
+    const newGroups: UpsertInput<CategoryGroup>[] = [];
+    const newCats: UpsertInput<Category>[] = [];
+    for (const g of STARTER_CATEGORIES) {
+      const always = ALWAYS_GROUPS.has(g.group);
+      const names = always ? g.categories : g.categories.filter((c) => selected.has(c));
+      if (names.length === 0 && !always) continue;
+      const syss = names.map((c) => SYSTEM_CATEGORIES.find((x) => x.name === c && x.group === g.group) ?? null);
+      const group = groups.find((x) => same(x.name, g.group));
+      let groupId = group?.id;
+      if (!groupId) {
+        groupId = uuidv7();
+        // A group is hidden only when every category in it is a hidden system category (i.e. System).
+        const hidden = syss.length > 0 && syss.every((x) => x?.hidden);
+        newGroups.push({ id: groupId, name: g.group, sort: groupSort++, hidden });
+      }
+      names.forEach((n, i) => {
+        const sys = syss[i];
+        const exists = sys
+          ? cats.some((c) => c.systemKey === sys.systemKey)
+          : cats.some((c) => c.groupId === groupId && same(c.name, n));
+        if (exists) return;
+        newCats.push({
+          groupId: groupId!,
+          name: n,
+          sort: i,
+          hidden: sys?.hidden ?? false,
+          icon: null,
+          color: null,
+          systemKey: sys?.systemKey ?? null,
+          target: null,
+        });
+      });
+    }
+    // Groups first: categories point at them.
+    if (newGroups.length) await tx.upsertMany<CategoryGroup>('category_groups', newGroups);
+    if (newCats.length) await tx.upsertMany<Category>('categories', newCats);
   }
 
   return {
@@ -195,7 +242,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
             rateMilli,
             payeeId: null,
             categoryId,
-            name: 'Starting balance',
+            name: STARTING_BALANCE,
             kind: 'adjustment',
             transferPeerId: null,
             transferAccountId: null,
@@ -216,47 +263,63 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       });
     },
 
+    async reopenAccount(id: string): Promise<Account> {
+      return repo.transaction(async (tx) => {
+        const a = await must<Account>(tx, 'accounts', id, 'Account');
+        return tx.upsert<Account>('accounts', { ...editable(a), closed: false });
+      });
+    },
+
+    async updateAccount(id: string, patch: { name?: string }): Promise<Account> {
+      return repo.transaction(async (tx) => {
+        const a = await must<Account>(tx, 'accounts', id, 'Account');
+        const name = patch.name !== undefined ? cleanName(patch.name, 'Account') : a.name;
+        return tx.upsert<Account>('accounts', { ...editable(a), name });
+      });
+    },
+
+    /** Only an account whose sole transaction is its starting balance can go (that row goes with it). */
     async deleteAccount(id: string): Promise<void> {
       await repo.transaction(async (tx) => {
         await must<Account>(tx, 'accounts', id, 'Account');
-        if ((await tx.list<Transaction>('transactions', { accountId: id })).length > 0)
-          throw new Error('Account has transactions; close it instead');
+        const txs = await tx.list<Transaction>('transactions', { accountId: id });
+        if (!canDeleteAccount(txs)) throw new Error(ACCOUNT_HAS_TRANSACTIONS);
+        for (const t of txs) await tx.softDelete('transactions', t.id);
         await tx.softDelete('accounts', id);
       });
     },
 
-    /** Creates the budget, the selected starter categories, and the always-created groups (Money owed, System, Fees & charges). */
+    /**
+     * Creates the budget, the selected starter categories, and the always-created groups (Money
+     * owed, System, Fees & charges). Idempotent per item, so a run that failed part-way (web writes
+     * are not atomic) can simply run again: existing groups (by name) and categories (by system key,
+     * else by name within the group) are reused and only the missing ones are written, one write
+     * per table. Refuses only a budget that already has all three system categories.
+     */
     async seedBudget(name: string, selectedStarter: string[]): Promise<Budget> {
       const selected = new Set(selectedStarter);
       const known = new Set(STARTER_CATEGORIES.filter((g) => !ALWAYS_GROUPS.has(g.group)).flatMap((g) => g.categories));
       for (const n of selected) if (!known.has(n)) throw new Error(`Unknown starter category "${n}"`);
       return repo.transaction(async (tx) => {
-        if ((await tx.list<Category>('categories', { systemKey: 'rta' })).length > 0)
-          throw new Error('Budget is already seeded');
+        const cats = await tx.list<Category>('categories');
+        if (SYSTEM_KEYS.every((k) => cats.some((c) => c.systemKey === k))) throw new Error('Budget is already seeded');
         const budget = await tx.upsert<Budget>('budgets', { name: name.trim(), baseCurrency: 'IQD' });
-        let groupSort = 0;
-        for (const g of STARTER_CATEGORIES) {
-          const always = ALWAYS_GROUPS.has(g.group);
-          const cats = always ? g.categories : g.categories.filter((c) => selected.has(c));
-          if (cats.length === 0 && !always) continue;
-          const syss = cats.map((c) => SYSTEM_CATEGORIES.find((s) => s.name === c && s.group === g.group) ?? null);
-          // A group is hidden only when every category in it is a hidden system category (i.e. System).
-          const hidden = syss.length > 0 && syss.every((s) => s?.hidden);
-          const group = await tx.upsert<CategoryGroup>('category_groups', { name: g.group, sort: groupSort++, hidden });
-          for (let i = 0; i < cats.length; i++) {
-            await tx.upsert<Category>('categories', {
-              groupId: group.id,
-              name: cats[i],
-              sort: i,
-              hidden: syss[i]?.hidden ?? false,
-              icon: null,
-              color: null,
-              systemKey: syss[i]?.systemKey ?? null,
-              target: null,
-            });
-          }
-        }
+        await seedMissing(tx, selected, cats);
         return budget;
+      });
+    },
+
+    /**
+     * Repair for a budget seeded only part-way (it has Ready to Assign but is missing Rate change
+     * or Bank fees): creates the missing always-created groups and categories. True if it wrote.
+     */
+    async repairSystemCategories(): Promise<boolean> {
+      return repo.transaction(async (tx) => {
+        const cats = await tx.list<Category>('categories');
+        const has = (k: string) => cats.some((c) => c.systemKey === k);
+        if (!has('rta') || SYSTEM_KEYS.every(has)) return false;
+        await seedMissing(tx, new Set(), cats);
+        return true;
       });
     },
   };

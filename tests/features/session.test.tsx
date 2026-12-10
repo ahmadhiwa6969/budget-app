@@ -370,3 +370,13 @@ describe('routing: remote budget on a new device', () => {
     await waitFor(() => expect(screen).toHavePathname('/onboarding'));
   });
 });
+
+describe('web auth redirects (I5)', () => {
+  test('webAppUrl keeps the GitHub Pages base path, with a trailing slash', () => {
+    const { webAppUrl } = require('../../src/features/session');
+    expect(webAppUrl('https://me.github.io', '/budget-app')).toBe('https://me.github.io/budget-app/');
+    expect(webAppUrl('https://me.github.io', 'budget-app/')).toBe('https://me.github.io/budget-app/');
+    expect(webAppUrl('http://localhost:8081', '')).toBe('http://localhost:8081/');
+    expect(webAppUrl('http://localhost:8081', undefined)).toBe('http://localhost:8081/');
+  });
+});

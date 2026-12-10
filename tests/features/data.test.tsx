@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { AppState, Text } from 'react-native';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 import { testDeviceDb } from '../support/sessionFakes';
 
@@ -19,7 +19,9 @@ import {
 import type { Repository } from '../../src/data/repository';
 import { SessionProvider } from '../../src/features/session';
 import { today } from '../../src/data/serviceUtils';
-import type { Services } from '../../src/data/services';
+import { createServices, type Services } from '../../src/data/services';
+import { createSqliteRepository } from '../../src/data/sqliteRepository';
+import type { Category } from '../../src/domain/types';
 
 const MONTH = today().slice(0, 7);
 
@@ -148,5 +150,90 @@ describe('data providers', () => {
     );
     expect(await screen.findByText('boundary: cannot read assignments')).toBeTruthy();
     errors.mockRestore();
+  });
+});
+
+describe('final review fixes: refresh paths', () => {
+  /** Captures AppState 'change' listeners and setInterval callbacks registered while mounting. */
+  function capture() {
+    const appState: ((s: string) => void)[] = [];
+    const intervals: { ms: number; fn: () => void }[] = [];
+    const spyApp = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {
+      appState.push(cb);
+      return { remove: () => appState.splice(appState.indexOf(cb), 1) } as any;
+    });
+    const realSetInterval = global.setInterval;
+    const spyInt = jest.spyOn(global, 'setInterval').mockImplementation(((fn: () => void, ms: number) => {
+      intervals.push({ ms, fn });
+      return realSetInterval(() => {}, 1e9);
+    }) as any);
+    return {
+      foreground: () => act(async () => appState.forEach((cb) => cb('active'))),
+      tick: (ms: number) => act(async () => intervals.filter((i) => i.ms === ms).forEach((i) => i.fn())),
+      restore: () => {
+        spyApp.mockRestore();
+        spyInt.mockRestore();
+      },
+    };
+  }
+
+  test('I2: rates refresh (and revalue) again on foreground and hourly, not only once per load', async () => {
+    const c = capture();
+    try {
+      (fetchLiveRates as jest.Mock).mockClear();
+      await mountLocal();
+      await waitFor(() => expect(fetchLiveRates).toHaveBeenCalledTimes(1));
+      await c.foreground();
+      await waitFor(() => expect(fetchLiveRates).toHaveBeenCalledTimes(2));
+      await c.tick(3_600_000);
+      await waitFor(() => expect(fetchLiveRates).toHaveBeenCalledTimes(3));
+    } finally {
+      c.restore();
+    }
+  });
+
+  test('I1: a repository with refresh() is re-read on foreground and every 60 s while visible', async () => {
+    const c = capture();
+    const refresh = jest.fn();
+    const factory: RepoFactory = (ctx) => ({ ...defaultRepoFactory(ctx), refresh });
+    try {
+      await render(
+        <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+          <DataProvider repoFactory={factory}>
+            <Probe out={{}} />
+          </DataProvider>
+        </SessionProvider>,
+      );
+      await screen.findByTestId('rta');
+      expect(refresh).not.toHaveBeenCalled();
+      await c.foreground();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await c.tick(60_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      c.restore();
+    }
+  });
+
+  test('I6: loading a half-seeded budget (Ready to Assign but no Bank fees / Rate change) repairs it', async () => {
+    const out: Out = {};
+    const halfSeeded = async (db: any) => {
+      const repo = createSqliteRepository(db, 'b1');
+      await createServices(repo, () => 1000).seedBudget('Home', []);
+      for (const c of await repo.list<Category>('categories'))
+        if (c.systemKey === 'bank_fees' || c.systemKey === 'fx_rate_change') await repo.softDelete('categories', c.id);
+    };
+    await render(
+      <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' }, halfSeeded)}>
+        <DataProvider>
+          <Probe out={out} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    await screen.findByTestId('rta');
+    await waitFor(async () => {
+      const keys = (await out.repo!.list<Category>('categories')).map((c) => c.systemKey).filter(Boolean).sort();
+      expect(keys).toEqual(['bank_fees', 'fx_rate_change', 'rta']);
+    });
   });
 });

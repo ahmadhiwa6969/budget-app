@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import type { Repository } from '../../src/data/repository';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
 import { today } from '../../src/data/serviceUtils';
@@ -316,7 +317,8 @@ describe('accounts', () => {
   test('deleteAccount refuses when transactions exist', async () => {
     const { repo, svc } = await seeded();
     const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 1000 });
-    await expect(svc.deleteAccount(a.id)).rejects.toThrow(/transactions/);
+    await svc.addTransaction({ accountId: a.id, date: D, amount: -100 });
+    await expect(svc.deleteAccount(a.id)).rejects.toThrow('This account has transactions. Close it instead.');
     await svc.closeAccount(a.id);
     expect((await repo.get<Account>('accounts', a.id))!.closed).toBe(true);
     const b = await svc.createAccount({ name: 'Empty', type: 'cash', currency: 'IQD', startingBalance: 0 });
@@ -744,5 +746,128 @@ describe('fix round 1 (task 15)', () => {
     const carrefour = (await repo.list<Payee>('payees')).find((p) => p.name === 'Carrefour')!;
     expect(carrefour.defaultCategoryId).toBe(byName('Groceries'));
     expect((await repo.get<Transaction>('transactions', t.id))!).toMatchObject({ payeeId: carrefour.id, categoryId: byName('Fuel') });
+  });
+});
+
+/** Wraps a repository so every call (also those inside transactions) is recorded as "method table". */
+function spyRepo(repo: Repository, calls: string[]): Repository {
+  const wrap = (r: Repository): Repository => ({
+    ...r,
+    upsert: (t, row) => (calls.push(`upsert ${t}`), r.upsert(t, row)),
+    upsertMany: (t, rows) => (calls.push(`upsertMany ${t}`), r.upsertMany(t, rows)),
+    transaction: (fn) => r.transaction((tx) => fn(wrap(tx))),
+  });
+  return wrap(repo);
+}
+
+describe('final review fixes', () => {
+  test('M2: a transfer writes both legs and the fee in one upsertMany', async () => {
+    const { repo, svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 500_000 });
+    const b = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const calls: string[] = [];
+    const spied = createServices(spyRepo(repo, calls), (c) => RATES[c] as number);
+    const rows = await spied.addTransfer({ fromAccountId: a.id, toAccountId: b.id, amount: 250_000, fee: 2_000, date: D });
+    expect(rows).toHaveLength(3);
+    expect(calls.filter((c) => c.endsWith(' transactions'))).toEqual(['upsertMany transactions']);
+    calls.length = 0;
+    const edited = await spied.updateTransfer(rows[0].id, { fromAccountId: a.id, toAccountId: b.id, amount: 100_000, date: D });
+    expect(edited.map((t) => t.amount)).toEqual([-100_000, 100_000]);
+    expect(edited[0].transferPeerId).toBe(edited[1].id);
+    expect(calls.filter((c) => c.endsWith(' transactions'))).toEqual(['upsertMany transactions']);
+    expect(await balance(repo, b.id)).toBe(100_000);
+  });
+
+  test('I6: seeding is idempotent per item and repairs a half-seeded budget', async () => {
+    const { repo, svc } = setup();
+    const calls: string[] = [];
+    const spied = createServices(spyRepo(repo, calls), (c) => RATES[c] as number);
+    // A run that died after Bills + Ready to Assign were written (web seeding is not atomic).
+    await repo.upsert<CategoryGroup>('category_groups', { id: 'g-bills', name: 'Bills', sort: 0, hidden: false });
+    await repo.upsert<Category>('categories', {
+      groupId: 'g-bills', name: 'Rent', sort: 0, hidden: false, icon: null, color: null, systemKey: null, target: null,
+    });
+    await repo.upsert<CategoryGroup>('category_groups', { id: 'g-sys', name: 'System', sort: 1, hidden: true });
+    await repo.upsert<Category>('categories', {
+      groupId: 'g-sys', name: 'Inflow: Ready to Assign', sort: 0, hidden: true, icon: null, color: null, systemKey: 'rta', target: null,
+    });
+    await spied.seedBudget('Home', ['Rent', 'Groceries']);
+    const groups = await repo.list<CategoryGroup>('category_groups');
+    const cats = await repo.list<Category>('categories');
+    expect(groups.map((g) => g.name).sort()).toEqual(['Bills', 'Everyday', 'Fees & charges', 'Money owed', 'System']);
+    expect(cats.map((c) => c.name).sort()).toEqual(['Bank fees', 'Groceries', 'Inflow: Ready to Assign', 'Rate change', 'Rent']);
+    expect(cats.find((c) => c.systemKey === 'fx_rate_change')!.groupId).toBe('g-sys');
+    // The missing rows went out in one write per table.
+    expect(calls.filter((c) => c.startsWith('upsert'))).toEqual([
+      'upsert budgets',
+      'upsertMany category_groups',
+      'upsertMany categories',
+    ]);
+    await expect(svc.seedBudget('Home', [])).rejects.toThrow('Budget is already seeded');
+    expect(await repo.list('categories')).toHaveLength(5);
+  });
+
+  test('I6: repairSystemCategories adds missing bank_fees / fx_rate_change once rta exists', async () => {
+    const { repo, svc } = setup();
+    expect(await svc.repairSystemCategories()).toBe(false); // not seeded at all: onboarding's job
+    await svc.seedBudget('Home', ['Groceries']);
+    expect(await svc.repairSystemCategories()).toBe(false); // nothing missing
+    const fees = (await repo.list<Category>('categories', { systemKey: 'bank_fees' }))[0];
+    const fx = (await repo.list<Category>('categories', { systemKey: 'fx_rate_change' }))[0];
+    await repo.softDelete('categories', fees.id);
+    await repo.softDelete('categories', fx.id);
+    expect(await svc.repairSystemCategories()).toBe(true);
+    const keys = (await repo.list<Category>('categories')).map((c) => c.systemKey).filter(Boolean).sort();
+    expect(keys).toEqual(['bank_fees', 'fx_rate_change', 'rta']);
+    expect((await repo.list<CategoryGroup>('category_groups')).filter((g) => g.name === 'Fees & charges')).toHaveLength(1);
+    expect(await repo.list<Category>('categories', { name: 'Groceries' })).toHaveLength(1);
+  });
+
+  test('I8: rename, reopen, and delete an account that only has its starting balance', async () => {
+    const { repo, svc, byName } = await seeded();
+    const a = await svc.createAccount({ name: 'Csah', type: 'cash', currency: 'IQD', startingBalance: 5_000 });
+    expect((await svc.updateAccount(a.id, { name: '  Cash ' })).name).toBe('Cash');
+    await expect(svc.updateAccount(a.id, { name: ' ' })).rejects.toThrow('Account name is required');
+    await svc.closeAccount(a.id);
+    expect((await svc.reopenAccount(a.id)).closed).toBe(false);
+    await svc.deleteAccount(a.id);
+    expect(await repo.get('accounts', a.id)).toBeNull();
+    expect(await repo.list('transactions', { accountId: a.id })).toEqual([]); // its starting balance went with it
+    const view = computeBudget(
+      {
+        accounts: await repo.list('accounts'),
+        categories: await repo.list('categories'),
+        transactions: await repo.list('transactions'),
+        subtransactions: [],
+        assignments: [],
+      },
+      today().slice(0, 7),
+    );
+    expect(view.readyToAssign).toBe(0);
+    expect(byName('Groceries')).toBeTruthy();
+  });
+
+  test('I2: after a purchase at a custom rate, refreshRates makes accounts value == RTA + Σ available', async () => {
+    const { repo, svc, byName } = await seeded();
+    const live = (async () => ({ ok: true, json: async () => ({ rates: { USD: 1, IQD: 1310 } }) })) as unknown as typeof fetch;
+    await svc.refreshRates({ fetchFn: live });
+    const usd = await svc.createAccount({ name: 'USD', type: 'cash', currency: 'USD', startingBalance: 100_00 });
+    await svc.addTransaction({ accountId: usd.id, date: today(), amount: -25_00, rateMilli: 1_450_000, categoryId: byName('Groceries') });
+    const check = async () => {
+      const [accounts, transactions, categories] = await Promise.all([
+        repo.list<Account>('accounts'),
+        repo.list<Transaction>('transactions'),
+        repo.list<Category>('categories'),
+      ]);
+      const view = computeBudget({ accounts, categories, transactions, subtransactions: [], assignments: [] }, today().slice(0, 7));
+      const value = Math.round((75_00 * 1_310_000) / 100_000);
+      const plan = view.readyToAssign + Object.values(view.rows).reduce((s, r) => s + r.available, 0);
+      return { value, plan };
+    };
+    const before = await check();
+    expect(before.plan).not.toBe(before.value); // booked at 1,450 while the account is valued at 1,310
+    await svc.refreshRates({ fetchFn: live }); // fresh: no fetch, but it revalues
+    const after = await check();
+    expect(after.plan).toBe(after.value);
   });
 });

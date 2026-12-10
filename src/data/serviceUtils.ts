@@ -1,5 +1,5 @@
 import type { CurrencyCode } from '../domain/currency';
-import type { Category } from '../domain/types';
+import type { Category, Transaction } from '../domain/types';
 import type { Repository, TableName, UpsertInput } from './repository';
 
 export const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -39,4 +39,12 @@ export function makeRateFor(getRate: (c: CurrencyCode) => number) {
     if (!r || !Number.isSafeInteger(r) || r <= 0) throw new Error(`No valid exchange rate for ${currency}: ${r}`);
     return r;
   };
+}
+
+export const STARTING_BALANCE = 'Starting balance';
+export const ACCOUNT_HAS_TRANSACTIONS = 'This account has transactions. Close it instead.';
+
+/** An account can be deleted when its only transactions (if any) are its starting balance. */
+export function canDeleteAccount(transactions: Pick<Transaction, 'kind' | 'name' | 'deleted'>[]): boolean {
+  return transactions.every((t) => t.deleted || (t.kind === 'adjustment' && t.name === STARTING_BALANCE));
 }

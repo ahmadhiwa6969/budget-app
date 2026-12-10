@@ -2,6 +2,7 @@ import type { Repository } from '../../src/data/repository';
 import type { Account, Assignment, Budget, Category, Transaction } from '../../src/domain/types';
 
 export const CONTRACT_BUDGET = 'b1';
+const editableOf = ({ updatedAt: _u, deleted: _d, budgetId: _b, ...rest }: Account) => rest;
 const acct = { name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
 
 /**
@@ -138,6 +139,35 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       await Promise.all([tx, outer]);
       expect(order).toEqual(['tx-end', 'outer']);
       expect((await repo.list<Account>('accounts')).map((a) => a.name).sort()).toEqual(['O', 'T']);
+    });
+
+    test('upsertMany writes rows with upsert semantics, atomically, and notifies once', async () => {
+      const repo = make();
+      const seen: string[] = [];
+      repo.onChange((t) => seen.push(t));
+      const kept = await repo.upsert<Account>('accounts', { ...acct, name: 'Kept' });
+      seen.length = 0;
+      const saved = await repo.upsertMany<Account>('accounts', [
+        { ...acct, name: 'A', id: '01900000-0000-7000-8000-00000000000a' },
+        { ...editableOf(kept), name: 'Renamed' },
+        { ...acct, name: 'B' },
+      ]);
+      expect(saved.map((a) => a.name)).toEqual(['A', 'Renamed', 'B']);
+      expect(saved[0].id).toBe('01900000-0000-7000-8000-00000000000a');
+      expect(saved[1].id).toBe(kept.id);
+      expect(saved[1].updatedAt > kept.updatedAt).toBe(true);
+      expect(saved.every((a) => a.budgetId === CONTRACT_BUDGET && !a.deleted)).toBe(true);
+      expect((await repo.list<Account>('accounts')).map((a) => a.name).sort()).toEqual(['A', 'B', 'Renamed']);
+      expect(seen).toEqual(['accounts']);
+      expect(await repo.upsertMany<Account>('accounts', [])).toEqual([]);
+      // Inside a transaction it joins it: a throw rolls every row back.
+      await expect(
+        repo.transaction(async (tx) => {
+          await tx.upsertMany<Account>('accounts', [{ ...acct, name: 'X' }, { ...acct, name: 'Y' }]);
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(await repo.list<Account>('accounts')).toHaveLength(3);
     });
 
     test('two concurrent transactions serialize', async () => {

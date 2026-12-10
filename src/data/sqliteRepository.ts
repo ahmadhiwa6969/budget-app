@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import type { Outbox } from '../domain/types';
-import type { Repository, TableName, UpsertInput } from './repository';
+import { isoMs, type Repository, type TableName, type UpsertInput } from './repository';
 import { outbox, settings, tables } from './schema';
 
 // Driver-agnostic: works with better-sqlite3 (sync) and expo-sqlite (async). Every drizzle
@@ -23,9 +23,12 @@ function stateOf(db: Db): DbState {
   return s;
 }
 
-/** ISO timestamp, strictly increasing per db so a re-edit within the same ms is still "newer". */
-function stamp(s: DbState): string {
-  s.lastStamp = Math.max(Date.now(), s.lastStamp + 1);
+/**
+ * ISO timestamp, strictly increasing per db so a re-edit within the same ms is still "newer", and
+ * past `stored` (the row's current updatedAt) so an edit beats a row stamped by a clock that runs ahead.
+ */
+function stamp(s: DbState, stored?: string | null): string {
+  s.lastStamp = Math.max(Date.now(), s.lastStamp + 1, isoMs(stored) + 1);
   return new Date(s.lastStamp).toISOString();
 }
 
@@ -77,6 +80,33 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
   const s = stateOf(db);
   const tbl = (t: TableName): any => tables[t];
 
+  /** The row's stored updatedAt (deleted rows included), or null. Call only inside a transaction. */
+  const storedStamp = async (t: any, id: string): Promise<string | null> =>
+    (await d.select({ updatedAt: t.updatedAt }).from(t).where(eq(t.id, id)).limit(1))[0]?.updatedAt ?? null;
+
+  /** One row's upsert; the caller holds the transaction and marks the table touched. */
+  async function write(table: TableName, row: UpsertInput<unknown>): Promise<unknown> {
+    const t = tbl(table);
+    const input = row as Record<string, any>;
+    let id: string = input.id ?? uuidv7();
+    if (table === 'budgets') id = budgetId;
+    if (table === 'assignments') {
+      // One live row per (category, month): reuse its id so the write replaces it.
+      const existing = await d
+        .select({ id: t.id })
+        .from(t)
+        .where(and(eq(t.categoryId, input.categoryId), eq(t.month, input.month), eq(t.deleted, false)))
+        .limit(1);
+      if (existing[0]) id = existing[0].id;
+    }
+    const updatedAt = stamp(s, await storedStamp(t, id));
+    const values = { ...input, id, budgetId, updatedAt, deleted: false };
+    await d.insert(t).values(values).onConflictDoUpdate({ target: t.id, set: values });
+    await enqueue(d, table, id, updatedAt);
+    const saved = await d.select().from(t).where(eq(t.id, id)).limit(1);
+    return saved[0];
+  }
+
   const repo: Repository = {
     async list<T>(table: TableName, where?: Partial<T>): Promise<T[]> {
       const t = tbl(table);
@@ -101,35 +131,26 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
 
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
       return repo.transaction(async (tx) => {
-        const t = tbl(table);
-        const input = row as Record<string, any>;
-        let id: string = input.id ?? uuidv7();
-        if (table === 'budgets') id = budgetId;
-        if (table === 'assignments') {
-          // One live row per (category, month): reuse its id so the write replaces it.
-          const existing = await d
-            .select({ id: t.id })
-            .from(t)
-            .where(
-              and(eq(t.categoryId, input.categoryId), eq(t.month, input.month), eq(t.deleted, false)),
-            )
-            .limit(1);
-          if (existing[0]) id = existing[0].id;
-        }
-        const updatedAt = stamp(s);
-        const values = { ...input, id, budgetId, updatedAt, deleted: false };
-        await d.insert(t).values(values).onConflictDoUpdate({ target: t.id, set: values });
-        await enqueue(d, table, id, updatedAt);
+        const saved = await write(table, row);
         (tx as any)._touch(table);
-        const saved = await d.select().from(t).where(eq(t.id, id)).limit(1);
-        return saved[0] as T;
+        return saved as T;
+      });
+    },
+
+    async upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]> {
+      if (rows.length === 0) return [];
+      return repo.transaction(async (tx) => {
+        const out: T[] = [];
+        for (const row of rows) out.push((await write(table, row)) as T);
+        (tx as any)._touch(table);
+        return out;
       });
     },
 
     async softDelete(table: TableName, id: string): Promise<void> {
       await repo.transaction(async (tx) => {
         const t = tbl(table);
-        const updatedAt = stamp(s);
+        const updatedAt = stamp(s, await storedStamp(t, id));
         await d.update(t).set({ deleted: true, updatedAt }).where(eq(t.id, id));
         await enqueue(d, table, id, updatedAt);
         (tx as any)._touch(table);

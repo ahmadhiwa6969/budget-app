@@ -7,6 +7,7 @@ import {
   createSqliteRepository,
   getSetting,
   readOutbox,
+  readRows,
   setSetting,
 } from '../../src/data/sqliteRepository';
 import type { Account, Assignment } from '../../src/domain/types';
@@ -97,6 +98,21 @@ describe('sqliteRepository', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].amountIqd).toBe(3);
     expect(await readOutbox(db, 10)).toMatchObject([{ table: 'assignments', rowId: 'rem2' }]);
+  });
+
+  test('a local edit after a remote row stamped in the future still wins (monotonic per row)', async () => {
+    const { db, repo } = setup();
+    const future = new Date(Date.now() + 3_600_000).toISOString(); // another device's clock is 1 h ahead
+    const row = { ...acct, id: 'a-skew', budgetId: BUDGET, updatedAt: future, deleted: false };
+    await applyRemote(db, 'accounts', [row]);
+    const edited = await repo.upsert<Account>('accounts', { ...acct, id: 'a-skew', name: 'Wallet' });
+    expect(edited.updatedAt > future).toBe(true);
+    expect((await readOutbox(db, 10))[0].updatedAt).toBe(edited.updatedAt);
+    await applyRemote(db, 'accounts', [{ ...row, id: 'a-skew2' }]);
+    await repo.softDelete('accounts', 'a-skew2');
+    const [deleted] = await readRows(db, 'accounts', ['a-skew2']);
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.updatedAt > future).toBe(true);
   });
 
   test('two repos on one db and helpers are serialized safely', async () => {

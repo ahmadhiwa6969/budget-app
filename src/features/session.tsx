@@ -102,6 +102,15 @@ export function useSessionInternals(): SessionInternals {
   return s;
 }
 
+/**
+ * The web app's own URL: origin + expo-router base path (EXPO_BASE_URL, e.g. "/budget-app" on
+ * GitHub project Pages), with a trailing slash. Auth redirects must land here, not on the bare origin.
+ */
+export function webAppUrl(origin: string, base: string | undefined = process.env.EXPO_BASE_URL): string {
+  const path = (base ?? '').replace(/^\/+|\/+$/g, '');
+  return new URL(path ? `/${path}/` : '/', origin).href;
+}
+
 const toUser = (u: User): SessionUser => ({ id: u.id, email: u.email ?? null });
 
 export function SessionProvider({
@@ -311,7 +320,12 @@ export function SessionProvider({
       },
 
       async signUp(email, password) {
-        const { data, error } = await requireClient().auth.signUp({ email: email.trim(), password });
+        const { data, error } = await requireClient().auth.signUp({
+          email: email.trim(),
+          password,
+          // Web: the confirmation link returns to the app (with its base path), not to the Site URL.
+          ...(native ? {} : { options: { emailRedirectTo: webAppUrl(window.location.origin) } }),
+        });
         if (error) throw new Error(error.message);
         if (!data.session) return { confirmEmail: true };
         await adopt(data.user);
@@ -324,7 +338,7 @@ export function SessionProvider({
           // Web: a plain redirect; the client picks the code up from the URL on return.
           const { error } = await c.auth.signInWithOAuth({
             provider: 'google',
-            options: { redirectTo: window.location.origin },
+            options: { redirectTo: webAppUrl(window.location.origin) },
           });
           if (error) throw new Error(error.message);
           return;

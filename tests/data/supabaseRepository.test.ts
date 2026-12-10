@@ -38,6 +38,8 @@ function fakeClient(respond: (c: Call) => Reply = () => ({ data: [] })) {
 }
 
 const op = (c: Call, name: string) => c.ops.find((o) => o[0] === name);
+/** The first recorded call that used `name` (e.g. the write after a stamp lookup). */
+const callWith = (calls: Call[], name: string) => calls.find((c) => op(c, name))!;
 const ops = (c: Call, name: string) => c.ops.filter((o) => o[0] === name);
 /** Echo an upserted row back as Postgres/PostgREST would (+00:00 offsets, server column). */
 const echo = (c: Call): Reply => {
@@ -114,14 +116,14 @@ describe('supabaseRepository', () => {
     const b = await repo.upsert<Account>('accounts', input);
     expect(a.deleted).toBe(false);
     expect(b.updatedAt > a.updatedAt).toBe(true);
-    expect(op(calls[0], 'upsert')![1]).toMatchObject({ id: 'a1', deleted: false });
+    expect(op(callWith(calls, 'upsert'), 'upsert')![1]).toMatchObject({ id: 'a1', deleted: false });
   });
 
   test('budgets row id is the budget id', async () => {
     const { client, calls } = fakeClient(echo);
     const repo = createSupabaseRepository(client, BUDGET);
     await repo.upsert<Budget>('budgets', { id: 'other', name: 'Home', baseCurrency: 'IQD' });
-    expect(op(calls[0], 'upsert')![1]).toMatchObject({ id: BUDGET, budget_id: BUDGET, base_currency: 'IQD' });
+    expect(op(callWith(calls, 'upsert'), 'upsert')![1]).toMatchObject({ id: BUDGET, budget_id: BUDGET, base_currency: 'IQD' });
   });
 
   test('assignment upsert reuses the live row id for (category, month)', async () => {
@@ -210,9 +212,10 @@ describe('supabaseRepository', () => {
     const seen: string[] = [];
     repo.onChange((t) => seen.push(t));
     await repo.softDelete('accounts', 'a1');
-    const [, patch] = op(calls[0], 'update')!;
+    const write = callWith(calls, 'update');
+    const [, patch] = op(write, 'update')!;
     expect(patch).toEqual({ deleted: true, updated_at: expect.any(String) });
-    expect(ops(calls[0], 'eq')).toEqual(expect.arrayContaining([['eq', 'id', 'a1']]));
+    expect(ops(write, 'eq')).toEqual(expect.arrayContaining([['eq', 'id', 'a1']]));
     expect(seen).toEqual(['accounts']);
   });
 
@@ -240,5 +243,77 @@ describe('supabaseRepository', () => {
     off();
     await repo.upsert<Account>('accounts', { ...acct });
     expect(seen).toHaveLength(2);
+  });
+
+  test('list pages past the 1,000-row server cap until a short page', async () => {
+    const all = Array.from({ length: 2500 }, (_, i) => ({
+      id: `t${String(i).padStart(5, '0')}`,
+      budget_id: BUDGET,
+      updated_at: '2026-12-09T10:00:00.000+00:00',
+      deleted: false,
+    }));
+    // Like hosted PostgREST: never more than 1000 rows per response, whatever was asked for.
+    const { client, calls } = fakeClient((c) => {
+      const range = op(c, 'range');
+      const from = range ? range[1] : 0;
+      const to = range ? range[2] : all.length - 1;
+      return { data: all.slice(from, Math.min(to + 1, from + 1000)) };
+    });
+    const repo = createSupabaseRepository(client, BUDGET);
+    const rows = await repo.list<{ id: string }>('transactions');
+    expect(rows).toHaveLength(2500);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2500);
+    expect(calls).toHaveLength(3);
+    expect(calls.map((c) => op(c, 'range'))).toEqual([
+      ['range', 0, 999],
+      ['range', 1000, 1999],
+      ['range', 2000, 2999],
+    ]);
+    expect(calls.every((c) => op(c, 'order')?.[1] === 'id')).toBe(true);
+  });
+
+  test('updates stamp past a stored updatedAt from a clock that runs ahead', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const { client, calls } = fakeClient((c) =>
+      op(c, 'upsert') ? echo(c) : { data: [{ id: 'a1', updated_at: future.replace('Z', '+00:00') }] },
+    );
+    const repo = createSupabaseRepository(client, BUDGET);
+    const saved = await repo.upsert<Account>('accounts', { ...acct, id: 'a1' });
+    expect(saved.updatedAt > future).toBe(true);
+    await repo.softDelete('accounts', 'a1');
+    const patch = op(callWith(calls, 'update'), 'update')![1];
+    expect(patch.updated_at > saved.updatedAt).toBe(true);
+  });
+
+  test('upsertMany writes every row in one upsert statement', async () => {
+    const { client, calls } = fakeClient((c) => {
+      const up = op(c, 'upsert');
+      return up ? { data: up[1].map((r: any) => ({ ...r, server_updated_at: 'x' })) } : { data: [] };
+    });
+    const repo = createSupabaseRepository(client, BUDGET);
+    const seen: string[] = [];
+    repo.onChange((t) => seen.push(t));
+    const saved = await repo.upsertMany<Account>('accounts', [
+      { ...acct, id: 'a1', name: 'A' },
+      { ...acct, name: 'B' },
+    ]);
+    const writes = calls.filter((c) => op(c, 'upsert'));
+    expect(writes).toHaveLength(1);
+    const [, rows, opts] = op(writes[0], 'upsert')!;
+    expect(opts).toEqual({ onConflict: 'id' });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ id: 'a1', name: 'A', budget_id: BUDGET, deleted: false });
+    expect(saved.map((a) => a.name)).toEqual(['A', 'B']);
+    expect(saved[1].id).toBe(rows[1].id);
+    expect(seen).toEqual(['accounts']);
+  });
+
+  test('refresh() announces every table so views re-read', async () => {
+    const { client } = fakeClient();
+    const repo = createSupabaseRepository(client, BUDGET);
+    const seen: string[] = [];
+    repo.onChange((t) => seen.push(t));
+    repo.refresh!();
+    expect(seen).toEqual(expect.arrayContaining(['transactions', 'accounts', 'categories', 'assignments', 'rates']));
   });
 });

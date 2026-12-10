@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { uuidv7 } from 'uuidv7';
-import type { Repository, TableName, UpsertInput } from './repository';
+import { ALL_TABLES, isoMs, type Repository, type TableName, type UpsertInput } from './repository';
 
 // Web Repository: talks to Supabase Postgres directly over PostgREST, with the same semantics
 // as sqliteRepository (stamped updatedAt, soft deletes, budgets id = budgetId, one live
@@ -45,11 +45,17 @@ function stateOf(client: SupabaseClient): ClientState {
   return s;
 }
 
-/** ISO timestamp, strictly increasing per client so a re-edit within the same ms is "newer". */
-function stamp(s: ClientState): string {
-  s.lastStamp = Math.max(Date.now(), s.lastStamp + 1);
+/**
+ * ISO timestamp, strictly increasing per client so a re-edit within the same ms is "newer", and
+ * past `stored` (the row's current updated_at) so an edit beats a row stamped by a clock that runs ahead.
+ */
+function stamp(s: ClientState, stored?: string | null): string {
+  s.lastStamp = Math.max(Date.now(), s.lastStamp + 1, isoMs(stored) + 1);
   return new Date(s.lastStamp).toISOString();
 }
+
+/** PostgREST's default "Max rows": a response never holds more, so list() pages by this size. */
+export const PAGE_SIZE = 1000;
 
 export function createSupabaseRepository(client: SupabaseClient, budgetId: string): Repository {
   return makeRepo(client, budgetId, null);
@@ -67,15 +73,63 @@ function makeRepo(
     else for (const cb of [...s.listeners]) cb(t);
   };
 
+  /** Stored updated_at by id (deleted rows included) for the rows about to be written. */
+  async function storedStamps(table: TableName, ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = (check(
+      await client.from(table).select('id, updated_at').eq('budget_id', budgetId).in('id', ids),
+    ) ?? []) as Row[];
+    return new Map(rows.map((r) => [r.id as string, r.updated_at as string]));
+  }
+
+  /** DB-shaped rows for upsert: ids resolved (budget row, live assignment), sync fields stamped. */
+  async function prepare(table: TableName, rows: Row[]): Promise<Row[]> {
+    const ids: string[] = [];
+    const stored = new Map<string, string>();
+    for (const input of rows) {
+      let id: string = input.id ?? uuidv7();
+      if (table === 'budgets') id = budgetId;
+      if (table === 'assignments') {
+        // One live row per (category, month): reuse its id so the write replaces it.
+        const existing = check(
+          await client
+            .from(table)
+            .select('id, updated_at')
+            .eq('budget_id', budgetId)
+            .eq('category_id', input.categoryId)
+            .eq('month', input.month)
+            .eq('deleted', false)
+            .limit(1),
+        ) as Row[] | null;
+        if (existing?.[0]) {
+          id = existing[0].id;
+          stored.set(id, existing[0].updated_at);
+        }
+      }
+      ids.push(id);
+    }
+    // Only ids the caller chose can already exist (new ids are fresh uuidv7s).
+    const known = ids.filter((id, i) => !stored.has(id) && (rows[i].id !== undefined || table === 'budgets'));
+    for (const [id, at] of await storedStamps(table, known)) stored.set(id, at);
+    return rows.map((input, i) =>
+      toDb({ ...input, id: ids[i], budgetId, updatedAt: stamp(s, stored.get(ids[i])), deleted: false }),
+    );
+  }
+
   const repo: Repository = {
     async list<T>(table: TableName, where?: Partial<T>): Promise<T[]> {
-      let q = client.from(table).select('*').eq('deleted', false).eq('budget_id', budgetId);
-      for (const [k, v] of Object.entries(where ?? {})) {
-        if (v === undefined) continue;
-        q = v === null ? q.is(toSnake(k), null) : q.eq(toSnake(k), v);
+      // The server silently caps each response (hosted default 1000 rows): page by id until a short page.
+      const out: T[] = [];
+      for (let from = 0; ; from += PAGE_SIZE) {
+        let q = client.from(table).select('*').eq('deleted', false).eq('budget_id', budgetId);
+        for (const [k, v] of Object.entries(where ?? {})) {
+          if (v === undefined) continue;
+          q = v === null ? q.is(toSnake(k), null) : q.eq(toSnake(k), v);
+        }
+        const rows = ((check(await q.order('id').range(from, from + PAGE_SIZE - 1)) ?? []) as Row[]);
+        for (const r of rows) out.push(fromDb<T>(r));
+        if (rows.length < PAGE_SIZE) return out;
       }
-      const rows = check(await q) ?? [];
-      return (rows as Row[]).map((r) => fromDb<T>(r));
     },
 
     async get<T>(table: TableName, id: string): Promise<T | null> {
@@ -92,36 +146,28 @@ function makeRepo(
     },
 
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
-      const input = row as Row;
-      let id: string = input.id ?? uuidv7();
-      if (table === 'budgets') id = budgetId;
-      if (table === 'assignments') {
-        // One live row per (category, month): reuse its id so the write replaces it.
-        const existing = check(
-          await client
-            .from(table)
-            .select('id')
-            .eq('budget_id', budgetId)
-            .eq('category_id', input.categoryId)
-            .eq('month', input.month)
-            .eq('deleted', false)
-            .limit(1),
-        ) as Row[] | null;
-        if (existing?.[0]) id = existing[0].id;
-      }
-      const values = toDb({ ...input, id, budgetId, updatedAt: stamp(s), deleted: false });
-      const saved = check(
-        await client.from(table).upsert(values, { onConflict: 'id' }).select().single(),
-      );
+      const values = await prepare(table, [row as Row]);
+      const saved = check(await client.from(table).upsert(values[0], { onConflict: 'id' }).select().single());
       notify(table);
       return fromDb<T>(saved as Row);
     },
 
+    async upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]> {
+      if (rows.length === 0) return [];
+      const values = await prepare(table, rows as Row[]);
+      // One INSERT … ON CONFLICT statement: PostgREST applies the whole array or none of it.
+      const saved = (check(await client.from(table).upsert(values, { onConflict: 'id' }).select()) ?? []) as Row[];
+      notify(table);
+      const byId = new Map(saved.map((r) => [r.id as string, r]));
+      return values.map((v) => fromDb<T>(byId.get(v.id) ?? v));
+    },
+
     async softDelete(table: TableName, id: string): Promise<void> {
+      const stored = await storedStamps(table, [id]);
       check(
         await client
           .from(table)
-          .update({ deleted: true, updated_at: stamp(s) })
+          .update({ deleted: true, updated_at: stamp(s, stored.get(id)) })
           .eq('id', id)
           .eq('budget_id', budgetId),
       );
@@ -149,6 +195,10 @@ function makeRepo(
       return () => {
         s.listeners.delete(cb);
       };
+    },
+
+    refresh() {
+      for (const t of ALL_TABLES) for (const cb of [...s.listeners]) cb(t);
     },
   };
   return repo;
