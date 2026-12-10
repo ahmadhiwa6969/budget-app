@@ -1,6 +1,17 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { theme } from '../theme';
+
+const HiddenCtx = createContext(false);
+
+/**
+ * While `hidden` (the app lock or another full-screen cover is up), every Sheet below is closed.
+ * Sheets are RN Modals, which Android draws in their own window above the app, so a cover view in
+ * the app tree alone cannot hide them. They come back when `hidden` clears.
+ */
+export function SheetsHidden({ hidden, children }: { hidden: boolean; children?: React.ReactNode }) {
+  return <HiddenCtx.Provider value={hidden}>{children}</HiddenCtx.Provider>;
+}
 
 export function Sheet({
   visible,
@@ -11,8 +22,9 @@ export function Sheet({
   onClose: () => void;
   children?: React.ReactNode;
 }) {
+  const hidden = useContext(HiddenCtx);
   return (
-    <Modal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
+    <Modal transparent animationType="slide" visible={visible && !hidden} onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable accessibilityLabel="Close sheet" style={styles.scrim} onPress={onClose} />
         <View style={styles.sheet}>

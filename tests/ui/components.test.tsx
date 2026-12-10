@@ -108,3 +108,23 @@ describe('MonthSwitcher', () => {
     expect(onChange).toHaveBeenLastCalledWith('2026-11');
   });
 });
+
+describe('Sheet under a full-screen cover (I4)', () => {
+  const { Sheet, SheetsHidden } = require('../../src/ui/components/Sheet');
+  const { Text } = require('react-native');
+  it('an open Sheet is not rendered while the app lock (or any cover) hides sheets', async () => {
+    const tree = (hidden: boolean) => (
+      <SheetsHidden hidden={hidden}>
+        <Sheet visible onClose={() => {}}>
+          <Text>Assign money</Text>
+        </Sheet>
+      </SheetsHidden>
+    );
+    const r = await render(tree(false));
+    expect(screen.getByText('Assign money')).toBeTruthy();
+    await r.rerender(tree(true));
+    expect(screen.queryByText('Assign money')).toBeNull();
+    await r.rerender(tree(false));
+    expect(screen.getByText('Assign money')).toBeTruthy(); // comes back after unlocking
+  });
+});

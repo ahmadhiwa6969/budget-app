@@ -4,7 +4,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { Transaction } from '../../domain/types';
-import { Button, Sheet } from '../../ui/components';
+import { Button, Chip, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { moneyLabel } from '../accounts/balances';
 import { useServices } from '../data';
@@ -68,6 +68,7 @@ function Editor({
     <View testID="quick-add" style={styles.root}>
       <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
       <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
+      {edit ? <FlagToggle tx={edit} /> : null}
       <View style={styles.body}>
         {mode === 'transfer' ? <TransferForm common={common} /> : <EntryForm mode={mode} common={common} />}
       </View>
@@ -75,7 +76,27 @@ function Editor({
   );
 }
 
-/** Deletes at once; a reconciled row (or transfer side) asks first and is deleted with force. */
+/** Flags / unflags the row being edited right away (the register's Flagged filter shows flagged rows). */
+function FlagToggle({ tx }: { tx: Transaction }) {
+  const services = useServices();
+  const [flagged, setFlagged] = useState(tx.flag !== null);
+  const toggle = () => {
+    const next = !flagged;
+    setFlagged(next);
+    // A flag never changes money, so it may be set on a reconciled row too.
+    services.updateTransaction(tx.id, { flag: next ? 'flag' : null, force: true }).catch((e) => {
+      setFlagged(!next);
+      console.warn('Could not change the flag:', e);
+    });
+  };
+  return (
+    <View style={styles.flagRow}>
+      <Chip label="Flag" selected={flagged} onPress={toggle} />
+    </View>
+  );
+}
+
+/** Always asks first; a reconciled row (or transfer side) warns about its balance and is deleted with force. */
 function DeleteButton({
   tx,
   data,
@@ -109,17 +130,21 @@ function DeleteButton({
         accessibilityRole="button"
         accessibilityLabel="Delete"
         style={styles.icon}
-        onPress={() => (reconciled ? setConfirming(true) : remove())}
+        onPress={() => setConfirming(true)}
       >
         <Feather name="trash-2" size={20} color={theme.color.overFg} />
       </Pressable>
       {confirming || error ? (
         <Sheet visible onClose={() => setConfirming(false)}>
           <View style={styles.confirm}>
-            <Text style={styles.confirmTitle}>Delete a reconciled transaction?</Text>
-            <Text style={styles.body2}>Your reconciled balance will no longer match.</Text>
+            <Text style={styles.confirmTitle}>
+              {reconciled ? 'Delete a reconciled transaction?' : 'Delete this transaction?'}
+            </Text>
+            <Text style={styles.body2}>
+              {reconciled ? 'Your reconciled balance will no longer match.' : "It can't be brought back."}
+            </Text>
             {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Button variant="dark" label="Delete anyway" disabled={busy} onPress={remove} />
+            <Button variant="dark" label={reconciled ? 'Delete anyway' : 'Delete transaction'} disabled={busy} onPress={remove} />
             <Button variant="ghost" label="Cancel" onPress={() => setConfirming(false)} />
           </View>
         </Sheet>
@@ -175,6 +200,7 @@ const styles = StyleSheet.create({
   readOnly: { padding: theme.space(5), gap: theme.space(2) },
   amount: { fontFamily: theme.font.bold, fontSize: 32, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   confirm: { gap: theme.space(2) },
+  flagRow: { flexDirection: 'row', paddingHorizontal: theme.space(4), marginTop: theme.space(2) },
   confirmTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
   body2: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },
   error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },

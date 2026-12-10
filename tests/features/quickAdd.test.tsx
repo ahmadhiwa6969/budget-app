@@ -616,10 +616,50 @@ describe('quick add: fix round 1', () => {
       return { id };
     });
     await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Delete transaction' }));
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
     await waitFor(async () => expect(await repo.get('transactions', id)).toBeNull());
     await act(() => repo.list('transactions'));
     expect(screen.queryByText(/no longer exists/)).toBeNull();
+  });
+
+  test('I7: delete asks "Delete this transaction?" first; Cancel keeps it', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, name: 'Keep me' })).id;
+      return { id };
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Delete this transaction?')).toBeTruthy();
+    expect(await repo.get('transactions', id)).not.toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('Delete this transaction?')).toBeNull());
+    expect(await repo.get('transactions', id)).not.toBeNull();
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  test('M1: the Flag toggle in edit mode flags and unflags the row', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, name: 'Odd' })).id;
+      return { id };
+    });
+    const flag = screen.getByRole('button', { name: 'Flag' });
+    expect(flag).not.toBeSelected();
+    await fireEvent.press(flag);
+    await waitFor(async () => expect((await repo.get<Transaction>('transactions', id))!.flag).toBe('flag'));
+    expect(screen.getByRole('button', { name: 'Flag' })).toBeSelected();
+    await fireEvent.press(screen.getByRole('button', { name: 'Flag' }));
+    await waitFor(async () => expect((await repo.get<Transaction>('transactions', id))!.flag).toBeNull());
+  });
+
+  test('M1: no Flag toggle when adding', async () => {
+    await mount(async (s) => {
+      await cash(s);
+    });
+    expect(screen.queryByRole('button', { name: 'Flag' })).toBeNull();
   });
 
   test('editing a split with money changes writes the new name in the same call', async () => {

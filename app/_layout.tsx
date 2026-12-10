@@ -24,6 +24,7 @@ import {
 import { StatusScreen } from '../src/features/StatusScreen';
 import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useAppLock } from '../src/platform/appLock';
+import { SheetsHidden } from '../src/ui/components';
 import { theme } from '../src/ui/theme';
 
 SplashScreen.preventAutoHideAsync();
@@ -125,9 +126,12 @@ function ReadyShell() {
         importantForAccessibility={cover ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={!!cover}
       >
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.color.bg } }}>
-          <Stack.Screen name="add" options={{ presentation: 'modal' }} />
-        </Stack>
+        {/* Sheets are native modals drawn above this tree: close them while a cover is up. */}
+        <SheetsHidden hidden={!!cover}>
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.color.bg } }}>
+            <Stack.Screen name="add" options={{ presentation: 'modal' }} />
+          </Stack>
+        </SheetsHidden>
       </View>
       {cover}
     </>
