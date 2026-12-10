@@ -1,14 +1,14 @@
 import { computeBudget } from '../../src/domain/budget';
-import type { Assignment, Category, Subtransaction, Transaction } from '../../src/domain/types';
+import type { Account, Assignment, Category, Subtransaction, Transaction } from '../../src/domain/types';
 
 const base = { budgetId: 'b', updatedAt: '2026-01-01T00:00:00.000Z', deleted: false };
 const cat = (id: string, systemKey: Category['systemKey'] = null, extra: Partial<Category> = {}): Category => ({
   ...base, id, groupId: 'g', name: id, sort: 0, hidden: false, icon: null, color: null, systemKey, target: null, ...extra,
 });
 let n = 0;
-const tx = (o: { cat: string | null; date: string; iqd: number; kind?: Transaction['kind']; deleted?: boolean; id?: string }): Transaction => ({
-  ...base, id: o.id ?? `t${n++}`, accountId: 'a', date: o.date, time: null, amount: o.iqd, amountIqd: o.iqd, rateMilli: 1000,
-  payeeId: null, categoryId: o.cat, name: null, kind: o.kind ?? 'normal', transferPeerId: null, transferAccountId: null,
+const tx = (o: { cat: string | null; date: string; iqd: number; kind?: Transaction['kind']; deleted?: boolean; id?: string; account?: string; peerAccount?: string }): Transaction => ({
+  ...base, id: o.id ?? `t${n++}`, accountId: o.account ?? 'a', date: o.date, time: null, amount: o.iqd, amountIqd: o.iqd, rateMilli: 1000,
+  payeeId: null, categoryId: o.cat, name: null, kind: o.kind ?? 'normal', transferPeerId: null, transferAccountId: o.peerAccount ?? null,
   cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, deleted: o.deleted ?? false,
 });
 const sub = (txId: string, c: string, iqd: number, deleted = false): Subtransaction => ({
@@ -19,10 +19,10 @@ const asg = (c: string, month: string, iqd: number): Assignment => ({ ...base, i
 const rta = cat('rta', 'rta');
 const groceries = cat('groceries');
 const eatingOut = cat('eatingOut');
-const empty = { categories: [rta, groceries, eatingOut], transactions: [], subtransactions: [], assignments: [] };
+const empty = { accounts: [] as Account[], categories: [rta, groceries, eatingOut], transactions: [], subtransactions: [], assignments: [] };
 
 test('income, assignment, spending in one month', () => {
-  const v = computeBudget({ categories: [rta, groceries], transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 1000000 }), tx({ cat: 'groceries', date: '2026-12-05', iqd: -147500 })], subtransactions: [], assignments: [asg('groceries', '2026-12', 330000)] }, '2026-12');
+  const v = computeBudget({ accounts: [], categories: [rta, groceries], transactions: [tx({ cat: 'rta', date: '2026-12-01', iqd: 1000000 }), tx({ cat: 'groceries', date: '2026-12-05', iqd: -147500 })], subtransactions: [], assignments: [asg('groceries', '2026-12', 330000)] }, '2026-12');
   expect(v.readyToAssign).toBe(670000);
   expect(v.rows.groceries).toEqual({ assigned: 330000, activity: -147500, available: 182500, carried: 0 });
   expect(v.rows.rta).toBeUndefined();
@@ -166,5 +166,59 @@ describe('orphaned lines', () => {
     expect(v.overspentLastMonth).toBe(-20000);
     expect(v.readyToAssign).toBe(70000);
     expect(v.rows.groceries.carried).toBe(0);
+  });
+});
+
+describe('liability (I owe) accounts are off-budget', () => {
+  const acct = (id: string, type: Account['type']): Account => ({
+    ...base, id, name: id, type, currency: 'IQD', closed: false, sort: 0, icon: null,
+  });
+  const cash = acct('cash', 'cash');
+  const loan = acct('loan', 'liability');
+  const accounts = [cash, loan, acct('card', 'card')];
+
+  test('transactions on a liability account are ignored', () => {
+    const v = computeBudget({ ...empty, accounts, transactions: [
+      tx({ cat: 'rta', date: '2026-12-01', iqd: 100000, account: 'cash' }),
+      tx({ cat: null, date: '2026-12-01', iqd: -250000, kind: 'adjustment', account: 'loan' }),
+      tx({ cat: null, date: '2026-12-02', iqd: -7000, account: 'loan' }),
+      tx({ cat: 'groceries', date: '2026-12-02', iqd: -3000, account: 'loan' }),
+      tx({ cat: null, date: '2026-12-02', iqd: -9000, kind: 'split', id: 'lp', account: 'loan' }),
+    ], subtransactions: [sub('lp', 'eatingOut', -9000)] }, '2026-12');
+    expect(v.readyToAssign).toBe(100000);
+    expect(v.needsCategory).toBe(0);
+    expect(v.rows.groceries.activity).toBe(0);
+    expect(v.rows.eatingOut.activity).toBe(0);
+  });
+
+  test('transfer between two on-budget accounts stays ignored, even with a category', () => {
+    const v = computeBudget({ ...empty, accounts, transactions: [
+      tx({ cat: 'groceries', date: '2026-12-02', iqd: -5000, kind: 'transfer', account: 'cash', peerAccount: 'card' }),
+      tx({ cat: null, date: '2026-12-02', iqd: 5000, kind: 'transfer', account: 'card', peerAccount: 'cash' }),
+    ] }, '2026-12');
+    expect(v.rows.groceries.activity).toBe(0);
+    expect(v.readyToAssign).toBe(0);
+    expect(v.needsCategory).toBe(0);
+  });
+
+  test('repayment to a liability counts as categorised activity on the on-budget side only', () => {
+    const v = computeBudget({ ...empty, accounts, transactions: [
+      tx({ cat: 'rta', date: '2026-12-01', iqd: 100000, account: 'cash' }),
+      tx({ cat: 'groceries', date: '2026-12-03', iqd: -40000, kind: 'transfer', account: 'cash', peerAccount: 'loan' }),
+      tx({ cat: null, date: '2026-12-03', iqd: 40000, kind: 'transfer', account: 'loan', peerAccount: 'cash' }),
+    ], assignments: [asg('groceries', '2026-12', 40000)] }, '2026-12');
+    expect(v.rows.groceries).toEqual({ assigned: 40000, activity: -40000, available: 0, carried: 0 });
+    expect(v.readyToAssign).toBe(60000);
+    expect(v.needsCategory).toBe(0);
+  });
+
+  test('one-sided transfer with no category needs a category; to RTA it is an inflow', () => {
+    const v = computeBudget({ ...empty, accounts, transactions: [
+      tx({ cat: null, date: '2026-12-03', iqd: -2000, kind: 'transfer', account: 'cash', peerAccount: 'loan' }),
+      tx({ cat: 'rta', date: '2026-12-04', iqd: 50000, kind: 'transfer', account: 'cash', peerAccount: 'loan' }),
+      tx({ cat: null, date: '2026-12-04', iqd: -50000, kind: 'transfer', account: 'loan', peerAccount: 'cash' }),
+    ] }, '2026-12');
+    expect(v.needsCategory).toBe(-2000);
+    expect(v.readyToAssign).toBe(48000);
   });
 });

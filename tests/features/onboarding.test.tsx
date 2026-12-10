@@ -74,13 +74,14 @@ const setBalance = (draft: OnboardingDraft, name: string, startingBalance: numbe
 });
 
 async function view(repo: Repository) {
-  const [categories, transactions, subtransactions, assignments] = await Promise.all([
+  const [accounts, categories, transactions, subtransactions, assignments] = await Promise.all([
+    repo.list<Account>('accounts'),
     repo.list<Category>('categories'),
     repo.list<Transaction>('transactions'),
     repo.list<Subtransaction>('subtransactions'),
     repo.list<Assignment>('assignments'),
   ]);
-  return computeBudget({ categories, transactions, subtransactions, assignments }, MONTH);
+  return computeBudget({ accounts, categories, transactions, subtransactions, assignments }, MONTH);
 }
 
 describe('completeOnboarding', () => {

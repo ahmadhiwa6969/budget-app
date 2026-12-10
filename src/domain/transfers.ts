@@ -18,7 +18,15 @@ export type TransferInput = {
   name?: string | null;
   /** rateMilli of the from-account currency (IQD → 1000). */
   rateMilliFrom: number;
+  /**
+   * Category for the on-budget side when exactly one side is an "I owe" (liability) account, e.g.
+   * "Debt payments" for a repayment or Ready to Assign for borrowed cash. Refused for any other transfer.
+   */
+  categoryId?: string | null;
 };
+
+/** True when exactly one side is an off-budget "I owe" account: the transfer then carries a category. */
+export const isLiabilityTransfer = (a: Account, b: Account) => (a.type === 'liability') !== (b.type === 'liability');
 
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -49,6 +57,9 @@ export function buildTransfer(input: TransferInput): Transaction[] {
   assertInt(fee, 'fee');
   if (fee < 0) throw new Error('Transfer fee cannot be negative');
   assertRate(rateMilliFrom);
+  const categoryId = input.categoryId ?? null;
+  if (categoryId !== null && !isLiabilityTransfer(from, to))
+    throw new Error('Only a transfer to or from one "I owe" account can have a category');
 
   let received = amount;
   let iqd: number;
@@ -85,8 +96,8 @@ export function buildTransfer(input: TransferInput): Transaction[] {
   const fromId = uuidv7();
   const toId = uuidv7();
   const rows: Transaction[] = [
-    { ...common, id: fromId, accountId: from.id, amount: -amount, amountIqd: -iqd, rateMilli: fromRate, kind: 'transfer', transferPeerId: toId, transferAccountId: to.id },
-    { ...common, id: toId, accountId: to.id, amount: received, amountIqd: iqd, rateMilli: toRate, kind: 'transfer', transferPeerId: fromId, transferAccountId: from.id },
+    { ...common, id: fromId, accountId: from.id, amount: -amount, amountIqd: -iqd, rateMilli: fromRate, kind: 'transfer', transferPeerId: toId, transferAccountId: to.id, categoryId: from.type === 'liability' ? null : categoryId },
+    { ...common, id: toId, accountId: to.id, amount: received, amountIqd: iqd, rateMilli: toRate, kind: 'transfer', transferPeerId: fromId, transferAccountId: from.id, categoryId: to.type === 'liability' ? null : categoryId },
   ];
   if (fee > 0) {
     rows.push({

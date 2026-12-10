@@ -3,6 +3,8 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
+import { today } from '../../src/data/serviceUtils';
+import { computeBudget } from '../../src/domain/budget';
 import type { CurrencyCode } from '../../src/domain/currency';
 import type {
   Account,
@@ -522,5 +524,101 @@ describe('category groups and names', () => {
     const fuel = (await repo.list<Category>('categories')).find((c) => c.name === 'Fuel')!;
     await expect(svc.updateCategory(fuel.id, { name: 'Groceries' })).rejects.toThrow(/already exists in Everyday/);
     await expect(svc.updateCategory(fuel.id, { name: 'Fuel' })).resolves.toBeTruthy(); // itself is fine
+  });
+});
+
+describe('I owe (liability) accounts', () => {
+  const debtPayments = async (svc: any, repo: any) => {
+    const owed = (await repo.list('category_groups')).find((g: CategoryGroup) => g.name === 'Money owed') as CategoryGroup;
+    return (await svc.createCategory({ groupId: owed.id, name: 'Debt payments' })) as Category;
+  };
+
+  test('createAccount stores the amount owed as a negative, uncategorised, cleared starting balance', async () => {
+    const { repo, svc } = await seeded();
+    const loan = await svc.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 });
+    const [t] = await repo.list<Transaction>('transactions', { accountId: loan.id });
+    expect(t).toMatchObject({ kind: 'adjustment', name: 'Starting balance', categoryId: null, cleared: 'cleared', amount: -250_000, amountIqd: -250_000 });
+    await expect(svc.createAccount({ name: 'Bad', type: 'liability', currency: 'IQD', startingBalance: -5 })).rejects.toThrow(/owe/);
+  });
+
+  test('addTransfer takes a category only when exactly one side is an I owe account', async () => {
+    const { repo, svc, byName } = await seeded();
+    const debt = await debtPayments(svc, repo);
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const card = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const loan = await svc.createAccount({ name: 'Loan', type: 'liability', currency: 'IQD', startingBalance: 0 });
+    const [f, t] = await svc.addTransfer({ fromAccountId: cash.id, toAccountId: loan.id, amount: 40_000, date: D, categoryId: debt.id });
+    expect(f).toMatchObject({ accountId: cash.id, categoryId: debt.id });
+    expect(t).toMatchObject({ accountId: loan.id, categoryId: null });
+    await expect(svc.addTransfer({ fromAccountId: cash.id, toAccountId: card.id, amount: 1, date: D, categoryId: debt.id })).rejects.toThrow(/category/i);
+    await expect(svc.addTransfer({ fromAccountId: cash.id, toAccountId: loan.id, amount: 1, date: D, categoryId: 'missing' })).rejects.toThrow(/not found/);
+    await expect(
+      svc.addTransfer({ fromAccountId: cash.id, toAccountId: loan.id, amount: 1, date: D, categoryId: byName('Rate change') }),
+    ).rejects.toThrow(/Rate change/);
+  });
+
+  test('updateTransfer sets, keeps (when omitted) and drops the category', async () => {
+    const { repo, svc, byName } = await seeded();
+    const debt = await debtPayments(svc, repo);
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const card = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const loan = await svc.createAccount({ name: 'Loan', type: 'liability', currency: 'IQD', startingBalance: 0 });
+    const [f] = await svc.addTransfer({ fromAccountId: cash.id, toAccountId: loan.id, amount: 40_000, date: D });
+    const get = (id: string) => repo.get<Transaction>('transactions', id) as Promise<Transaction>;
+    await svc.updateTransfer(f.id, { fromAccountId: cash.id, toAccountId: loan.id, amount: 40_000, date: D, categoryId: debt.id });
+    expect((await get(f.id)).categoryId).toBe(debt.id);
+    await svc.updateTransfer(f.id, { fromAccountId: cash.id, toAccountId: loan.id, amount: 50_000, date: D });
+    expect(await get(f.id)).toMatchObject({ amount: -50_000, categoryId: debt.id });
+    // Borrowing back the other way: the category moves to the new on-budget (to) side.
+    await svc.updateTransfer(f.id, { fromAccountId: loan.id, toAccountId: cash.id, amount: 50_000, date: D, categoryId: byName('Inflow: Ready to Assign') });
+    const rows = await repo.list<Transaction>('transactions', { kind: 'transfer' });
+    expect(rows.find((r) => r.accountId === cash.id)!.categoryId).toBe(byName('Inflow: Ready to Assign'));
+    expect(rows.find((r) => r.accountId === loan.id)!.categoryId).toBeNull();
+    // Now between two on-budget accounts: an omitted category is dropped, a given one refused.
+    await svc.updateTransfer(f.id, { fromAccountId: card.id, toAccountId: cash.id, amount: 50_000, date: D });
+    expect((await repo.list<Transaction>('transactions', { kind: 'transfer' })).map((r) => r.categoryId)).toEqual([null, null]);
+    await expect(
+      svc.updateTransfer(f.id, { fromAccountId: card.id, toAccountId: cash.id, amount: 1, date: D, categoryId: debt.id }),
+    ).rejects.toThrow(/category/i);
+  });
+
+  test('invariant: Σ on-budget balances in IQD == RTA + Σ available', async () => {
+    const { repo, svc, byName } = await seeded();
+    const date = today();
+    const month = date.slice(0, 7);
+    const debt = await debtPayments(svc, repo);
+    const rta = byName('Inflow: Ready to Assign');
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 300_000 });
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 10_000 });
+    const loan = await svc.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 500_000 });
+    const usdLoan = await svc.createAccount({ name: 'Bank loan', type: 'liability', currency: 'USD', startingBalance: 20_000 });
+    await svc.addTransaction({ accountId: cash.id, date, amount: 1_000_000, categoryId: rta }); // income
+    await svc.addTransaction({ accountId: cash.id, date, amount: -60_000, categoryId: byName('Groceries') }); // spending
+    await svc.addTransaction({ accountId: cash.id, date, amount: -7_000 }); // uncategorised
+    await svc.addTransaction({ accountId: loan.id, date, amount: -15_000, categoryId: byName('Fuel') }); // on the loan: off-budget
+    await svc.addTransfer({ fromAccountId: cash.id, toAccountId: loan.id, amount: 100_000, date, categoryId: debt.id }); // repayment
+    await svc.addTransfer({ fromAccountId: usdLoan.id, toAccountId: usd.id, amount: 5_000, date, categoryId: rta }); // borrowed dollars
+    await svc.addTransfer({ fromAccountId: cash.id, toAccountId: usd.id, amount: 131_000, receivedAmount: 10_000, date }); // on-budget move
+    await svc.assign(byName('Groceries'), month, 80_000);
+    await svc.assign(debt.id, month, 100_000);
+    await svc.setManualRate('USD', 1_480_000); // revalues the on-budget USD only
+
+    const [accounts, categories, transactions, subtransactions, assignments] = await Promise.all([
+      repo.list<Account>('accounts'),
+      repo.list<Category>('categories'),
+      repo.list<Transaction>('transactions'),
+      repo.list<Subtransaction>('subtransactions'),
+      repo.list<Assignment>('assignments'),
+    ]);
+    const v = computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month);
+    const onBudget = new Set(accounts.filter((a) => a.type !== 'liability').map((a) => a.id));
+    const balancesIqd = transactions.filter((t) => onBudget.has(t.accountId)).reduce((s, t) => s + t.amountIqd, 0);
+    const available = Object.values(v.rows).reduce((s, r) => s + r.available, 0);
+    expect(balancesIqd).toBe(v.readyToAssign + available);
+    // The USD loan got no Rate change row; the debt repayment is spending, not a lost transfer.
+    expect(transactions.filter((t) => t.kind === 'revaluation').map((t) => t.accountId)).toEqual([usd.id]);
+    expect(v.rows[debt.id]).toMatchObject({ assigned: 100_000, activity: -100_000, available: 0 });
+    // Σ on-budget: cash 300k+1M-60k-7k-100k-131k = 1,002,000; USD $250 at 1,480 = 370,000.
+    expect(balancesIqd).toBe(1_372_000);
   });
 });

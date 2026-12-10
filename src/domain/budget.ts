@@ -1,6 +1,8 @@
-import type { Assignment, Category, Subtransaction, Transaction } from './types';
+import type { Account, Assignment, Category, Subtransaction, Transaction } from './types';
 
 export type BudgetInput = {
+  /** Needed to tell off-budget ("I owe", type 'liability') accounts apart. */
+  accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
   subtransactions: Subtransaction[];
@@ -79,10 +81,20 @@ export function computeBudget(input: BudgetInput, month: string): MonthView {
     }
   };
 
+  // "I owe" accounts are tracking (off-budget) accounts: nothing on them touches the budget. A transfer
+  // between two on-budget accounts moves money without changing it; a transfer with exactly one side on
+  // a liability counts on the on-budget side as an ordinary line (repaying debt is spending, borrowing is income).
+  const offBudget = new Set(input.accounts.filter((a) => a.type === 'liability').map((a) => a.id));
+
   const liveParents = new Map<string, Transaction>();
   const subSums = new Map<string, number>();
   for (const t of input.transactions) {
-    if (t.deleted || t.kind === 'transfer') continue;
+    if (t.deleted || offBudget.has(t.accountId)) continue;
+    if (t.kind === 'transfer') {
+      if (t.transferAccountId !== null && offBudget.has(t.transferAccountId))
+        line(monthOf(t.date), t.categoryId, t.amountIqd, t.kind);
+      continue;
+    }
     if (t.kind === 'split') {
       liveParents.set(t.id, t);
       subSums.set(t.id, 0);

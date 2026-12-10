@@ -10,7 +10,7 @@ import { createSyncEngine, isNetworkError, supabaseRemote, type SyncStatus } fro
 import type { CurrencyCode } from '../domain/currency';
 import { computeBudget, type MonthView } from '../domain/budget';
 import { effectiveRate } from '../domain/rates';
-import type { Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
+import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
 
@@ -270,7 +270,7 @@ export function useSyncStatus(): SyncState {
   return useContext(SyncCtx);
 }
 
-const BUDGET_TABLES: TableName[] = ['categories', 'transactions', 'subtransactions', 'assignments'];
+const BUDGET_TABLES: TableName[] = ['accounts', 'categories', 'transactions', 'subtransactions', 'assignments'];
 
 /**
  * The month's budget view; null while loading. Recomputes after writes (bursts coalesced).
@@ -289,13 +289,15 @@ export function useBudget(month: string): MonthView | null {
     let queued = false;
     const load = async () => {
       const mine = ++seq;
-      const [categories, transactions, subtransactions, assignments] = await Promise.all([
+      const [accounts, categories, transactions, subtransactions, assignments] = await Promise.all([
+        repo.list<Account>('accounts'),
         repo.list<Category>('categories'),
         repo.list<Transaction>('transactions'),
         repo.list<Subtransaction>('subtransactions'),
         repo.list<Assignment>('assignments'),
       ]);
-      if (alive && mine === seq) setView(computeBudget({ categories, transactions, subtransactions, assignments }, month));
+      if (alive && mine === seq)
+        setView(computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month));
     };
     const run = () =>
       load().catch((e) => {

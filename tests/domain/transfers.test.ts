@@ -91,6 +91,35 @@ describe('buildTransfer', () => {
   });
 });
 
+describe('buildTransfer categoryId (I owe accounts)', () => {
+  const loan: Account = { ...acct('loan', 'IQD'), type: 'liability' };
+
+  test('repayment: the category goes on the on-budget (from) side only', () => {
+    const [f, t] = buildTransfer({ ...base, from: acct('cash', 'IQD'), to: loan, amount: 40000, categoryId: 'debt' });
+    expect(f).toMatchObject({ accountId: 'cash', categoryId: 'debt', kind: 'transfer' });
+    expect(t).toMatchObject({ accountId: 'loan', categoryId: null, kind: 'transfer' });
+  });
+
+  test('borrowing: the category goes on the on-budget (to) side only', () => {
+    const [f, t] = buildTransfer({ ...base, from: loan, to: acct('cash', 'IQD'), amount: 40000, categoryId: 'rta' });
+    expect(f.categoryId).toBeNull();
+    expect(t.categoryId).toBe('rta');
+  });
+
+  test('null or omitted categoryId leaves both sides uncategorised', () => {
+    for (const categoryId of [null, undefined]) {
+      const rows = buildTransfer({ ...base, from: acct('cash', 'IQD'), to: loan, amount: 1, categoryId });
+      expect(rows.map((r) => r.categoryId)).toEqual([null, null]);
+    }
+  });
+
+  test('a category is refused unless exactly one side is an I owe account', () => {
+    expect(() => buildTransfer({ ...base, from: acct('a', 'IQD'), to: acct('b', 'IQD'), amount: 1, categoryId: 'debt' })).toThrow(/category/i);
+    const loan2: Account = { ...acct('loan2', 'IQD'), type: 'liability' };
+    expect(() => buildTransfer({ ...base, from: loan, to: loan2, amount: 1, categoryId: 'debt' })).toThrow(/category/i);
+  });
+});
+
 describe('STARTER_CATEGORIES', () => {
   test('matches the spec list plus System and Fees & charges groups', () => {
     expect(STARTER_CATEGORIES).toEqual([

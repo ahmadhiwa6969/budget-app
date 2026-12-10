@@ -28,6 +28,7 @@ export type CreateAccountInput = {
   name: string;
   type: Account['type'];
   currency: CurrencyCode;
+  /** Minor units. For type 'liability' this is the amount owed, entered as a positive number. */
   startingBalance: number;
 };
 
@@ -163,11 +164,18 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       return replaceCategory(sourceId, targetId);
     },
 
-    /** A non-zero starting balance becomes a cleared RTA adjustment named "Starting balance". */
+    /**
+     * A non-zero starting balance becomes a cleared adjustment named "Starting balance": to Ready to
+     * Assign, or for an "I owe" (liability) account, whose startingBalance is the amount owed (≥ 0),
+     * a negative balance with no category (the account is off-budget, so it has no budget effect).
+     */
     async createAccount(input: CreateAccountInput): Promise<Account> {
       assertInt(input.startingBalance, 'starting balance');
+      const liability = input.type === 'liability';
+      if (liability && input.startingBalance < 0) throw new Error('The amount you owe cannot be negative');
+      const amount = liability && input.startingBalance !== 0 ? -input.startingBalance : input.startingBalance;
       return repo.transaction(async (tx) => {
-        const rateMilli = input.startingBalance !== 0 ? rateFor(input.currency) : 0;
+        const rateMilli = amount !== 0 ? rateFor(input.currency) : 0;
         const account = await tx.upsert<Account>('accounts', {
           name: input.name.trim(),
           type: input.type,
@@ -176,17 +184,17 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
           sort: await nextSort(tx, 'accounts'),
           icon: null,
         });
-        if (input.startingBalance !== 0) {
-          const rta = await systemCategory(tx, 'rta');
+        if (amount !== 0) {
+          const categoryId = liability ? null : (await systemCategory(tx, 'rta')).id;
           await tx.upsert<Transaction>('transactions', {
             accountId: account.id,
             date: today(),
             time: null,
-            amount: input.startingBalance,
-            amountIqd: toIqd(input.startingBalance, input.currency, rateMilli),
+            amount,
+            amountIqd: toIqd(amount, input.currency, rateMilli),
             rateMilli,
             payeeId: null,
-            categoryId: rta.id,
+            categoryId,
             name: 'Starting balance',
             kind: 'adjustment',
             transferPeerId: null,

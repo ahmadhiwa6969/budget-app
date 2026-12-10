@@ -65,3 +65,16 @@ test('all accounts closed: carrier falls back to first account; null rate leaves
   expect(computeRevaluation(accs, [tx({})], () => 1_480_000, D, [], 'fx')[0].accountId).toBe('a1');
   expect(computeRevaluation(accs, [tx({})], () => null, D, [], 'fx')).toEqual([]);
 });
+
+test('I owe (liability) accounts are excluded from revaluation', () => {
+  const loan = acc({ id: 'loan', type: 'liability' });
+  // Only a liability holds USD: no Rate change row at all.
+  expect(computeRevaluation([loan], [tx({ accountId: 'loan', amount: -42000, amountIqd: -609_000 })], () => 1_480_000, D, [], 'fx')).toEqual([]);
+  // Alongside an on-budget USD account, only that account's balance is revalued and it carries the row.
+  const rows = computeRevaluation(
+    [acc({ id: 'loan', type: 'liability', sort: 0 }), acc({ id: 'a1', sort: 1 })],
+    [tx({ accountId: 'a1' }), tx({ id: 't2', accountId: 'loan', amount: -42000, amountIqd: -609_000 })],
+    () => 1_480_000, D, [], 'fx');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ accountId: 'a1', amountIqd: 12_600 });
+});

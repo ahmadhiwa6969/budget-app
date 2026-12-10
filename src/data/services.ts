@@ -1,6 +1,6 @@
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
-import { assertDate, assertInt, assertRate, buildTransfer } from '../domain/transfers';
+import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
 import type { Account, Assignment, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
 import { createCategoryServices } from './categoryServices';
 import { createRateServices } from './rateServices';
@@ -38,9 +38,14 @@ export type AddTransferInput = {
   date: string;
   time?: string | null;
   name?: string | null;
+  /** On-budget side's category; only when exactly one side is an "I owe" account (see buildTransfer). */
+  categoryId?: string | null;
 };
 
-/** Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the current name. */
+/**
+ * Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the
+ * current name; `categoryId` omitted keeps the current category while the transfer still has an "I owe" side.
+ */
 export type UpdateTransferInput = Omit<AddTransferInput, 'fee'> & { force?: boolean };
 
 /** Fields that would desync a transfer pair if edited on one side only. */
@@ -71,6 +76,13 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return existing;
     }
     return tx.upsert<Payee>('payees', { name: trimmed, defaultCategoryId: categoryId });
+  }
+
+  /** A transfer category must exist and cannot be Rate change (Ready to Assign is fine: borrowed money is income). */
+  async function checkTransferCategory(tx: Repository, categoryId: string | null | undefined): Promise<void> {
+    if (!categoryId) return;
+    const c = await must<Category>(tx, 'categories', categoryId, 'Category');
+    if (c.systemKey === 'fx_rate_change') throw new Error('Rate change cannot be a transfer category');
   }
 
   async function learnPayee(tx: Repository, payeeId: string, categoryId: string): Promise<void> {
@@ -206,6 +218,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.transaction(async (tx) => {
         const from = await must<Account>(tx, 'accounts', input.fromAccountId, 'Account');
         const to = await must<Account>(tx, 'accounts', input.toAccountId, 'Account');
+        await checkTransferCategory(tx, input.categoryId);
         const fees = await systemCategory(tx, 'bank_fees');
         const rows = buildTransfer({ ...input, from, to, feeCategoryId: fees.id, rateMilliFrom: rateFor(from.currency) });
         const saved: Transaction[] = [];
@@ -229,9 +242,12 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         const [oldFrom, oldTo] = t.amount < 0 ? [t, peer] : [peer, t];
         const from = await must<Account>(tx, 'accounts', input.fromAccountId, 'Account');
         const to = await must<Account>(tx, 'accounts', input.toAccountId, 'Account');
+        await checkTransferCategory(tx, input.categoryId);
+        const keptCategory = isLiabilityTransfer(from, to) ? (oldFrom.categoryId ?? oldTo.categoryId) : null;
         const [bf, bt] = buildTransfer({
           ...input,
           name: input.name !== undefined ? input.name : oldFrom.name,
+          categoryId: input.categoryId !== undefined ? input.categoryId : keptCategory,
           fee: 0,
           from,
           to,

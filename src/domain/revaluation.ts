@@ -22,14 +22,16 @@ export function computeRevaluation(
   fxCategoryId: string,
 ): RevaluationRow[] {
   const out: RevaluationRow[] = [];
-  // Closed accounts still hold money, so every non-deleted account of a currency counts.
-  const currencies = new Set(accounts.filter((a) => !a.deleted && a.currency !== 'IQD').map((a) => a.currency));
+  // Closed accounts still hold money, so every non-deleted account of a currency counts. "I owe"
+  // (liability) accounts are off-budget: their value never reaches the budget, so they are not revalued.
+  const onBudget = accounts.filter((a) => !a.deleted && a.type !== 'liability');
+  const currencies = new Set(onBudget.filter((a) => a.currency !== 'IQD').map((a) => a.currency));
   for (const currency of [...currencies].sort()) {
     const rate = rates(currency);
     // No rate: leave any same-day row for this currency untouched (it is simply not returned).
     if (rate === null || rate === undefined) continue;
-    const open = accounts
-      .filter((a) => !a.deleted && a.currency === currency)
+    const open = onBudget
+      .filter((a) => a.currency === currency)
       .sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const carrier = open.find((a) => !a.closed) ?? open[0];
     const ids = new Set(open.map((a) => a.id));
