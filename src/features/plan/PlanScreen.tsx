@@ -1,0 +1,309 @@
+import { type Href, useRouter } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { today } from '../../data/serviceUtils';
+import { autoAssign, type AutoAssignStrategy } from '../../domain/autoAssign';
+import { computeBudgetRow } from './rows';
+import type { MonthView } from '../../domain/budget';
+import { formatMoney } from '../../domain/money';
+import { totalNeeded } from '../../domain/targets';
+import type { Category, CategoryGroup } from '../../domain/types';
+import { Chip, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
+import { theme } from '../../ui/theme';
+import { useBudget, useServices } from '../data';
+import { RTA_TIP } from '../onboarding';
+import { AssignSheet } from './AssignSheet';
+import { AUTO_CHOICES, AutoAssignSheet } from './AutoAssignSheet';
+import { CategoryRow, type PlanRow } from './CategoryRow';
+import { MoveMoneySheet } from './MoveMoneySheet';
+import { RtaBanner } from './RtaBanner';
+import { targetLabel } from './targetLabel';
+import { useRows } from './useRows';
+
+type Filter = 'all' | 'under' | 'over';
+type Sheet = { kind: 'assign' | 'move' | 'cover'; id: string } | { kind: 'auto' } | null;
+type Section = { id: string; title: string; data: PlanRow[]; first: boolean };
+
+const prevMonth = (m: string) => {
+  const idx = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 2;
+  return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}`;
+};
+
+export function PlanScreen() {
+  const router = useRouter();
+  const services = useServices();
+  const [month, setMonth] = useState(() => today().slice(0, 7));
+  const [filter, setFilter] = useState<Filter>('all');
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState('');
+  const [sheet, setSheet] = useState<Sheet>(null);
+
+  const view = useBudget(month);
+  const prev = useBudget(prevMonth(month));
+  const groups = useRows<CategoryGroup>('category_groups');
+  const categories = useRows<Category>('categories');
+
+  // Visible categories in display order: groups by sort, categories by sort; no hidden rows or the rta / fx_rate_change buckets.
+  const ordered = useMemo(() => {
+    if (!groups || !categories) return null;
+    const out: { group: CategoryGroup; cats: Category[] }[] = [];
+    for (const g of [...groups].sort((a, b) => a.sort - b.sort)) {
+      if (g.hidden) continue;
+      const cats = categories
+        .filter((c) => c.groupId === g.id && !c.hidden && c.systemKey !== 'rta' && c.systemKey !== 'fx_rate_change')
+        .sort((a, b) => a.sort - b.sort);
+      out.push({ group: g, cats });
+    }
+    return out;
+  }, [groups, categories]);
+
+  const flat = useMemo(() => (ordered ?? []).flatMap((g) => g.cats), [ordered]);
+
+  const rows = useMemo(() => {
+    const map = new Map<string, PlanRow>();
+    if (!view) return map;
+    for (const c of flat) {
+      const r = computeBudgetRow(view, c, month);
+      map.set(c.id, {
+        id: c.id,
+        name: c.name,
+        available: r.available,
+        needed: r.needed,
+        progress: r.progress,
+        subtitle: c.target ? targetLabel(c.target) : null,
+      });
+    }
+    return map;
+  }, [view, flat, month]);
+
+  if (!view || !ordered) return <View style={styles.root} />;
+
+  const all = [...rows.values()];
+  const counts = {
+    under: all.filter((r) => pillStatus(r.available, r.needed) === 'under').length,
+    over: all.filter((r) => r.available < 0).length,
+  };
+  const needle = query.trim().toLowerCase();
+  const keep = (r: PlanRow) =>
+    (filter === 'all' || (filter === 'under' ? pillStatus(r.available, r.needed) === 'under' : r.available < 0)) &&
+    (needle === '' || r.name.toLowerCase().includes(needle));
+  const sections: Section[] = [];
+  for (const { group, cats } of ordered) {
+    const data = cats.map((c) => rows.get(c.id)!).filter(keep);
+    if (data.length > 0) sections.push({ id: group.id, title: group.name, data, first: sections.length === 0 });
+  }
+
+  const needed = totalNeeded(view, flat, month);
+  const sheetCategory = sheet && sheet.kind !== 'auto' ? flat.find((c) => c.id === sheet.id) : undefined;
+  const cat = sheetCategory ? rows.get(sheetCategory.id)! : undefined;
+
+  const goto = (href: string | { pathname: string; params?: Record<string, string> }) =>
+    router.push(href as Href); // routes owned by later tasks are not in the typed route table yet
+
+  return (
+    <View style={styles.root}>
+      <View style={styles.header}>
+        <MonthSwitcher month={month} onChange={setMonth} />
+        <View style={styles.headerButtons}>
+          <IconButton label="Search" glyph="⌕" onPress={() => setSearching((s) => !s)} />
+          <IconButton label="Edit plan" glyph="✎" onPress={() => goto('/categories')} />
+        </View>
+      </View>
+      {searching ? (
+        <TextInput
+          accessibilityLabel="Search categories"
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search categories"
+          placeholderTextColor={theme.color.muted}
+          autoFocus
+          style={styles.search}
+        />
+      ) : null}
+      <SectionList
+        sections={sections}
+        keyExtractor={(r) => r.id}
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View>
+            <RtaBanner readyToAssign={view.readyToAssign} needed={needed} onAssign={() => setSheet({ kind: 'auto' })} />
+            <View style={styles.tip}>
+              <Tip {...RTA_TIP} />
+            </View>
+            <View style={styles.chips}>
+              <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+              <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />
+              <Chip label={`Overspent ${counts.over}`} selected={filter === 'over'} onPress={() => setFilter('over')} />
+            </View>
+            {view.needsCategory !== 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Needs a category"
+                style={styles.needs}
+                onPress={() => goto({ pathname: '/(tabs)/accounts', params: { filter: 'needs-category' } })}
+              >
+                <Text style={styles.needsLabel}>Needs a category</Text>
+                <Text style={styles.needsAmount}>{formatMoney(view.needsCategory, 'IQD')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        }
+        renderSectionHeader={({ section }) => (
+          <View style={styles.groupHeader}>
+            <Text style={styles.groupTitle}>{section.title.toUpperCase()}</Text>
+            {section.first ? <Text style={styles.groupTitle}>AVAILABLE</Text> : null}
+          </View>
+        )}
+        renderItem={({ item, index, section }) => (
+          <CategoryRow
+            row={item}
+            first={index === 0}
+            last={index === section.data.length - 1}
+            onPress={() => setSheet({ kind: 'assign', id: item.id })}
+          />
+        )}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Add transaction"
+        style={styles.fab}
+        onPress={() => goto('/add')}
+      >
+        <Text style={styles.fabText}>+</Text>
+      </Pressable>
+
+      {sheet?.kind === 'auto' ? (
+        <AutoSheet
+          view={view}
+          prev={prev}
+          ordered={flat}
+          onApply={(adds) => services.assignMany(month, adds)}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet?.kind === 'assign' && sheetCategory && cat ? (
+        <AssignSheet
+          category={{
+            id: cat.id,
+            name: cat.name,
+            assigned: view.rows[cat.id]?.assigned ?? 0,
+            available: cat.available,
+            needed: sheetCategory.target ? cat.needed : null,
+          }}
+          onAssign={async (amount) => void (await services.assign(cat.id, month, amount))}
+          onMove={() => setSheet({ kind: 'move', id: cat.id })}
+          onCover={() => setSheet({ kind: 'cover', id: cat.id })}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {(sheet?.kind === 'move' || sheet?.kind === 'cover') && cat ? (
+        <MoveMoneySheet
+          mode={sheet.kind}
+          category={cat}
+          options={all.filter((r) => r.id !== cat.id && (sheet.kind === 'move' || r.available > 0))}
+          onMove={(from, to, amount) => services.moveMoney(from, to, month, amount)}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function AutoSheet({
+  view,
+  prev,
+  ordered,
+  onApply,
+  onClose,
+}: {
+  view: MonthView;
+  prev: MonthView | null;
+  ordered: Category[];
+  onApply: (adds: Record<string, number>) => Promise<void>;
+  onClose: () => void;
+}) {
+  const plans = useMemo(() => {
+    const out = {} as Record<AutoAssignStrategy, Record<string, number>>;
+    for (const { strategy } of AUTO_CHOICES) out[strategy] = autoAssign(view, ordered, strategy, prev);
+    return out;
+  }, [view, prev, ordered]);
+  return <AutoAssignSheet plans={plans} onApply={onApply} onClose={onClose} />;
+}
+
+function IconButton({ label, glyph, onPress }: { label: string; glyph: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} style={styles.iconButton} onPress={onPress}>
+      <Text style={styles.glyph}>{glyph}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.color.bg },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.space(3),
+    paddingTop: theme.space(5),
+    paddingBottom: theme.space(3),
+  },
+  headerButtons: { flexDirection: 'row', gap: theme.space(2) },
+  iconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: theme.color.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glyph: { fontSize: 20, color: theme.color.ink2 },
+  search: {
+    minHeight: 44,
+    marginHorizontal: theme.space(4),
+    marginBottom: theme.space(2),
+    paddingHorizontal: theme.space(3.5),
+    borderRadius: 12,
+    backgroundColor: theme.color.surface,
+    fontFamily: theme.font.regular,
+    fontSize: 15,
+    color: theme.color.ink,
+  },
+  listContent: { paddingBottom: theme.space(24) },
+  tip: { marginHorizontal: theme.space(4), marginTop: theme.space(3) },
+  chips: { flexDirection: 'row', gap: theme.space(2), paddingHorizontal: theme.space(4), paddingTop: theme.space(3.5) },
+  needs: {
+    minHeight: 48,
+    marginHorizontal: theme.space(4),
+    marginTop: theme.space(3),
+    paddingHorizontal: theme.space(3.5),
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.underBg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  needsLabel: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.underFg },
+  needsAmount: { fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.underFg, fontVariant: ['tabular-nums'] },
+  groupHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.space(5),
+    paddingTop: theme.space(3.5),
+    paddingBottom: theme.space(1.5),
+  },
+  groupTitle: { fontFamily: theme.font.semibold, fontSize: 12, letterSpacing: 0.72, color: theme.color.muted },
+  fab: {
+    position: 'absolute',
+    right: theme.space(5),
+    bottom: theme.space(5),
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: theme.color.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fabText: { fontFamily: theme.font.medium, fontSize: 30, color: theme.color.surface, lineHeight: 34 },
+});

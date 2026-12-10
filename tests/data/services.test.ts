@@ -219,6 +219,27 @@ describe('assignments', () => {
   });
 });
 
+describe('assignMany', () => {
+  test('adds to current assignments atomically, reusing the (category, month) row', async () => {
+    const { repo, svc, byName } = await seeded();
+    await svc.assign(byName('Groceries'), '2026-12', 100000);
+    const before = (await repo.list<Assignment>('assignments', { categoryId: byName('Groceries') }))[0];
+    await svc.assignMany('2026-12', { [byName('Groceries')]: 25000, [byName('Fuel')]: 40000 });
+    const rows = await repo.list<Assignment>('assignments', { month: '2026-12' });
+    const get = (n: string) => rows.filter((a) => a.categoryId === byName(n)).map((a) => a.amountIqd);
+    expect(get('Groceries')).toEqual([125000]);
+    expect(get('Fuel')).toEqual([40000]);
+    expect(rows.find((a) => a.categoryId === byName('Groceries'))!.id).toBe(before.id);
+  });
+
+  test('rolls back everything when one entry is invalid', async () => {
+    const { repo, svc, byName } = await seeded();
+    await expect(svc.assignMany('2026-12', { [byName('Fuel')]: 1000, [byName('Rent')]: 1.5 })).rejects.toThrow();
+    expect(await repo.list<Assignment>('assignments')).toEqual([]);
+    await expect(svc.assignMany('Dec', {})).rejects.toThrow(/Invalid month/);
+  });
+});
+
 describe('categories', () => {
   test('deleteCategory requires replacement', async () => {
     const { repo, svc, byName } = await seeded();

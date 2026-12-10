@@ -1,0 +1,195 @@
+import React from 'react';
+import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import type { Repository } from '../../src/data/repository';
+import { today } from '../../src/data/serviceUtils';
+import type { Services } from '../../src/data/services';
+import type { Assignment, Category } from '../../src/domain/types';
+import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
+import { SessionProvider } from '../../src/features/session';
+import { PlanScreen } from '../../src/features/plan/PlanScreen';
+import { testDeviceDb } from '../support/sessionFakes';
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockPush }),
+}));
+
+const MONTH = today().slice(0, 7);
+
+type Out = { services?: Services; repo?: Repository };
+/** Like the tabs layout: render the screen only once the data is ready. */
+function Probe({ out }: { out: Out }) {
+  return useDataReady() ? <Inner out={out} /> : null;
+}
+function Inner({ out }: { out: Out }) {
+  out.services = useServices();
+  out.repo = useRepo();
+  return <PlanScreen />;
+}
+
+/**
+ * Real SQLite repo and services. Seeds: account 850,000; Groceries target 200,000/month with
+ * 200,000 assigned and 17,500 spent (available 182,500, funded); Rent target 500,000 with
+ * 300,000 assigned (needs 200,000); Fuel spent 10,000 with nothing assigned (overspent).
+ * Ready to Assign = 850,000 - 500,000 = 350,000.
+ */
+async function mount(seed = true) {
+  const out: Out = {};
+  await render(
+    <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+      <DataProvider>
+        <Probe out={out} />
+      </DataProvider>
+    </SessionProvider>,
+  );
+  await waitFor(() => expect(out.services).toBeDefined());
+  const { services, repo } = out as Required<Out>;
+  const ids: Record<string, string> = {};
+  if (seed) {
+    await act(async () => {
+      await services.seedBudget('Home', ['Groceries', 'Fuel', 'Rent']);
+      const cats = await repo.list<Category>('categories');
+      for (const c of cats) ids[c.name] = c.id;
+      const cash = await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 850_000 });
+      await services.updateCategory(ids.Groceries, { target: { type: 'monthly', amount: 200_000 } });
+      await services.updateCategory(ids.Rent, { target: { type: 'monthly', amount: 500_000 } });
+      await services.assign(ids.Groceries, MONTH, 200_000);
+      await services.assign(ids.Rent, MONTH, 300_000);
+      const date = today();
+      await services.addTransaction({ accountId: cash.id, date, amount: -17_500, categoryId: ids.Groceries });
+      await services.addTransaction({ accountId: cash.id, date, amount: -10_000, categoryId: ids.Fuel });
+    });
+  }
+  return { services, repo, ids };
+}
+
+const assigned = async (repo: Repository, id: string) =>
+  (await repo.list<Assignment>('assignments', { categoryId: id, month: MONTH }))[0]?.amountIqd ?? 0;
+
+describe('plan screen', () => {
+  beforeEach(() => mockPush.mockClear());
+
+  test('renders RTA 350,000 and Groceries pill 182,500 funded', async () => {
+    await mount();
+    expect(await screen.findByText('IQD 350,000')).toBeTruthy();
+    const row = screen.getByRole('button', { name: 'Groceries, available 182,500' });
+    expect(within(row).getByText('182,500')).toBeTruthy();
+    expect(within(row).getByText('200,000 monthly')).toBeTruthy();
+    // funded pill colours
+    expect(StyleSheet.flatten(within(row).getByText('182,500').parent!.props.style).backgroundColor).toBe('#DDF3E6');
+    expect(screen.getByRole('button', { name: 'Rent, available 300,000' })).toBeTruthy();
+  });
+
+  test('banner shows Needed this month 200,000', async () => {
+    await mount();
+    expect(await screen.findByText('Needed this month: 200,000')).toBeTruthy();
+  });
+
+  test('overspent filter shows only negative rows', async () => {
+    await mount();
+    await screen.findByText('IQD 350,000');
+    expect(screen.getByRole('button', { name: 'Underfunded 1' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Overspent 1' }));
+    expect(screen.getByRole('button', { name: 'Fuel, available −10,000' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Groceries/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Rent/ })).toBeNull();
+  });
+
+  test('assign sheet sets assignment and RTA updates', async () => {
+    const { repo, ids } = await mount();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Groceries, available 182,500' }));
+    const sheet = await screen.findByTestId('assign-sheet');
+    expect(within(sheet).getByText('Groceries')).toBeTruthy();
+    expect(within(sheet).getByText('Available')).toBeTruthy();
+    // pre-filled with the current assignment; replace with 250,000
+    for (let i = 0; i < 6; i++) await fireEvent.press(within(sheet).getByLabelText('Delete digit'));
+    await fireEvent.press(within(sheet).getByText('2'));
+    await fireEvent.press(within(sheet).getByText('5'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: '0' }));
+    await fireEvent.press(within(sheet).getByText('000'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Assign' }));
+    expect(await screen.findByText('IQD 300,000')).toBeTruthy();
+    expect(await assigned(repo, ids.Groceries)).toBe(250_000);
+    expect(screen.queryByTestId('assign-sheet')).toBeNull();
+  });
+
+  test('cover overspending moves from chosen category', async () => {
+    const { repo, ids } = await mount();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Fuel, available −10,000' }));
+    const sheet = await screen.findByTestId('assign-sheet');
+    expect(within(sheet).queryByRole('button', { name: 'Move money' })).toBeNull();
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Cover overspending' }));
+    const mover = await screen.findByTestId('move-sheet');
+    await fireEvent.press(within(mover).getByRole('button', { name: 'From Groceries' }));
+    expect(within(mover).getByText('10,000')).toBeTruthy(); // default amount = min(10,000, 182,500)
+    await fireEvent.press(within(mover).getByRole('button', { name: 'Confirm' }));
+    await waitFor(async () => expect(await assigned(repo, ids.Groceries)).toBe(190_000));
+    expect(await assigned(repo, ids.Fuel)).toBe(10_000);
+    expect(await screen.findByRole('button', { name: 'Fuel, available 0' })).toBeTruthy();
+  });
+
+  test('move money sends available to a chosen destination', async () => {
+    const { repo, ids } = await mount();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Groceries, available 182,500' }));
+    await fireEvent.press(within(await screen.findByTestId('assign-sheet')).getByRole('button', { name: 'Move money' }));
+    const mover = await screen.findByTestId('move-sheet');
+    await fireEvent.press(within(mover).getByRole('button', { name: 'To Rent' }));
+    await fireEvent.press(within(mover).getByRole('button', { name: 'Confirm' }));
+    await waitFor(async () => expect(await assigned(repo, ids.Groceries)).toBe(17_500));
+    expect(await assigned(repo, ids.Rent)).toBe(482_500);
+  });
+
+  test('negative RTA shows warning copy', async () => {
+    const { services, ids } = await mount();
+    await act(async () => {
+      await services.assign(ids.Groceries, MONTH, 600_000);
+    });
+    expect(await screen.findByText('Assigned too much — take some back')).toBeTruthy();
+    expect(screen.getByText('−IQD 50,000')).toBeTruthy();
+  });
+
+  test('auto-assign applies Underfunded atomically and disables empty choices', async () => {
+    const { repo, ids } = await mount();
+    await screen.findByText('IQD 350,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Assign' }));
+    const sheet = await screen.findByTestId('auto-sheet');
+    expect(within(sheet).getByText('200,000')).toBeTruthy();
+    expect(within(sheet).getByRole('button', { name: /^Assigned last month/ }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(within(sheet).getByRole('button', { name: /^Underfunded/ }));
+    expect(await screen.findByText('IQD 150,000')).toBeTruthy();
+    expect(await assigned(repo, ids.Rent)).toBe(500_000);
+    expect(screen.queryByTestId('auto-sheet')).toBeNull();
+  });
+
+  test('needs-category row, system categories hidden, and navigation', async () => {
+    const { services, repo } = await mount();
+    await screen.findByText('IQD 350,000');
+    expect(screen.queryByRole('button', { name: 'Needs a category' })).toBeNull();
+    expect(screen.queryByText('RATE CHANGE')).toBeNull();
+    expect(screen.queryByText('SYSTEM')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Ready to Assign/ })).toBeNull();
+    expect(screen.getByText('FEES & CHARGES')).toBeTruthy(); // bank fees is shown
+    expect(screen.getByRole('button', { name: 'Bank fees, available 0' })).toBeTruthy();
+    const [account] = await repo.list<{ id: string }>('accounts');
+    await act(async () => {
+      await services.addTransaction({ accountId: account.id, date: today(), amount: -5_000 });
+    });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Needs a category' }));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/(tabs)/accounts', params: { filter: 'needs-category' } });
+    await fireEvent.press(screen.getByRole('button', { name: 'Edit plan' }));
+    expect(mockPush).toHaveBeenCalledWith('/categories');
+    await fireEvent.press(screen.getByRole('button', { name: 'Add transaction' }));
+    expect(mockPush).toHaveBeenCalledWith('/add');
+  });
+
+  test('search narrows rows by name', async () => {
+    await mount();
+    await screen.findByText('IQD 350,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+    await fireEvent.changeText(screen.getByLabelText('Search categories'), 'gro');
+    expect(screen.getByRole('button', { name: /^Groceries/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Rent/ })).toBeNull();
+  });
+});

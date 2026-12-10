@@ -260,6 +260,18 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.upsert<Assignment>('assignments', { categoryId, month, amountIqd });
     },
 
+    /** Adds each amount to the category's current assignment for the month, atomically. */
+    async assignMany(month: string, adds: Record<string, number>): Promise<void> {
+      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+      for (const v of Object.values(adds)) assertInt(v, 'amount');
+      await repo.transaction(async (tx) => {
+        for (const [categoryId, add] of Object.entries(adds)) {
+          const current = (await tx.list<Assignment>('assignments', { categoryId, month }))[0]?.amountIqd ?? 0;
+          await tx.upsert<Assignment>('assignments', { categoryId, month, amountIqd: current + add });
+        }
+      });
+    },
+
     async moveMoney(fromCategoryId: string, toCategoryId: string, month: string, amountIqd: number): Promise<void> {
       if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
       assertInt(amountIqd, 'amount');
