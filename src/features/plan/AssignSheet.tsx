@@ -21,7 +21,7 @@ export function AssignSheet({
   onCover: () => void;
   onClose: () => void;
 }) {
-  const [digits, setDigits] = useState(category.assigned > 0 ? String(category.assigned) : '');
+  const [digits, setDigits] = useState(category.assigned !== 0 ? String(category.assigned) : '');
   const { run, busy, error } = useAction();
   const amount = keypadToMinor(digits, 'IQD');
   const overspent = category.available < 0;

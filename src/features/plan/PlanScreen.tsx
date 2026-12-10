@@ -76,9 +76,10 @@ export function PlanScreen() {
     return map;
   }, [view, flat, month]);
 
-  if (!view || !ordered) return <View style={styles.root} />;
+  if (!ordered) return <View style={styles.root} />;
 
   const all = [...rows.values()];
+  const loaded = view !== null;
   const counts = {
     under: all.filter((r) => pillStatus(r.available, r.needed) === 'under').length,
     over: all.filter((r) => r.available < 0).length,
@@ -89,11 +90,11 @@ export function PlanScreen() {
     (needle === '' || r.name.toLowerCase().includes(needle));
   const sections: Section[] = [];
   for (const { group, cats } of ordered) {
-    const data = cats.map((c) => rows.get(c.id)!).filter(keep);
+    const data = cats.flatMap((c) => rows.get(c.id) ?? []).filter(keep);
     if (data.length > 0) sections.push({ id: group.id, title: group.name, data, first: sections.length === 0 });
   }
 
-  const needed = totalNeeded(view, flat, month);
+  const needed = view ? totalNeeded(view, flat, month) : 0;
   const sheetCategory = sheet && sheet.kind !== 'auto' ? flat.find((c) => c.id === sheet.id) : undefined;
   const cat = sheetCategory ? rows.get(sheetCategory.id)! : undefined;
 
@@ -105,7 +106,14 @@ export function PlanScreen() {
       <View style={styles.header}>
         <MonthSwitcher month={month} onChange={setMonth} />
         <View style={styles.headerButtons}>
-          <IconButton label="Search" glyph="⌕" onPress={() => setSearching((s) => !s)} />
+          <IconButton
+            label="Search"
+            glyph="⌕"
+            onPress={() => {
+              if (searching) setQuery(''); // a closed search box must not keep filtering
+              setSearching(!searching);
+            }}
+          />
           <IconButton label="Edit plan" glyph="✎" onPress={() => goto('/categories')} />
         </View>
       </View>
@@ -127,16 +135,7 @@ export function PlanScreen() {
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View>
-            <RtaBanner readyToAssign={view.readyToAssign} needed={needed} onAssign={() => setSheet({ kind: 'auto' })} />
-            <View style={styles.tip}>
-              <Tip {...RTA_TIP} />
-            </View>
-            <View style={styles.chips}>
-              <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
-              <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />
-              <Chip label={`Overspent ${counts.over}`} selected={filter === 'over'} onPress={() => setFilter('over')} />
-            </View>
-            {view.needsCategory !== 0 ? (
+            {view && view.needsCategory !== 0 ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Needs a category"
@@ -147,7 +146,21 @@ export function PlanScreen() {
                 <Text style={styles.needsAmount}>{formatMoney(view.needsCategory, 'IQD')}</Text>
               </Pressable>
             ) : null}
+            {view ? (
+              <RtaBanner readyToAssign={view.readyToAssign} needed={needed} onAssign={() => setSheet({ kind: 'auto' })} />
+            ) : null}
+            <View style={styles.tip}>
+              <Tip {...RTA_TIP} />
+            </View>
+            <View style={styles.chips}>
+              <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+              <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />
+              <Chip label={`Overspent ${counts.over}`} selected={filter === 'over'} onPress={() => setFilter('over')} />
+            </View>
           </View>
+        }
+        ListEmptyComponent={
+          loaded ? <Text style={styles.empty}>No categories match.</Text> : undefined
         }
         renderSectionHeader={({ section }) => (
           <View style={styles.groupHeader}>
@@ -173,7 +186,7 @@ export function PlanScreen() {
         <Text style={styles.fabText}>+</Text>
       </Pressable>
 
-      {sheet?.kind === 'auto' ? (
+      {view && sheet?.kind === 'auto' ? (
         <AutoSheet
           view={view}
           prev={prev}
@@ -182,7 +195,7 @@ export function PlanScreen() {
           onClose={() => setSheet(null)}
         />
       ) : null}
-      {sheet?.kind === 'assign' && sheetCategory && cat ? (
+      {view && sheet?.kind === 'assign' && sheetCategory && cat ? (
         <AssignSheet
           category={{
             id: cat.id,
@@ -269,6 +282,13 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.regular,
     fontSize: 15,
     color: theme.color.ink,
+  },
+  empty: {
+    fontFamily: theme.font.regular,
+    fontSize: 14,
+    color: theme.color.muted,
+    textAlign: 'center',
+    paddingVertical: theme.space(8),
   },
   listContent: { paddingBottom: theme.space(24) },
   tip: { marginHorizontal: theme.space(4), marginTop: theme.space(3) },

@@ -147,7 +147,7 @@ describe('plan screen', () => {
       await services.assign(ids.Groceries, MONTH, 600_000);
     });
     expect(await screen.findByText('Assigned too much — take some back')).toBeTruthy();
-    expect(screen.getByText('−IQD 50,000')).toBeTruthy();
+    expect(screen.getByText('IQD −50,000')).toBeTruthy();
   });
 
   test('auto-assign applies Underfunded atomically and disables empty choices', async () => {
@@ -191,5 +191,54 @@ describe('plan screen', () => {
     await fireEvent.changeText(screen.getByLabelText('Search categories'), 'gro');
     expect(screen.getByRole('button', { name: /^Groceries/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Rent/ })).toBeNull();
+    // closing the search box clears the filter
+    await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+    expect(screen.getByRole('button', { name: /^Rent/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Fuel/ })).toBeTruthy();
+  });
+
+  test('shows an empty state when nothing matches', async () => {
+    await mount();
+    await screen.findByText('IQD 350,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+    await fireEvent.changeText(screen.getByLabelText('Search categories'), 'zzz');
+    expect(screen.getByText('No categories match.')).toBeTruthy();
+  });
+
+  test('keeps the header while another month loads', async () => {
+    await mount();
+    await screen.findByText('IQD 350,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Next month' }));
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
+    expect(await screen.findByText('Ready to Assign')).toBeTruthy();
+  });
+
+  test('a negative assignment pre-fills the keypad so Assign does not silently zero it', async () => {
+    const { services, ids } = await mount();
+    await act(async () => {
+      await services.assign(ids.Fuel, MONTH, -4_000);
+    });
+    await fireEvent.press(await screen.findByRole('button', { name: /^Fuel/ }));
+    const sheet = await screen.findByTestId('assign-sheet');
+    expect(within(sheet).getByText('IQD −4,000')).toBeTruthy();
+  });
+
+  test('needs-category row sits above the banner', async () => {
+    const { services, repo } = await mount();
+    const [account] = await repo.list<{ id: string }>('accounts');
+    await act(async () => {
+      await services.addTransaction({ accountId: account.id, date: today(), amount: -5_000 });
+    });
+    await screen.findByRole('button', { name: 'Needs a category' });
+    const texts: string[] = [];
+    const walk = (n: any) => {
+      if (typeof n === 'string') texts.push(n);
+      else if (n) [].concat(n.children ?? n).forEach(walk);
+    };
+    walk(screen.toJSON());
+    expect(texts.indexOf('Needs a category')).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf('Needs a category')).toBeLessThan(texts.indexOf('Ready to Assign'));
+    expect(texts.indexOf('Needs a category')).toBeLessThan(texts.indexOf('All'));
   });
 });

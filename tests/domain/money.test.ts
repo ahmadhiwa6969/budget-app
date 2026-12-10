@@ -4,6 +4,7 @@ test('formats IQD and USD', () => {
   expect(formatMoney(350000,'IQD')).toBe('350,000');
   expect(formatMoney(-18000,'IQD')).toBe('−18,000');
   expect(formatMoney(350000,'IQD',{withCode:true})).toBe('IQD 350,000');
+  expect(formatMoney(-50000,'IQD',{withCode:true})).toBe('IQD −50,000');
   expect(formatMoney(42000,'USD')).toBe('$420.00');
 });
 test('parses eastern digits', () => {

@@ -54,7 +54,8 @@ export function formatMoney(
   let sign = '';
   if (minor < 0) sign = MINUS;
   else if (minor > 0 && opts?.signDisplay === 'always') sign = '+';
-  return `${sign}${prefix}${num}`;
+  // With the currency code the sign follows it ("IQD −50,000"); with a symbol it leads ("−$5.00").
+  return opts?.withCode ? `${prefix}${sign}${num}` : `${sign}${prefix}${num}`;
 }
 
 /** Convert minor units of `currency` to IQD using rateMilli (IQD×1000 per 1 major unit). Half away from zero. */
