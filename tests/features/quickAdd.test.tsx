@@ -1,0 +1,461 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import AddRoute from '../../app/add';
+import type { Repository } from '../../src/data/repository';
+import { today } from '../../src/data/serviceUtils';
+import type { Services } from '../../src/data/services';
+import type { Account, Category, CategoryGroup, Payee, Subtransaction, Transaction } from '../../src/domain/types';
+import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
+import { SessionProvider } from '../../src/features/session';
+import { testDeviceDb } from '../support/sessionFakes';
+
+// No live rates in tests: only manual rates count.
+jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
+
+let mockParams: Record<string, string | undefined> = {};
+let mockCanGoBack = true;
+const mockBack = jest.fn();
+const mockReplace = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ back: mockBack, replace: mockReplace, push: jest.fn(), canGoBack: () => mockCanGoBack }),
+  useLocalSearchParams: () => mockParams,
+}));
+
+type Out = { services?: Services; repo?: Repository };
+function Probe({ out, children }: { out: Out; children: () => React.ReactNode }) {
+  return useDataReady() ? <Inner out={out}>{children}</Inner> : null;
+}
+function Inner({ out, children }: { out: Out; children: () => React.ReactNode }) {
+  out.services = useServices();
+  out.repo = useRepo();
+  return <>{children()}</>;
+}
+
+/**
+ * Real SQLite repo and services. `seed` runs once data is ready and returns the route params
+ * (it can refer to the ids it created); then the add route renders with them.
+ */
+async function mount(seed: (s: Services, repo: Repository) => Promise<Record<string, string> | void>) {
+  const out: Out = {};
+  let ready = false;
+  const view = { render: () => (ready ? <AddRoute /> : null) };
+  const tree = () => (
+    <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+      <DataProvider>
+        <Probe out={out}>{view.render}</Probe>
+      </DataProvider>
+    </SessionProvider>
+  );
+  const r = await render(tree());
+  await waitFor(() => expect(out.services).toBeDefined());
+  const { services, repo } = out as Required<Out>;
+  await act(async () => {
+    await services.seedBudget('Home', ['Groceries', 'Fuel', 'Rent']);
+    mockParams = (await seed(services, repo)) ?? {};
+  });
+  ready = true;
+  await r.rerender(tree());
+  await screen.findByTestId('quick-add');
+  return { services, repo };
+}
+
+const cat = async (repo: Repository, name: string) => (await repo.list<Category>('categories')).find((c) => c.name === name)!;
+const rta = async (repo: Repository) => (await repo.list<Category>('categories', { systemKey: 'rta' }))[0];
+const userTxs = async (repo: Repository) =>
+  (await repo.list<Transaction>('transactions')).filter((t) => t.kind !== 'adjustment' && t.kind !== 'revaluation');
+
+async function type(...keys: string[]) {
+  const pad = screen.getByTestId('keypad');
+  for (const k of keys) await fireEvent.press(k === 'back' ? within(pad).getByLabelText('Delete digit') : within(pad).getByText(k));
+}
+const save = (label: string) => screen.getByRole('button', { name: label });
+
+/** setManualRate, then wait for the provider's rate cache to pick it up (its reload is queued first). */
+async function manualRate(services: Services, repo: Repository, rateMilli: number) {
+  await services.setManualRate('USD', rateMilli);
+  await repo.list('rates');
+}
+
+const cash = (s: Services) => s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 500_000 });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockCanGoBack = true;
+});
+
+describe('quick add: expense and income', () => {
+  test('expense with name only saves (no payee)', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    expect(screen.getByRole('tab', { name: 'Expense', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save expense' })).toBeDisabled();
+    await type('5', '000');
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Bread');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [t] = await userTxs(repo);
+    expect(t).toMatchObject({ amount: -5_000, amountIqd: -5_000, name: 'Bread', payeeId: null, categoryId: null, kind: 'normal', date: today() });
+    expect(t.time).toMatch(/^\d{2}:\d{2}$/);
+    expect(await repo.list<Payee>('payees')).toHaveLength(0);
+  });
+
+  test('000 key then save creates −12,000', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await type('1', '2', '000');
+    expect(screen.getByTestId('amount')).toHaveTextContent('12,000');
+    expect(screen.getByTestId('currency')).toHaveTextContent('IQD');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo))[0]).toMatchObject({ amount: -12_000, amountIqd: -12_000, rateMilli: 1000 });
+  });
+
+  test('income goes to RTA by default', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await fireEvent.press(screen.getByRole('tab', { name: 'Income' }));
+    expect(screen.getByRole('button', { name: /^Category, Ready to Assign/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'To, Cash' })).toBeTruthy();
+    await type('2', '5', '0', '000');
+    await fireEvent.press(save('Save income'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo))[0]).toMatchObject({ amount: 250_000, categoryId: (await rta(repo)).id });
+  });
+
+  test('payee suggestion prefills its category on the last-used account: amount, payee, Save', async () => {
+    const month = today().slice(0, 7);
+    const { repo } = await mount(async (s, repo) => {
+      const c = await cash(s);
+      const card = await s.createAccount({ name: 'Qi Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+      const groceries = (await cat(repo, 'Groceries')).id;
+      await s.assign(groceries, month, 200_000);
+      await s.addTransaction({ accountId: c.id, date: today(), amount: -17_500, payeeName: 'Carrefour', categoryId: groceries });
+      for (const amount of [-1_000, -2_000]) await s.addTransaction({ accountId: c.id, date: today(), amount, categoryId: (await cat(repo, 'Fuel')).id });
+      for (const amount of [-3_000, -4_000]) await s.addTransaction({ accountId: c.id, date: today(), amount, categoryId: (await cat(repo, 'Rent')).id });
+      await s.addTransaction({ accountId: card.id, date: today(), amount: -500, name: 'Last one' });
+    });
+    // Account defaults to the last used; suggestions are the 2 most-used categories.
+    expect(screen.getByRole('button', { name: 'From, Qi Card' })).toBeTruthy();
+    const suggested = screen.getByTestId('suggested');
+    expect(within(suggested).getAllByRole('button').map((b) => b.props.accessibilityLabel)).toEqual(['Fuel', 'Rent']);
+
+    await type('1', '2', '5', '0', '0');
+    await fireEvent.press(within(screen.getByTestId('payee-suggestions')).getByRole('button', { name: 'Carrefour' })); // tap 1
+    const row = screen.getByRole('button', { name: /^Category, Groceries/ });
+    expect(within(row).getByText('· 182,500 left')).toBeTruthy();
+    expect(within(screen.getByTestId('suggested')).getAllByRole('button').map((b) => b.props.accessibilityLabel)).toEqual([
+      'Groceries',
+      'Fuel',
+      'Rent',
+    ]);
+    await fireEvent.press(save('Save expense')); // tap 2
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const saved = (await userTxs(repo)).find((t) => t.amount === -12_500)!;
+    const card = (await repo.list<Account>('accounts')).find((a) => a.name === 'Qi Card')!;
+    expect(saved).toMatchObject({ accountId: card.id, categoryId: (await cat(repo, 'Groceries')).id });
+    expect(saved.payeeId).toBe((await repo.list<Payee>('payees'))[0].id);
+  });
+
+  test('typing a payee filters suggestions; a new name creates the payee', async () => {
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      for (const p of ['Carrefour', 'Car wash', 'Bakery']) await s.addTransaction({ accountId: c.id, date: today(), amount: -1, payeeName: p });
+    });
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'car');
+    const list = screen.getByTestId('payee-suggestions');
+    expect(within(list).getAllByRole('button').map((b) => b.props.accessibilityLabel).sort()).toEqual(['Car wash', 'Carrefour']);
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Corner shop');
+    expect(screen.queryByTestId('payee-suggestions')).toBeNull();
+    await type('9');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await repo.list<Payee>('payees')).map((p) => p.name)).toContain('Corner shop');
+  });
+
+  test('category picker and date chips/calendar set the category and date', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await fireEvent.press(screen.getByRole('button', { name: 'Category, None' }));
+    const picker = await screen.findByTestId('category-picker');
+    expect(within(picker).queryByRole('button', { name: 'Ready to Assign' })).toBeNull(); // not for an expense
+    await fireEvent.press(within(picker).getByRole('button', { name: 'Fuel' }));
+    expect(screen.queryByTestId('category-picker')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Category, Fuel/ })).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Yesterday' }));
+    expect(screen.getByRole('button', { name: 'Yesterday', selected: true })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Pick a date' }));
+    const sheet = await screen.findByTestId('date-sheet');
+    const [y, m] = today().split('-');
+    await fireEvent.press(within(sheet).getByRole('button', { name: `${y}-${m}-01` }));
+    expect(screen.queryByTestId('date-sheet')).toBeNull();
+    await type('7');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo))[0]).toMatchObject({ date: `${y}-${m}-01`, categoryId: (await cat(repo, 'Fuel')).id });
+  });
+
+  test('USD purchase with custom rate stores rateMilli', async () => {
+    const { repo } = await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      await cash(s);
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    expect(screen.getByRole('button', { name: 'From, Dollars' })).toBeTruthy();
+    expect(screen.getByTestId('currency')).toHaveTextContent('USD');
+    expect(screen.getByRole('button', { name: 'Rate, 1 USD = 1,500 IQD' })).toBeTruthy();
+    await type('1', '2', '.', '5', '0');
+    expect(screen.getByTestId('amount')).toHaveTextContent('12.50');
+    await fireEvent.press(screen.getByRole('button', { name: 'Rate, 1 USD = 1,500 IQD' }));
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1480');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo))[0]).toMatchObject({ amount: -1_250, rateMilli: 1_480_000, amountIqd: -18_500 });
+  });
+
+  test('a foreign account with no rate reads "Set rate" and cannot save until one is entered', async () => {
+    const { repo } = await mount(async (s) => {
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    await type('5');
+    expect(save('Save expense')).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Rate, Set rate' }));
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1,310');
+    expect(save('Save expense')).toBeEnabled();
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await userTxs(repo))[0]).toMatchObject({ amount: -500, rateMilli: 1_310_000 });
+  });
+
+  test('split totals must equal amount (Save disabled otherwise)', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await type('3', '0', '000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Split' }));
+    const editor = await screen.findByTestId('split-editor');
+    const pick = async (row: number, name: string) => {
+      await fireEvent.press(within(editor).getByRole('button', { name: `Split ${row} category` }));
+      await fireEvent.press(within(editor).getByRole('button', { name }));
+    };
+    await pick(1, 'Groceries');
+    await fireEvent.changeText(within(editor).getByLabelText('Split 1 amount'), '20000');
+    await pick(2, 'Fuel');
+    await fireEvent.changeText(within(editor).getByLabelText('Split 2 amount'), '5000');
+    expect(within(editor).getByText('Remaining 5,000')).toBeTruthy();
+    expect(save('Save expense')).toBeDisabled();
+    await fireEvent.changeText(within(editor).getByLabelText('Split 2 amount'), '10,000');
+    expect(within(editor).getByText('Remaining 0')).toBeTruthy();
+    await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
+    expect(screen.getByRole('button', { name: /^Category, Split \(2\)/ })).toBeTruthy();
+    expect(save('Save expense')).toBeEnabled();
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [t] = await userTxs(repo);
+    expect(t).toMatchObject({ kind: 'split', amount: -30_000, categoryId: null });
+    const subs = await repo.list<Subtransaction>('subtransactions', { transactionId: t.id });
+    expect(subs.map((x) => [x.categoryId, x.amount]).sort()).toEqual(
+      [
+        [(await cat(repo, 'Groceries')).id, -20_000],
+        [(await cat(repo, 'Fuel')).id, -10_000],
+      ].sort(),
+    );
+  });
+});
+
+describe('quick add: transfers', () => {
+  test('transfer shortcut prefills and saves pair + fee', async () => {
+    const { repo } = await mount(async (s) => {
+      const qi = await s.createAccount({ name: 'Qi Card', type: 'card', currency: 'IQD', startingBalance: 500_000 });
+      const c = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+      await s.saveShortcut({ name: 'ATM: Qi → Wallet', fromAccountId: qi.id, toAccountId: c.id, amount: 100_000, fee: 1_000 });
+      return { mode: 'transfer' };
+    });
+    await fireEvent.press(within(await screen.findByTestId('shortcuts')).getByRole('button', { name: 'ATM: Qi → Wallet' }));
+    expect(screen.getByTestId('amount')).toHaveTextContent('100,000');
+    expect(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Qi Card', selected: true })).toBeTruthy();
+    expect(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'Cash', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fee, 1,000' })).toBeTruthy();
+    await fireEvent.press(save('Save transfer'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const accounts = await repo.list<Account>('accounts');
+    const id = (n: string) => accounts.find((a) => a.name === n)!.id;
+    const rows = await userTxs(repo);
+    const fees = (await repo.list<Category>('categories', { systemKey: 'bank_fees' }))[0];
+    expect(rows).toHaveLength(3);
+    expect(rows.find((t) => t.accountId === id('Qi Card') && t.kind === 'transfer')).toMatchObject({ amount: -100_000, transferAccountId: id('Cash') });
+    expect(rows.find((t) => t.accountId === id('Cash'))).toMatchObject({ amount: 100_000, kind: 'transfer' });
+    expect(rows.find((t) => t.kind === 'normal')).toMatchObject({ accountId: id('Qi Card'), amount: -1_000, categoryId: fees.id });
+    expect(await repo.list('transfer_shortcuts')).toHaveLength(1); // toggle off: no new shortcut
+  });
+
+  test('typed transfer with a fee field, cross-currency "You received" and Save as shortcut', async () => {
+    const { repo } = await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      await s.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 500_000 });
+      await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { mode: 'transfer' };
+    });
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'FIB' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'Dollars' }));
+    await type('1', '4', '8', '000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Fee, None' }));
+    await type('5', '0', '0');
+    await fireEvent.press(screen.getByRole('button', { name: /^You received/ }));
+    await type('1', '0', '0');
+    expect(screen.getByRole('button', { name: 'You received, $100.00' })).toBeTruthy();
+    expect(screen.getByText('Rate 1 USD = 1,480 IQD')).toBeTruthy();
+    expect(screen.getByTestId('amount')).toHaveTextContent('148,000');
+    expect(screen.getByRole('button', { name: 'Fee, 500' })).toBeTruthy();
+    await fireEvent(screen.getByLabelText('Save as shortcut'), 'valueChange', true);
+    await fireEvent.press(save('Save transfer'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const rows = await userTxs(repo);
+    expect(rows.map((t) => t.amount).sort((a, b) => a - b)).toEqual([-148_000, -500, 10_000]);
+    expect(rows.find((t) => t.amount === 10_000)).toMatchObject({ rateMilli: 1_480_000, amountIqd: 148_000 });
+    const [sc] = await repo.list<any>('transfer_shortcuts');
+    expect(sc).toMatchObject({ name: 'FIB → Dollars', amount: 148_000, fee: 500 });
+  });
+
+  test('liability transfer requires category', async () => {
+    const { repo } = await mount(async (s, repo) => {
+      await cash(s);
+      await s.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 });
+      const owed = (await repo.list<CategoryGroup>('category_groups')).find((g) => g.name === 'Money owed')!;
+      await s.createCategory({ groupId: owed.id, name: 'Debt payments' });
+      return { mode: 'transfer' };
+    });
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'Ali loan' }));
+    await type('4', '0', '000');
+    expect(save('Save transfer')).toBeDisabled();
+    const row = screen.getByRole('button', { name: 'Category, Choose' });
+    expect(within(row).getByText('Debt payment from Cash')).toBeTruthy();
+    await fireEvent.press(row);
+    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Debt payments' }));
+    expect(save('Save transfer')).toBeEnabled();
+    await fireEvent.press(save('Save transfer'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const debt = await cat(repo, 'Debt payments');
+    const rows = await userTxs(repo);
+    expect(rows.find((t) => t.amount === -40_000)).toMatchObject({ kind: 'transfer', categoryId: debt.id });
+    expect(rows.find((t) => t.amount === 40_000)).toMatchObject({ kind: 'transfer', categoryId: null });
+  });
+
+  test('deep link mode=transfer opens transfer tab', async () => {
+    mockCanGoBack = false;
+    await mount(async (s) => {
+      await cash(s);
+      return { mode: 'transfer' };
+    });
+    expect(screen.getByRole('tab', { name: 'Transfer', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save transfer' })).toBeDisabled();
+    expect(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' })).toBeTruthy();
+    // Opened from a widget there is nothing to go back to: closing lands on Plan.
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(mockReplace).toHaveBeenCalledWith('/(tabs)/plan');
+  });
+});
+
+describe('quick add: edit mode', () => {
+  test('edits an expense in place', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, payeeName: 'Kiosk' })).id;
+      return { id };
+    });
+    expect(screen.getByTestId('amount')).toHaveTextContent('7,000');
+    expect(screen.getByLabelText('Payee')).toHaveDisplayValue('Kiosk');
+    await type('back', 'back', 'back', '5', '000');
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Bakery');
+    await fireEvent.press(screen.getByRole('button', { name: 'Category, None' }));
+    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Groceries' }));
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    const bakery = (await repo.list<Payee>('payees')).find((p) => p.name === 'Bakery')!;
+    expect(rows[0]).toMatchObject({ id, amount: -75_000, payeeId: bakery.id, categoryId: (await cat(repo, 'Groceries')).id });
+  });
+
+  test('edits a transfer opened from its receiving side', async () => {
+    let ids: string[] = [];
+    const { repo } = await mount(async (s) => {
+      const qi = await s.createAccount({ name: 'Qi Card', type: 'card', currency: 'IQD', startingBalance: 500_000 });
+      const c = await cash(s);
+      ids = (await s.addTransfer({ fromAccountId: qi.id, toAccountId: c.id, amount: 50_000, date: today() })).map((t) => t.id);
+      return { id: ids[1] };
+    });
+    expect(screen.getByRole('tab', { name: 'Transfer', selected: true })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Expense' })).toBeNull();
+    expect(screen.getByTestId('amount')).toHaveTextContent('50,000');
+    expect(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Qi Card', selected: true })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Fee/ })).toBeNull();
+    await type('back', '6');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const rows = await userTxs(repo);
+    expect(rows.map((t) => t.id).sort()).toEqual([...ids].sort());
+    expect(rows.map((t) => t.amount).sort((a, b) => a - b)).toEqual([-50_006, 50_006]);
+  });
+
+  test('editing a split replaces its parts', async () => {
+    let id = '';
+    const { repo } = await mount(async (s, repo) => {
+      const c = await cash(s);
+      id = (
+        await s.addTransaction({
+          accountId: c.id,
+          date: today(),
+          amount: -9_000,
+          splits: [
+            { categoryId: (await cat(repo, 'Groceries')).id, amount: -4_000 },
+            { categoryId: (await cat(repo, 'Fuel')).id, amount: -5_000 },
+          ],
+        })
+      ).id;
+      return { id };
+    });
+    expect(screen.getByRole('button', { name: /^Category, Split \(2\)/ })).toBeTruthy();
+    await type('000');
+    expect(save('Save changes')).toBeDisabled(); // 9,000,000 ≠ 9,000
+    await type(...Array<string>(7).fill('back'), '1', '2', '000');
+    expect(screen.getByTestId('amount')).toHaveTextContent('12,000');
+    await fireEvent.press(screen.getByRole('button', { name: /^Category, Split/ }));
+    const editor = await screen.findByTestId('split-editor');
+    expect(within(editor).queryByRole('button', { name: "Don't split" })).toBeNull();
+    await fireEvent.changeText(within(editor).getByLabelText('Split 2 amount'), '8000');
+    await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await repo.get<Transaction>('transactions', id))!).toMatchObject({ kind: 'split', amount: -12_000 });
+    const subs = await repo.list<Subtransaction>('subtransactions', { transactionId: id });
+    expect(subs.map((x) => x.amount).sort((a, b) => a - b)).toEqual([-8_000, -4_000]);
+  });
+
+  test('deleting a reconciled transaction asks first', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, name: 'Old' })).id;
+      await s.updateTransaction(id, { cleared: 'reconciled' });
+      return { id };
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+    expect(await repo.get('transactions', id)).not.toBeNull();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Delete anyway' }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await repo.get('transactions', id)).toBeNull();
+  });
+
+  test('adjustments open read-only', async () => {
+    let id = '';
+    await mount(async (s, repo) => {
+      const c = await cash(s);
+      id = (await repo.list<Transaction>('transactions', { accountId: c.id }))[0].id;
+      return { id };
+    });
+    expect(screen.getByText('Starting balance')).toBeTruthy();
+    expect(screen.getByText(/can't be edited/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+});

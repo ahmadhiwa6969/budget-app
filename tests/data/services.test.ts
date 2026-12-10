@@ -707,3 +707,11 @@ describe('quick add support (task 15)', () => {
     expect(await svc.reconcileAccount(cash.id, 1000, D)).toMatchObject({ categoryId: rta.id });
   });
 });
+
+test('updateTransaction treats explicitly undefined fields as unchanged', async () => {
+  const { svc } = await seeded();
+  const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+  const t = await svc.addTransaction({ accountId: usd.id, date: D, amount: -100 });
+  const u = await svc.updateTransaction(t.id, { amount: -200, rateMilli: undefined, name: undefined });
+  expect(u).toMatchObject({ amount: -200, rateMilli: 1_310_000, amountIqd: -2620 });
+});

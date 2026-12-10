@@ -123,7 +123,9 @@ function ReadyShell() {
         importantForAccessibility={cover ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={!!cover}
       >
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.color.bg } }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.color.bg } }}>
+          <Stack.Screen name="add" options={{ presentation: 'modal' }} />
+        </Stack>
       </View>
       {cover}
     </>

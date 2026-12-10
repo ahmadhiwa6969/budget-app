@@ -1,0 +1,221 @@
+import React, { useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { isInflowCategory, today } from '../../data/serviceUtils';
+import { keypadToMinor } from '../../domain/keypad';
+import { parseRate } from '../../domain/money';
+import { effectiveRate } from '../../domain/rates';
+import type { Transaction } from '../../domain/types';
+import { Chip } from '../../ui/components';
+import { useBudget, useServices } from '../data';
+import { useAction } from '../shared/useAction';
+import { AccountPicker } from './AccountPicker';
+import { CategoryPicker } from './CategoryPicker';
+import { DateRow } from './DatePickerSheet';
+import { fitDigits, minorToDigits } from './format';
+import { AmountHeader, Card, formStyles, FormRow, LeftText, SaveBar } from './parts';
+import { PayeeField } from './PayeeField';
+import { RateRow } from './RateRow';
+import { checkSplits, type SplitDraft, SplitEditor } from './SplitEditor';
+import { categoryName, onBudgetAccounts, payeeNamed, type QuickAddData, suggestedCategories } from './useQuickAddDefaults';
+
+/** State shared by every tab of the add screen (kept when switching tabs). */
+export type FormCommon = {
+  data: QuickAddData;
+  digits: string;
+  setDigits: (d: string) => void;
+  name: string;
+  setName: (s: string) => void;
+  date: string;
+  setDate: (d: string) => void;
+  time: string | null;
+  defaultAccountId: string | null;
+  /** The row being edited (edit mode). */
+  edit?: Transaction;
+  onDone: () => void;
+};
+
+const partsKey = (xs: { categoryId: string; amount: number }[]) => JSON.stringify(xs.map((x) => [x.categoryId, x.amount]));
+
+/** Expense / income: payee, category (or splits), account, date and, for foreign currency, the rate. */
+export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common: FormCommon }) {
+  const { data, edit } = common;
+  const services = useServices();
+  const budget = useBudget(today().slice(0, 7));
+  const { run, busy, error } = useAction();
+  const [accountId, setAccountId] = useState(edit?.accountId ?? common.defaultAccountId);
+  const [payee, setPayee] = useState(() => data.payees.find((p) => p.id === edit?.payeeId)?.name ?? '');
+  const [categoryId, setCategoryId] = useState<string | null>(edit?.categoryId ?? null);
+  const [rateText, setRateText] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
+
+  const account = data.accounts.find((a) => a.id === accountId);
+  const currency = account?.currency ?? 'IQD';
+  const editSubs = useMemo(
+    () => data.subtransactions.filter((s) => s.transactionId === edit?.id).sort((a, b) => (a.id < b.id ? -1 : 1)),
+    [data.subtransactions, edit?.id],
+  );
+  const [splits, setSplits] = useState<SplitDraft[] | null>(() =>
+    edit?.kind === 'split' ? editSubs.map((s) => ({ categoryId: s.categoryId, text: minorToDigits(Math.abs(s.amount), currency) })) : null,
+  );
+
+  const rtaId = data.categories.find((c) => c.systemKey === 'rta')?.id ?? null;
+  // Income defaults to Ready to Assign; an expense never goes there.
+  const category = mode === 'income' && categoryId === null ? rtaId : mode === 'expense' && categoryId === rtaId ? null : categoryId;
+  const digits = fitDigits(common.digits, currency);
+  const minor = keypadToMinor(digits, currency);
+  const baseRate = currency === 'IQD' ? 1000 : edit ? edit.rateMilli : effectiveRate(currency, data.rates);
+  const rateMilli = rateText !== null ? parseRate(rateText) : baseRate;
+  const sign = mode === 'expense' ? -1 : 1;
+  const split = splits ? checkSplits(splits, minor, currency) : null;
+  const canSave = !!account && minor > 0 && rateMilli !== null && (!split || split.valid) && !busy;
+  const payeeDefault = payeeNamed(data.payees, payee)?.defaultCategoryId ?? null;
+  const suggested = suggestedCategories(data, payeeDefault, today());
+  const selected = category ? data.categories.find((c) => c.id === category) : undefined;
+
+  const onPayee = (text: string) => {
+    setPayee(text);
+    const d = data.categories.find((c) => c.id === payeeNamed(data.payees, text)?.defaultCategoryId);
+    if (d && !d.deleted && (mode === 'income' || !isInflowCategory(d))) setCategoryId(d.id);
+  };
+
+  const save = () =>
+    run(async () => {
+      const amount = sign * minor;
+      const parts = split?.parts.map((p) => ({ categoryId: p.categoryId, amount: sign * p.amount }));
+      const rate = currency === 'IQD' ? undefined : rateMilli!;
+      const name = common.name.trim() || null;
+      if (!edit) {
+        await services.addTransaction({
+          accountId: account!.id,
+          date: common.date,
+          time: common.time,
+          amount,
+          payeeName: payee,
+          categoryId: category,
+          name,
+          splits: parts,
+          rateMilli: rate,
+        });
+      } else {
+        const force = edit.cleared === 'reconciled';
+        const newRate = rate !== undefined && rate !== edit.rateMilli ? rate : undefined;
+        if (parts) {
+          const was = editSubs.map((s) => ({ categoryId: s.categoryId, amount: s.amount }));
+          if (edit.kind !== 'split' || amount !== edit.amount || newRate !== undefined || partsKey(parts) !== partsKey(was))
+            await services.replaceSplits(edit.id, { amount, splits: parts, rateMilli: newRate, force });
+          await services.updateTransaction(edit.id, { date: common.date, name, payeeName: payee, force });
+        } else {
+          await services.updateTransaction(edit.id, {
+            amount,
+            date: common.date,
+            categoryId: category,
+            name,
+            payeeName: payee,
+            rateMilli: newRate,
+            force,
+          });
+        }
+      }
+      common.onDone();
+    });
+
+  const startSplit = () => {
+    setSplits([
+      { categoryId: category !== rtaId ? category : null, text: '' },
+      { categoryId: null, text: '' },
+    ]);
+    setSheet('split');
+  };
+  const lists = { categories: data.categories, groups: data.groups, budgetRows: budget?.rows };
+
+  return (
+    <>
+      <ScrollView style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
+        <AmountHeader digits={digits} currency={currency} name={common.name} onName={common.setName} />
+        {edit?.cleared === 'reconciled' ? (
+          <Text style={formStyles.caption}>Reconciled: saving changes a reconciled transaction.</Text>
+        ) : null}
+        <Card>
+          <PayeeField value={payee} onChange={onPayee} payees={data.payees} transactions={data.transactions} />
+          <FormRow
+            label="Category"
+            value={splits ? `Split (${splits.length})` : selected ? categoryName(selected) : 'None'}
+            extra={!splits && selected && selected.systemKey !== 'rta' ? <LeftText available={budget?.rows[selected.id]?.available} /> : null}
+            onPress={() => setSheet(splits ? 'split' : 'category')}
+          />
+          <FormRow
+            label={mode === 'expense' ? 'From' : 'To'}
+            value={account?.name ?? 'Choose'}
+            onPress={edit ? undefined : () => setSheet('account')}
+          />
+          {currency !== 'IQD' ? <RateRow currency={currency} rateMilli={baseRate} text={rateText} onText={setRateText} /> : null}
+          <DateRow date={common.date} time={common.time} onChange={common.setDate} />
+        </Card>
+        {mode === 'expense' && !splits ? (
+          <View style={formStyles.chipRow}>
+            {suggested.length > 0 ? (
+              <View testID="suggested" style={formStyles.chipRow}>
+                <Text style={formStyles.caption}>Suggested</Text>
+                {suggested.map((c) => (
+                  <Chip key={c.id} label={c.name} selected={c.id === category} onPress={() => setCategoryId(c.id)} />
+                ))}
+              </View>
+            ) : null}
+            <Chip label="Split" onPress={startSplit} />
+          </View>
+        ) : null}
+      </ScrollView>
+      <SaveBar
+        label={edit ? 'Save changes' : mode === 'expense' ? 'Save expense' : 'Save income'}
+        disabled={!canSave}
+        onSave={save}
+        error={error}
+        digits={digits}
+        currency={currency}
+        onDigits={common.setDigits}
+      />
+      {sheet === 'category' ? (
+        <CategoryPicker
+          {...lists}
+          includeRta={mode === 'income'}
+          selectedId={category}
+          onPick={(id) => {
+            setCategoryId(id);
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === 'account' ? (
+        <AccountPicker
+          accounts={onBudgetAccounts(data.accounts)}
+          onPick={(id) => {
+            setAccountId(id);
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === 'split' && splits ? (
+        <SplitEditor
+          {...lists}
+          splits={splits}
+          onChange={setSplits}
+          total={minor}
+          currency={currency}
+          onUnsplit={
+            edit?.kind === 'split'
+              ? undefined
+              : () => {
+                  setSplits(null);
+                  setSheet(null);
+                }
+          }
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({ scroll: { flex: 1 } });

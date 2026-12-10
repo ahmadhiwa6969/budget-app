@@ -1,0 +1,201 @@
+import React, { useState } from 'react';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { today } from '../../data/serviceUtils';
+import { keypadToMinor } from '../../domain/keypad';
+import { formatMoney } from '../../domain/money';
+import { isLiabilityTransfer } from '../../domain/transfers';
+import type { TransferShortcut } from '../../domain/types';
+import { Chip } from '../../ui/components';
+import { theme } from '../../ui/theme';
+import { useBudget, useServices } from '../data';
+import { useAction } from '../shared/useAction';
+import { AccountChips } from './AccountPicker';
+import { CategoryPicker } from './CategoryPicker';
+import { DateRow } from './DatePickerSheet';
+import type { FormCommon } from './EntryForm';
+import { fitDigits, impliedRateLabel, minorToDigits } from './format';
+import { AmountHeader, Card, formStyles, FormRow, SaveBar } from './parts';
+import { categoryName, openAccounts } from './useQuickAddDefaults';
+
+type Field = 'amount' | 'fee' | 'received';
+
+/**
+ * Transfer between two open accounts (incl. "I owe" ones). One keypad types the amount, the fee or
+ * "You received" (cross-currency), whichever field is selected. With exactly one "I owe" side the
+ * on-budget side needs a category.
+ */
+export function TransferForm({ common }: { common: FormCommon }) {
+  const { data, edit } = common;
+  const services = useServices();
+  const budget = useBudget(today().slice(0, 7));
+  const { run, busy, error } = useAction();
+  const peer = edit ? data.transactions.find((t) => t.id === edit.transferPeerId) : undefined;
+  const [fromRow, toRow] = edit && peer ? (edit.amount < 0 ? [edit, peer] : [peer, edit]) : [undefined, undefined];
+  const [fromId, setFromId] = useState(fromRow?.accountId ?? common.defaultAccountId);
+  const [toId, setToId] = useState<string | null>(toRow?.accountId ?? null);
+  const accounts = openAccounts(data.accounts);
+  const from = data.accounts.find((a) => a.id === fromId);
+  const to = data.accounts.find((a) => a.id === toId);
+  const [fee, setFee] = useState('');
+  const [received, setReceived] = useState(() => (toRow && to ? minorToDigits(toRow.amount, to.currency) : ''));
+  const [categoryId, setCategoryId] = useState<string | null>(fromRow?.categoryId ?? toRow?.categoryId ?? null);
+  const [asShortcut, setAsShortcut] = useState(false);
+  const [target, setTarget] = useState<Field>('amount');
+  const [picking, setPicking] = useState(false);
+
+  const fromCur = from?.currency ?? 'IQD';
+  const toCur = to?.currency ?? fromCur;
+  const digits = fitDigits(common.digits, fromCur);
+  const amount = keypadToMinor(digits, fromCur);
+  const feeMinor = keypadToMinor(fitDigits(fee, fromCur), fromCur);
+  const cross = !!from && !!to && fromCur !== toCur;
+  const receivedMinor = keypadToMinor(fitDigits(received, toCur), toCur);
+  const liability = !!from && !!to && isLiabilityTransfer(from, to);
+  const borrowed = liability && from!.type === 'liability';
+  const canSave =
+    !!from && !!to && from.id !== to.id && amount > 0 && (!cross || receivedMinor > 0) && (!liability || !!categoryId) && !busy;
+  const field = target === 'received' && !cross ? 'amount' : target;
+  const keypad = {
+    amount: { digits, set: common.setDigits, currency: fromCur },
+    fee: { digits: fitDigits(fee, fromCur), set: setFee, currency: fromCur },
+    received: { digits: fitDigits(received, toCur), set: setReceived, currency: toCur },
+  }[field];
+  const category = data.categories.find((c) => c.id === categoryId);
+
+  const applyShortcut = (s: TransferShortcut) => {
+    setFromId(s.fromAccountId);
+    setToId(s.toAccountId);
+    const cur = data.accounts.find((a) => a.id === s.fromAccountId)?.currency ?? 'IQD';
+    if (s.amount) common.setDigits(minorToDigits(s.amount, cur));
+    setFee(s.fee ? minorToDigits(s.fee, cur) : '');
+    setTarget('amount');
+  };
+  const pickFrom = (id: string) => {
+    setFromId(id);
+    if (id === toId) setToId(null);
+  };
+
+  const save = () =>
+    run(async () => {
+      const input = {
+        fromAccountId: from!.id,
+        toAccountId: to!.id,
+        amount,
+        receivedAmount: cross ? receivedMinor : undefined,
+        date: common.date,
+        time: common.time,
+        name: common.name.trim() || null,
+        categoryId: liability ? categoryId : undefined,
+      };
+      if (edit) {
+        const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
+        await services.updateTransfer(edit.id, { ...input, force });
+      } else {
+        await services.addTransfer({ ...input, fee: feeMinor || undefined });
+        if (asShortcut)
+          await services.saveShortcut({
+            name: `${from!.name} → ${to!.name}`,
+            fromAccountId: from!.id,
+            toAccountId: to!.id,
+            amount,
+            fee: feeMinor || null,
+          });
+      }
+      common.onDone();
+    });
+
+  const shortcuts = edit ? [] : data.shortcuts;
+  return (
+    <>
+      <ScrollView style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
+        {shortcuts.length > 0 ? (
+          <ScrollView testID="shortcuts" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shortcuts}>
+            {shortcuts.map((s) => (
+              <Chip key={s.id} label={s.name} onPress={() => applyShortcut(s)} />
+            ))}
+          </ScrollView>
+        ) : null}
+        <AmountHeader
+          digits={digits}
+          currency={fromCur}
+          name={common.name}
+          onName={common.setName}
+          onPress={() => setTarget('amount')}
+          active={field === 'amount'}
+        />
+        <AccountChips label="From" testID="from-accounts" accounts={accounts} selectedId={fromId} onPick={pickFrom} />
+        <AccountChips label="To" testID="to-accounts" accounts={accounts.filter((a) => a.id !== fromId)} selectedId={toId} onPick={setToId} />
+        <Card>
+          {cross ? (
+            <FormRow
+              label="You received"
+              value={receivedMinor > 0 ? formatMoney(receivedMinor, toCur) : 'None'}
+              sub={amount > 0 && receivedMinor > 0 ? `Rate ${impliedRateLabel(amount, fromCur, receivedMinor, toCur)}` : undefined}
+              onPress={() => setTarget('received')}
+              active={field === 'received'}
+            />
+          ) : null}
+          {!edit ? (
+            <FormRow
+              label="Fee"
+              value={feeMinor > 0 ? formatMoney(feeMinor, fromCur) : 'None'}
+              onPress={() => setTarget('fee')}
+              active={field === 'fee'}
+            />
+          ) : null}
+          {liability ? (
+            <FormRow
+              label="Category"
+              value={category ? categoryName(category) : 'Choose'}
+              sub={borrowed ? `Borrowed into ${to!.name}` : `Debt payment from ${from!.name}`}
+              onPress={() => setPicking(true)}
+            />
+          ) : null}
+          <DateRow date={common.date} time={common.time} onChange={common.setDate} />
+        </Card>
+        {!edit ? (
+          <View style={styles.toggle}>
+            <Text style={styles.toggleLabel}>Save as shortcut</Text>
+            <Switch
+              accessibilityLabel="Save as shortcut"
+              value={asShortcut}
+              onValueChange={setAsShortcut}
+              trackColor={{ true: theme.color.accent, false: theme.color.line }}
+              thumbColor={theme.color.surface}
+            />
+          </View>
+        ) : null}
+      </ScrollView>
+      <SaveBar
+        label={edit ? 'Save changes' : 'Save transfer'}
+        disabled={!canSave}
+        onSave={save}
+        error={error}
+        digits={keypad.digits}
+        currency={keypad.currency}
+        onDigits={keypad.set}
+      />
+      {picking ? (
+        <CategoryPicker
+          categories={data.categories}
+          groups={data.groups}
+          budgetRows={budget?.rows}
+          includeRta={borrowed}
+          selectedId={categoryId}
+          onPick={(id) => {
+            setCategoryId(id);
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: { flex: 1 },
+  shortcuts: { gap: theme.space(1.5) },
+  toggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  toggleLabel: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
+});

@@ -70,6 +70,7 @@ const routes = () => ({
   '(auth)/sign-in': require('../../app/(auth)/sign-in').default,
   '(auth)/sign-up': require('../../app/(auth)/sign-up').default,
   'onboarding/index': require('../../app/onboarding/index').default,
+  add: require('../../app/add').default,
   '(tabs)/_layout': require('../../app/(tabs)/_layout').default,
   '(tabs)/plan': require('../../app/(tabs)/plan').default,
   '(tabs)/accounts/index': require('../../app/(tabs)/accounts/index').default,

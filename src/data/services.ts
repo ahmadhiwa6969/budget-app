@@ -169,7 +169,9 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
      * edits; use updateTransfer for the rest.
      */
     async updateTransaction(id: string, patch: TransactionPatch): Promise<Transaction> {
-      const { force, payeeName, ...changes } = patch;
+      const { force, payeeName, ...given } = patch;
+      // An explicitly undefined field means "unchanged", not "clear".
+      const changes = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) as typeof given;
       if (changes.date !== undefined) assertDate(changes.date);
       if (changes.amount !== undefined) assertInt(changes.amount, 'amount');
       if (changes.rateMilli !== undefined) assertRate(changes.rateMilli);

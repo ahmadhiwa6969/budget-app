@@ -1,0 +1,161 @@
+import Feather from '@expo/vector-icons/Feather';
+import { type Href, useRouter } from 'expo-router';
+import React, { useCallback, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { today } from '../../data/serviceUtils';
+import type { Transaction } from '../../domain/types';
+import { Button, Sheet } from '../../ui/components';
+import { theme } from '../../ui/theme';
+import { moneyLabel } from '../accounts/balances';
+import { useServices } from '../data';
+import { useAction } from '../shared/useAction';
+import { EntryForm, type FormCommon } from './EntryForm';
+import { dateLabel, minorToDigits, nowTime } from './format';
+import { type Mode, ModeTabs } from './parts';
+import { TransferForm } from './TransferForm';
+import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuickAddDefaults';
+
+/**
+ * The add screen: Expense / Income / Transfer, or edit mode for `id` (from the register).
+ * Adjustment and revaluation rows open read-only.
+ */
+export function QuickAdd({ mode, accountId, id }: { mode?: Mode; accountId?: string; id?: string }) {
+  const router = useRouter();
+  const data = useQuickAddData();
+  const leave = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/plan' as Href);
+  }, [router]);
+  if (!data) return <View style={styles.root} />;
+  const edit = id ? data.transactions.find((t) => t.id === id) : undefined;
+  if (id && !edit) return <Message title="Transaction" body="This transaction no longer exists." onClose={leave} />;
+  if (edit && (edit.kind === 'adjustment' || edit.kind === 'revaluation')) return <ReadOnly tx={edit} data={data} onClose={leave} />;
+  return <Editor data={data} initialMode={mode ?? 'expense'} accountId={accountId} edit={edit} onDone={leave} />;
+}
+
+function Editor({
+  data,
+  initialMode,
+  accountId,
+  edit,
+  onDone,
+}: {
+  data: QuickAddData;
+  initialMode: Mode;
+  accountId?: string;
+  edit?: Transaction;
+  onDone: () => void;
+}) {
+  const [mode, setMode] = useState<Mode>(() => (!edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
+  const [digits, setDigits] = useState(() => {
+    if (!edit) return '';
+    const peer = data.transactions.find((t) => t.id === edit.transferPeerId);
+    const row = edit.kind === 'transfer' && peer && peer.amount < 0 ? peer : edit;
+    const currency = data.accounts.find((a) => a.id === row.accountId)?.currency ?? 'IQD';
+    return minorToDigits(Math.abs(row.amount), currency);
+  });
+  const [name, setName] = useState(edit?.name ?? '');
+  const [date, setDate] = useState(edit?.date ?? today());
+  const [time] = useState(() => (edit ? edit.time : nowTime()));
+  const [defaultAccount] = useState(() => defaultAccountId(data.accounts, data.transactions, accountId));
+  const common: FormCommon = { data, digits, setDigits, name, setName, date, setDate, time, defaultAccountId: defaultAccount, edit, onDone };
+  const allowed: Mode[] = !edit ? ['expense', 'income', 'transfer'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
+  return (
+    <View testID="quick-add" style={styles.root}>
+      <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} onDeleted={onDone} /> : null} />
+      <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
+      <View style={styles.body}>
+        {mode === 'transfer' ? <TransferForm common={common} /> : <EntryForm mode={mode} common={common} />}
+      </View>
+    </View>
+  );
+}
+
+/** Deletes at once; a reconciled row (or transfer side) asks first and is deleted with force. */
+function DeleteButton({ tx, data, onDeleted }: { tx: Transaction; data: QuickAddData; onDeleted: () => void }) {
+  const services = useServices();
+  const { run, busy, error } = useAction();
+  const [confirming, setConfirming] = useState(false);
+  const peer = data.transactions.find((t) => t.id === tx.transferPeerId);
+  const reconciled = tx.cleared === 'reconciled' || peer?.cleared === 'reconciled';
+  const remove = () =>
+    run(async () => {
+      await services.deleteTransaction(tx.id, { force: reconciled });
+      onDeleted();
+    });
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Delete"
+        style={styles.icon}
+        onPress={() => (reconciled ? setConfirming(true) : remove())}
+      >
+        <Feather name="trash-2" size={20} color={theme.color.overFg} />
+      </Pressable>
+      {confirming || error ? (
+        <Sheet visible onClose={() => setConfirming(false)}>
+          <View style={styles.confirm}>
+            <Text style={styles.confirmTitle}>Delete a reconciled transaction?</Text>
+            <Text style={styles.body2}>Your reconciled balance will no longer match.</Text>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <Button variant="dark" label="Delete anyway" disabled={busy} onPress={remove} />
+            <Button variant="ghost" label="Cancel" onPress={() => setConfirming(false)} />
+          </View>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+function ReadOnly({ tx, data, onClose }: { tx: Transaction; data: QuickAddData; onClose: () => void }) {
+  const account = data.accounts.find((a) => a.id === tx.accountId);
+  return (
+    <View testID="quick-add" style={styles.root}>
+      <Header title="Adjustment" onClose={onClose} />
+      <View style={styles.readOnly}>
+        <Text style={styles.confirmTitle}>{tx.name ?? 'Adjustment'}</Text>
+        <Text style={styles.amount}>{moneyLabel(tx.amount, account?.currency ?? 'IQD')}</Text>
+        <Text style={styles.body2}>{`${account?.name ?? ''} · ${dateLabel(tx.date)}`}</Text>
+        <Text style={styles.body2}>Automatic adjustments can't be edited.</Text>
+      </View>
+    </View>
+  );
+}
+
+function Message({ title, body, onClose }: { title: string; body: string; onClose: () => void }) {
+  return (
+    <View testID="quick-add" style={styles.root}>
+      <Header title={title} onClose={onClose} />
+      <Text style={[styles.body2, styles.readOnly]}>{body}</Text>
+    </View>
+  );
+}
+
+function Header({ title, onClose, right }: { title: string; onClose: () => void; right?: React.ReactNode }) {
+  return (
+    <View style={styles.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close" style={styles.icon} onPress={onClose}>
+        <Feather name="x" size={24} color={theme.color.ink2} />
+      </Pressable>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      {right ?? <View style={styles.icon} />}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.color.surface },
+  body: { flex: 1, marginTop: theme.space(3) },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: theme.space(2), paddingTop: theme.space(3), paddingBottom: theme.space(2) },
+  icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, textAlign: 'center', fontFamily: theme.font.semibold, fontSize: 17, color: theme.color.ink },
+  readOnly: { padding: theme.space(5), gap: theme.space(2) },
+  amount: { fontFamily: theme.font.bold, fontSize: 32, color: theme.color.ink, fontVariant: ['tabular-nums'] },
+  confirm: { gap: theme.space(2) },
+  confirmTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
+  body2: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },
+  error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },
+});

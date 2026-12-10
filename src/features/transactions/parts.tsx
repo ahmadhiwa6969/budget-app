@@ -1,0 +1,238 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { CurrencyCode } from '../../domain/currency';
+import { keypadToMinor } from '../../domain/keypad';
+import { formatMoney } from '../../domain/money';
+import { Button, Keypad } from '../../ui/components';
+import { theme } from '../../ui/theme';
+import { plainAmount } from './format';
+
+export type Mode = 'expense' | 'income' | 'transfer';
+const MODES: { mode: Mode; label: string }[] = [
+  { mode: 'expense', label: 'Expense' },
+  { mode: 'income', label: 'Income' },
+  { mode: 'transfer', label: 'Transfer' },
+];
+
+export function ModeTabs({ mode, allowed, onChange }: { mode: Mode; allowed: Mode[]; onChange: (m: Mode) => void }) {
+  return (
+    <View accessibilityRole="tablist" style={styles.tabs}>
+      {MODES.filter((m) => allowed.includes(m.mode)).map((m) => {
+        const selected = m.mode === mode;
+        return (
+          <Pressable
+            key={m.mode}
+            accessibilityRole="tab"
+            accessibilityLabel={m.label}
+            accessibilityState={{ selected }}
+            onPress={() => onChange(m.mode)}
+            style={[styles.tab, selected && styles.tabSelected]}
+          >
+            <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{m.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Big amount with the account's currency (display only) and the optional Name / note. */
+export function AmountHeader({
+  digits,
+  currency,
+  name,
+  onName,
+  onPress,
+  active,
+}: {
+  digits: string;
+  currency: CurrencyCode;
+  name: string;
+  onName: (s: string) => void;
+  /** Transfer mode: tapping the amount makes it the keypad's target. */
+  onPress?: () => void;
+  active?: boolean;
+}) {
+  return (
+    <View>
+      <Pressable
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={onPress ? 'Amount' : undefined}
+        disabled={!onPress}
+        onPress={onPress}
+        style={[styles.amountRow, active && styles.activeField]}
+      >
+        <Text testID="amount" style={styles.amount}>
+          {plainAmount(keypadToMinor(digits, currency), currency)}
+        </Text>
+        <View style={styles.currency}>
+          <Text testID="currency" style={styles.currencyText}>
+            {currency}
+          </Text>
+        </View>
+      </Pressable>
+      <TextInput
+        accessibilityLabel="Name / note"
+        value={name}
+        onChangeText={onName}
+        placeholder="Name / note (optional)"
+        placeholderTextColor={theme.color.muted}
+        style={styles.name}
+      />
+    </View>
+  );
+}
+
+export function Card({ children }: { children: React.ReactNode }) {
+  return <View style={styles.card}>{children}</View>;
+}
+
+/** A label/value row of the details card. The accessible name is "Label, value". */
+export function FormRow({
+  label,
+  value,
+  extra,
+  sub,
+  onPress,
+  active,
+}: {
+  label: string;
+  value: string;
+  /** Rendered after the value (e.g. "· 182,500 left"). */
+  extra?: React.ReactNode;
+  sub?: string;
+  onPress?: () => void;
+  active?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={`${label}, ${value}`}
+      disabled={!onPress}
+      onPress={onPress}
+      style={[styles.row, active && styles.activeField]}
+    >
+      <View>
+        <Text style={styles.rowLabel}>{label}</Text>
+        {sub ? <Text style={styles.rowSub}>{sub}</Text> : null}
+      </View>
+      <Text style={styles.rowValue} numberOfLines={1}>
+        {value}
+        {extra}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** "· 182,500 left" (IQD available this month), red when overspent. */
+export function LeftText({ available }: { available: number | undefined }) {
+  if (available === undefined) return null;
+  return (
+    <Text style={[styles.left, { color: available < 0 ? theme.color.overFg : theme.color.fundedFg }]}>
+      {` · ${formatMoney(available, 'IQD')} left`}
+    </Text>
+  );
+}
+
+/** Save stays visible above the keypad. */
+export function SaveBar({
+  label,
+  disabled,
+  onSave,
+  error,
+  digits,
+  currency,
+  onDigits,
+}: {
+  label: string;
+  disabled: boolean;
+  onSave: () => void;
+  error: string | null;
+  digits: string;
+  currency: CurrencyCode;
+  onDigits: (d: string) => void;
+}) {
+  return (
+    <View style={styles.bar}>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      <Button label={label} disabled={disabled} onPress={onSave} />
+      <View testID="keypad">
+        <Keypad value={digits} currency={currency} onChange={onDigits} />
+      </View>
+    </View>
+  );
+}
+
+export const formStyles = StyleSheet.create({
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space(1.5), alignItems: 'center' },
+  caption: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted },
+  section: { gap: theme.space(3), paddingHorizontal: theme.space(4), paddingBottom: theme.space(3) },
+});
+
+const styles = StyleSheet.create({
+  tabs: {
+    flexDirection: 'row',
+    backgroundColor: theme.color.chip,
+    borderRadius: 12,
+    padding: theme.space(1),
+    gap: theme.space(1),
+    marginHorizontal: theme.space(4),
+  },
+  tab: { flex: 1, minHeight: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  tabSelected: { backgroundColor: theme.color.ink },
+  tabText: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
+  tabTextSelected: { fontFamily: theme.font.semibold, color: theme.color.surface },
+  amountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.space(2.5),
+    paddingVertical: theme.space(1.5),
+    borderRadius: theme.radius.md,
+  },
+  amount: { fontFamily: theme.font.bold, fontSize: 44, color: theme.color.ink, fontVariant: ['tabular-nums'] },
+  currency: {
+    minHeight: 32,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    borderRadius: 99,
+    paddingHorizontal: theme.space(3),
+    justifyContent: 'center',
+    backgroundColor: theme.color.surface,
+  },
+  currencyText: { fontFamily: theme.font.semibold, fontSize: 13, color: theme.color.ink2 },
+  name: {
+    minHeight: 44,
+    textAlign: 'center',
+    fontFamily: theme.font.regular,
+    fontSize: 15,
+    color: theme.color.ink,
+  },
+  card: { borderWidth: 1, borderColor: theme.color.line, borderRadius: theme.radius.md, backgroundColor: theme.color.surface },
+  row: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space(3),
+    paddingHorizontal: theme.space(3.5),
+    paddingVertical: theme.space(2.5),
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.line,
+  },
+  rowLabel: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },
+  rowSub: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
+  rowValue: { flexShrink: 1, fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.ink, textAlign: 'right' },
+  left: { fontFamily: theme.font.regular, fontVariant: ['tabular-nums'] },
+  activeField: { backgroundColor: theme.color.chip },
+  bar: {
+    gap: theme.space(2),
+    paddingHorizontal: theme.space(4),
+    paddingTop: theme.space(2),
+    paddingBottom: theme.space(4),
+    backgroundColor: theme.color.surface,
+    borderTopWidth: 1,
+    borderTopColor: theme.color.line,
+  },
+  error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },
+});
