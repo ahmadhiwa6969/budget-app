@@ -6,7 +6,7 @@ import { formatMoney } from '../../domain/money';
 import type { Target } from '../../domain/types';
 import { Button, Chip, Keypad, MonthSwitcher } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useAction } from '../plan/useAction';
+import { useAction } from '../shared/useAction';
 
 const TYPES: { type: Target['type']; label: string }[] = [
   { type: 'monthly', label: 'Monthly' },

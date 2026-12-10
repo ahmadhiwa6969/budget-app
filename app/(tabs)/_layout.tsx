@@ -37,6 +37,8 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="plan" options={{ title: 'Plan' }} />
       <Tabs.Screen name="accounts/index" options={{ title: 'Accounts' }} />
+      {/* An account's register: reached from the Accounts tab, not a tab of its own. */}
+      <Tabs.Screen name="accounts/[id]" options={{ href: null }} />
       <Tabs.Screen name="more" options={{ title: 'More' }} />
     </Tabs>
   );

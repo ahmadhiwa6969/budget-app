@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useAction } from '../plan/useAction';
+import { useAction } from '../shared/useAction';
 
 /** Asks for one name (new group, group rename, person). Empty names are refused; service errors show inline. */
 export function NameSheet({

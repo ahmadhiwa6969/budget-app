@@ -1,0 +1,230 @@
+import Feather from '@expo/vector-icons/Feather';
+import { type Href, useRouter } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { today } from '../../data/serviceUtils';
+import { formatMoney } from '../../domain/money';
+import type { Account } from '../../domain/types';
+import { Button, Chip, Sheet } from '../../ui/components';
+import { theme } from '../../ui/theme';
+import { useRateServices, useServices } from '../data';
+import { useAction } from '../shared/useAction';
+import { accountTotals, isLiability, matchesSearch, owedLabel, registerItems } from './balances';
+import { ReconcileSheet } from './ReconcileSheet';
+import { editHref, useToggleCleared } from './registerActions';
+import { RegisterRow } from './RegisterRow';
+import { useLedger } from './useLedger';
+
+type Filter = 'all' | 'uncleared' | 'flagged';
+
+export function RegisterScreen({ id }: { id: string }) {
+  const router = useRouter();
+  const rateServices = useRateServices();
+  const ledger = useLedger();
+  const toggle = useToggleCleared();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [sheet, setSheet] = useState<'reconcile' | 'actions' | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const account = ledger?.accounts.find((a) => a.id === id);
+  const items = useMemo(() => (ledger ? registerItems(ledger, { accountId: id }) : []), [ledger, id]);
+  const totals = useMemo(
+    () => (ledger ? accountTotals(ledger.transactions).get(id) : undefined) ?? { balance: 0, cleared: 0 },
+    [ledger, id],
+  );
+  const back = () => router.navigate('/accounts' as Href);
+
+  if (!ledger) return <View style={styles.root} />;
+  if (!account)
+    return (
+      <View style={styles.root}>
+        <Header title="Account" onBack={back} />
+        <Text style={styles.empty}>This account no longer exists.</Text>
+      </View>
+    );
+
+  const owed = isLiability(account);
+  const show = (minor: number) => (owed ? owedLabel(minor, account.currency) : formatMoney(minor, account.currency));
+  const visible = items.filter(
+    (i) =>
+      (filter === 'all' || (filter === 'uncleared' ? i.tx.cleared === 'uncleared' : i.tx.flag !== null)) &&
+      matchesSearch(i, query),
+  );
+
+  return (
+    <View style={styles.root}>
+      <Header
+        title={account.name}
+        onBack={back}
+        onActions={account.closed ? undefined : () => setSheet('actions')}
+      />
+      <FlatList
+        data={visible}
+        keyExtractor={(i) => i.tx.id}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <View>
+            <View style={styles.summary}>
+              <Text testID="register-balance" style={styles.balance}>
+                {show(totals.balance)}
+              </Text>
+              <Text style={styles.cleared}>
+                {owed ? `Cleared: ${show(totals.cleared).toLowerCase()}` : `Cleared ${show(totals.cleared)}`}
+              </Text>
+              {account.closed ? <Text style={styles.cleared}>Closed</Text> : null}
+              {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+              <View style={styles.reconcile}>
+                <Button variant="chip" label="Reconcile" onPress={() => setSheet('reconcile')} />
+              </View>
+            </View>
+            <TextInput
+              accessibilityLabel="Search transactions"
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search payee, category or amount"
+              placeholderTextColor={theme.color.muted}
+              style={styles.search}
+            />
+            <View style={styles.chips}>
+              <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+              <Chip label="Uncleared" selected={filter === 'uncleared'} onPress={() => setFilter('uncleared')} />
+              <Chip label="Flagged" selected={filter === 'flagged'} onPress={() => setFilter('flagged')} />
+            </View>
+          </View>
+        }
+        ListEmptyComponent={<Text style={styles.empty}>No transactions.</Text>}
+        renderItem={({ item }) => (
+          <RegisterRow
+            item={item}
+            owed={owed}
+            onToggleCleared={() => toggle(item.tx)}
+            onPress={() => router.push(editHref(item.tx.id))}
+          />
+        )}
+      />
+      {sheet === 'reconcile' ? (
+        <ReconcileSheet
+          account={account}
+          clearedBalance={totals.cleared}
+          onReconcile={(actual) => rateServices.reconcileAccount(account.id, actual, today())}
+          onDone={(text) => {
+            setNotice(text);
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === 'actions' ? (
+        <CloseAccountSheet account={account} balance={totals.balance} onClosed={back} onClose={() => setSheet(null)} />
+      ) : null}
+    </View>
+  );
+}
+
+/** Account actions: close, with a confirm step. Only an account at a zero balance can be closed. */
+function CloseAccountSheet({
+  account,
+  balance,
+  onClosed,
+  onClose,
+}: {
+  account: Account;
+  balance: number;
+  onClosed: () => void;
+  onClose: () => void;
+}) {
+  const services = useServices();
+  const [confirming, setConfirming] = useState(false);
+  const { run, busy, error } = useAction();
+  const close = () =>
+    run(async () => {
+      // closeAccount itself allows any balance (closed money still counts); the screen asks for zero.
+      if (balance !== 0) throw new Error('Bring the balance to 0 before closing this account.');
+      await services.closeAccount(account.id);
+      onClose();
+      onClosed();
+    });
+  return (
+    <Sheet visible onClose={onClose}>
+      {!confirming ? (
+        <Button variant="chip" label="Close account" onPress={() => setConfirming(true)} />
+      ) : (
+        <View style={styles.confirm}>
+          <Text style={styles.confirmTitle}>Close {account.name}?</Text>
+          <Text style={styles.confirmBody}>It moves to Closed on the accounts list. Its history is kept.</Text>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <Button variant="dark" label={`Close ${account.name}`} disabled={busy} onPress={close} />
+          <Button variant="ghost" label="Cancel" onPress={onClose} />
+        </View>
+      )}
+    </Sheet>
+  );
+}
+
+function Header({ title, onBack, onActions }: { title: string; onBack: () => void; onActions?: () => void }) {
+  return (
+    <View style={styles.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back" style={styles.iconButton} onPress={onBack}>
+        <Feather name="chevron-left" size={26} color={theme.color.ink2} />
+      </Pressable>
+      <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+        {title}
+      </Text>
+      {onActions ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Account actions" style={styles.iconButton} onPress={onActions}>
+          <Feather name="more-horizontal" size={22} color={theme.color.ink2} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.color.bg },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.space(2),
+    paddingTop: theme.space(5),
+    paddingBottom: theme.space(1),
+  },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, marginLeft: theme.space(1) },
+  summary: { paddingHorizontal: theme.space(5), paddingBottom: theme.space(2) },
+  balance: { fontFamily: theme.font.bold, fontSize: 28, color: theme.color.ink, fontVariant: ['tabular-nums'] },
+  cleared: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, marginTop: 2, fontVariant: ['tabular-nums'] },
+  notice: { fontFamily: theme.font.medium, fontSize: 13, color: theme.color.fundedFg, marginTop: theme.space(2) },
+  reconcile: { flexDirection: 'row', marginTop: theme.space(3) },
+  search: {
+    minHeight: 44,
+    marginHorizontal: theme.space(4),
+    marginTop: theme.space(1),
+    paddingHorizontal: theme.space(3.5),
+    borderRadius: 12,
+    backgroundColor: theme.color.surface,
+    fontFamily: theme.font.regular,
+    fontSize: 15,
+    color: theme.color.ink,
+  },
+  chips: {
+    flexDirection: 'row',
+    gap: theme.space(2),
+    paddingHorizontal: theme.space(4),
+    paddingTop: theme.space(3),
+    paddingBottom: theme.space(3),
+  },
+  listContent: { paddingBottom: theme.space(10) },
+  empty: {
+    fontFamily: theme.font.regular,
+    fontSize: 14,
+    color: theme.color.muted,
+    textAlign: 'center',
+    paddingVertical: theme.space(8),
+  },
+  confirm: { gap: theme.space(2) },
+  confirmTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
+  confirmBody: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted, marginBottom: theme.space(2) },
+  error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },
+});

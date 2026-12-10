@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useAction } from '../plan/useAction';
+import { useAction } from '../shared/useAction';
 
 /** Picks the category that takes over a deleted or merged category's transactions and money. */
 export function ReplacementPicker({

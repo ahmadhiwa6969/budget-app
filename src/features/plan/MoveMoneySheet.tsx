@@ -4,7 +4,7 @@ import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
 import { Button, Keypad, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useAction } from './useAction';
+import { useAction } from '../shared/useAction';
 
 export type Option = { id: string; name: string; available: number };
 

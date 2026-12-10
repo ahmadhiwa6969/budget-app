@@ -4,7 +4,7 @@ import { formatMoney } from '../../domain/money';
 import { Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import type { AutoAssignStrategy } from '../../domain/autoAssign';
-import { useAction } from './useAction';
+import { useAction } from '../shared/useAction';
 
 export const AUTO_CHOICES: { strategy: AutoAssignStrategy; label: string }[] = [
   { strategy: 'underfunded', label: 'Underfunded' },

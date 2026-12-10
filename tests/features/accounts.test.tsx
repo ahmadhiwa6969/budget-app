@@ -1,0 +1,373 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import type { Repository } from '../../src/data/repository';
+import { today } from '../../src/data/serviceUtils';
+import type { Services } from '../../src/data/services';
+import type { Account, Category, Transaction } from '../../src/domain/types';
+import { AccountsScreen } from '../../src/features/accounts/AccountsScreen';
+import { RegisterScreen } from '../../src/features/accounts/RegisterScreen';
+import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
+import { SessionProvider } from '../../src/features/session';
+import { testDeviceDb } from '../support/sessionFakes';
+
+// No live rates in tests: only manual rates count.
+jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
+
+const mockPush = jest.fn();
+const mockNavigate = jest.fn();
+const mockSetParams = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockPush, navigate: mockNavigate, setParams: mockSetParams }),
+}));
+
+type Out = { services?: Services; repo?: Repository };
+function Probe({ out, children }: { out: Out; children: () => React.ReactNode }) {
+  return useDataReady() ? <Inner out={out}>{children}</Inner> : null;
+}
+function Inner({ out, children }: { out: Out; children: () => React.ReactNode }) {
+  out.services = useServices();
+  out.repo = useRepo();
+  return <>{children()}</>;
+}
+
+/** Real SQLite repo and services; `seed` runs once data is ready, then `ui` renders. */
+async function mount(seed: (s: Services, repo: Repository) => Promise<void>, ui: () => React.ReactNode) {
+  const out: Out = {};
+  let ready = false;
+  const view = { render: () => (ready ? ui() : null) };
+  const tree = () => (
+    <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+      <DataProvider>
+        <Probe out={out}>{view.render}</Probe>
+      </DataProvider>
+    </SessionProvider>
+  );
+  const r = await render(tree());
+  await waitFor(() => expect(out.services).toBeDefined());
+  const { services, repo } = out as Required<Out>;
+  await act(async () => {
+    await services.seedBudget('Home', ['Groceries', 'Fuel', 'Rent']);
+    await seed(services, repo);
+  });
+  ready = true;
+  await r.rerender(tree());
+  return { services, repo };
+}
+
+const catId = async (repo: Repository, name: string) =>
+  (await repo.list<Category>('categories')).find((c) => c.name === name)!.id;
+const accountId = async (repo: Repository, name: string) =>
+  (await repo.list<Account>('accounts')).find((a) => a.name === name)!.id;
+const txs = (repo: Repository, accountId: string) => repo.list<Transaction>('transactions', { accountId });
+
+/** setManualRate, then wait for the provider's rate cache to pick it up (its reload is queued first). */
+async function manualRate(services: Services, repo: Repository, rateMilli: number) {
+  await services.setManualRate('USD', rateMilli);
+  await repo.list('rates');
+}
+
+describe('accounts list', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('total shows USD at effective rate', async () => {
+    await mount(
+      async (s, repo) => {
+        await manualRate(s, repo, 1_500_000);
+        await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 850_000 });
+        await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 10_000 });
+      },
+      () => <AccountsScreen />,
+    );
+    const dollars = await screen.findByRole('button', { name: 'Dollars, $100.00' });
+    expect(within(dollars).getByText('≈ 150,000')).toBeTruthy();
+    // IQD accounts have no ≈ line.
+    expect(within(screen.getByRole('button', { name: 'Cash, 850,000' })).queryByText(/≈/)).toBeNull();
+    const total = screen.getByTestId('accounts-total');
+    expect(within(total).getByText('Total')).toBeTruthy();
+    expect(within(total).getByText('IQD 1,000,000')).toBeTruthy();
+  });
+
+  test('total follows a rate change', async () => {
+    const { services, repo } = await mount(
+      async (s, repo) => {
+        await manualRate(s, repo, 1_500_000);
+        await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 10_000 });
+      },
+      () => <AccountsScreen />,
+    );
+    await screen.findByText('≈ 150,000');
+    await act(() => manualRate(services, repo, 1_310_000));
+    expect(await screen.findByText('≈ 131,000')).toBeTruthy();
+    expect(within(screen.getByTestId('accounts-total')).getByText('IQD 131,000')).toBeTruthy();
+  });
+
+  test('liability account listed under I owe', async () => {
+    await mount(
+      async (s) => {
+        await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+        await s.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 });
+      },
+      () => <AccountsScreen />,
+    );
+    const owe = await screen.findByTestId('iowe-section');
+    expect(within(owe).getByRole('header', { name: 'I owe' })).toBeTruthy();
+    const loan = within(owe).getByRole('button', { name: 'Ali loan, You owe 250,000' });
+    // A fact, not an error: ink, not red.
+    expect(within(loan).getByText('You owe 250,000')).toHaveStyle({ color: '#15171A' });
+    expect(within(owe).getByText('IQD 250,000')).toBeTruthy(); // I owe total
+    // Not part of the on-budget list or the total.
+    expect(within(screen.getByTestId('budget-accounts')).queryByText('Ali loan')).toBeNull();
+    expect(within(screen.getByTestId('accounts-total')).getByText('IQD 100,000')).toBeTruthy();
+  });
+
+  test('closed accounts are collapsed until tapped; tapping an account opens its register', async () => {
+    const { repo } = await mount(
+      async (s) => {
+        await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+        const old = await s.createAccount({ name: 'Old card', type: 'card', currency: 'IQD', startingBalance: 0 });
+        await s.closeAccount(old.id);
+      },
+      () => <AccountsScreen />,
+    );
+    await screen.findByRole('button', { name: 'Cash, 0' });
+    expect(screen.queryByText('Old card')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Closed (1)' }));
+    expect(screen.getByRole('button', { name: 'Old card, 0' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cash, 0' }));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/accounts/[id]', params: { id: await accountId(repo, 'Cash') } });
+  });
+
+  test('add account sheet creates an I owe account from the amount owed', async () => {
+    const { repo } = await mount(async () => {}, () => <AccountsScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Add account' }));
+    const sheet = await screen.findByTestId('add-account-sheet');
+    await fireEvent.changeText(within(sheet).getByLabelText('Account name'), 'Ali loan');
+    expect(within(sheet).getByText('Starting balance')).toBeTruthy();
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'I owe' }));
+    expect(within(sheet).getByText('Amount you owe')).toBeTruthy();
+    await fireEvent.press(within(sheet).getByText('2'));
+    await fireEvent.press(within(sheet).getByText('5'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: '0' }));
+    await fireEvent.press(within(sheet).getByText('000'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Create' }));
+    expect(await within(await screen.findByTestId('iowe-section')).findByRole('button', { name: 'Ali loan, You owe 250,000' })).toBeTruthy();
+    const loan = (await repo.list<Account>('accounts'))[0];
+    expect(loan).toMatchObject({ name: 'Ali loan', type: 'liability', currency: 'IQD' });
+    expect((await txs(repo, loan.id))[0]).toMatchObject({ amount: -250_000, categoryId: null });
+    expect(screen.queryByTestId('add-account-sheet')).toBeNull();
+  });
+
+  test('add account sheet shows the service error (no rate for a currency)', async () => {
+    await mount(async () => {}, () => <AccountsScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Add account' }));
+    const sheet = await screen.findByTestId('add-account-sheet');
+    await fireEvent.changeText(within(sheet).getByLabelText('Account name'), 'Dollars');
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'USD' }));
+    await fireEvent.press(within(sheet).getByText('5'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Create' }));
+    expect(await within(sheet).findByText(/No exchange rate for USD/)).toBeTruthy();
+  });
+
+  test('needs-category filter lists uncategorised on-budget transactions and opens them for edit', async () => {
+    let target = '';
+    await mount(
+      async (s, repo) => {
+        const cash = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+        const card = await s.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+        const loan = await s.createAccount({ name: 'Loan', type: 'liability', currency: 'IQD', startingBalance: 0 });
+        const date = today();
+        target = (await s.addTransaction({ accountId: cash.id, date, amount: -7_000, payeeName: 'Kiosk' })).id;
+        await s.addTransaction({ accountId: card.id, date, amount: -3_000, categoryId: await catId(repo, 'Fuel'), payeeName: 'Station' });
+        await s.addTransaction({ accountId: loan.id, date, amount: -9_000, payeeName: 'On the loan' });
+        await s.addTransfer({ fromAccountId: cash.id, toAccountId: loan.id, amount: 2_000, date, name: 'Repay Ali' });
+        await s.addTransfer({ fromAccountId: cash.id, toAccountId: card.id, amount: 1_000, date, name: 'Top up' });
+      },
+      () => <AccountsScreen filter="needs-category" />,
+    );
+    expect(await screen.findByRole('header', { name: 'Needs a category' })).toBeTruthy();
+    const kiosk = await screen.findByRole('button', { name: /^Kiosk, −7,000/ });
+    expect(screen.getByRole('button', { name: /^Repay Ali, −2,000/ })).toBeTruthy(); // one-sided transfer
+    for (const name of ['Station', 'On the loan', 'Top up', 'Starting balance']) expect(screen.queryByText(name)).toBeNull();
+    await fireEvent.press(kiosk);
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: target } });
+    await fireEvent.press(screen.getByRole('button', { name: 'All accounts' }));
+    expect(mockSetParams).toHaveBeenCalledWith({ filter: undefined });
+  });
+});
+
+describe('register', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  /** Cash: starting 100,000 (cleared), Groceries −20,000 at Carrefour, then −5,000 uncategorised. */
+  async function cashRegister() {
+    const ids: Record<string, string> = {};
+    const ctx = await mount(
+      async (s, repo) => {
+        const cash = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+        ids.cash = cash.id;
+        const date = today();
+        ids.groceries = (await s.addTransaction({ accountId: cash.id, date, amount: -20_000, payeeName: 'Carrefour', categoryId: await catId(repo, 'Groceries') })).id;
+        ids.small = (await s.addTransaction({ accountId: cash.id, date, amount: -5_000, name: 'Bread' })).id;
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await screen.findByRole('header', { name: 'Cash' });
+    return { ...ctx, ids };
+  }
+
+  test('running balance after edits', async () => {
+    const { services, ids } = await cashRegister();
+    const rows = screen.getAllByRole('button', { name: /, balance / }).map((r) => r.props.accessibilityLabel);
+    expect(rows).toEqual([
+      'Bread, −5,000, balance 75,000',
+      'Carrefour, −20,000, balance 80,000',
+      'Starting balance, 100,000, balance 100,000',
+    ]);
+    expect(within(screen.getByTestId(`tx-${ids.groceries}`)).getByText('Groceries')).toBeTruthy();
+    expect(within(screen.getByTestId(`tx-${ids.small}`)).getByText('Needs a category')).toBeTruthy();
+    expect(screen.getByTestId('register-balance')).toHaveTextContent('75,000');
+
+    await act(async () => {
+      await services.updateTransaction(ids.groceries, { amount: -30_000 });
+    });
+    expect(await screen.findByRole('button', { name: 'Bread, −5,000, balance 65,000' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Carrefour, −30,000, balance 70,000' })).toBeTruthy();
+    // A back-dated edit moves the row and re-runs the balances.
+    await act(async () => {
+      await services.updateTransaction(ids.small, { date: '2020-01-01' });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: /, balance / }).map((r) => r.props.accessibilityLabel)).toEqual([
+        'Carrefour, −30,000, balance 65,000',
+        'Starting balance, 100,000, balance 95,000',
+        'Bread, −5,000, balance −5,000',
+      ]),
+    );
+    expect(screen.getByTestId('register-balance')).toHaveTextContent('65,000');
+  });
+
+  test('tapping a row opens it for edit', async () => {
+    const { ids } = await cashRegister();
+    await fireEvent.press(screen.getByRole('button', { name: /^Carrefour/ }));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: ids.groceries } });
+  });
+
+  test('cleared indicator toggles uncleared ↔ cleared; reconciled rows do not toggle', async () => {
+    const { repo, services, ids } = await cashRegister();
+    expect(screen.getByText('Cleared 100,000')).toBeTruthy();
+    await fireEvent.press(within(screen.getByTestId(`tx-${ids.small}`)).getByRole('button', { name: 'Mark cleared' }));
+    await waitFor(async () => expect((await repo.get<Transaction>('transactions', ids.small))!.cleared).toBe('cleared'));
+    expect(await screen.findByText('Cleared 95,000')).toBeTruthy();
+    await fireEvent.press(within(screen.getByTestId(`tx-${ids.small}`)).getByRole('button', { name: 'Mark uncleared' }));
+    await waitFor(async () => expect((await repo.get<Transaction>('transactions', ids.small))!.cleared).toBe('uncleared'));
+
+    await act(async () => {
+      await services.reconcileAccount(ids.cash, 100_000, today());
+    });
+    const [start] = (await txs(repo, ids.cash)).filter((t) => t.name === 'Starting balance');
+    const lock = await within(screen.getByTestId(`tx-${start.id}`)).findByLabelText('Reconciled');
+    expect(lock.props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  test('search by payee, name, category or amount; uncleared and flagged filters', async () => {
+    const { services, ids } = await cashRegister();
+    const visible = () => screen.queryAllByRole('button', { name: /, balance / }).map((r) => r.props.accessibilityLabel.split(',')[0]);
+    const search = screen.getByLabelText('Search transactions');
+    for (const [q, expected] of [
+      ['carre', ['Carrefour']],
+      ['bread', ['Bread']],
+      ['groceries', ['Carrefour']],
+      ['20,000', ['Carrefour']],
+      ['5000', ['Bread']],
+      ['', ['Bread', 'Carrefour', 'Starting balance']],
+    ] as const) {
+      await fireEvent.changeText(search, q);
+      expect(visible()).toEqual(expected);
+    }
+    await fireEvent.press(screen.getByRole('button', { name: 'Uncleared' }));
+    expect(visible()).toEqual(['Bread', 'Carrefour']);
+    await act(async () => {
+      await services.updateTransaction(ids.groceries, { flag: 'red' });
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Flagged' }));
+    await waitFor(() => expect(visible()).toEqual(['Carrefour']));
+    await fireEvent.press(screen.getByRole('button', { name: 'All' }));
+    expect(visible()).toHaveLength(3);
+  });
+
+  test('reconcile no-match creates adjustment', async () => {
+    const { repo, ids } = await cashRegister();
+    await fireEvent.press(screen.getByRole('button', { name: 'Reconcile' }));
+    const sheet = await screen.findByTestId('reconcile-sheet');
+    expect(within(sheet).getByText('Is your balance IQD 100,000?')).toBeTruthy(); // the cleared balance
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'No' }));
+    expect(within(sheet).getByText('Enter your actual balance')).toBeTruthy();
+    for (const k of ['9', '5']) await fireEvent.press(within(sheet).getByText(k));
+    await fireEvent.press(within(sheet).getByText('000'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Adjustment of IQD −5,000 added')).toBeTruthy();
+    const rows = await txs(repo, ids.cash);
+    const adj = rows.find((t) => t.kind === 'adjustment' && t.name === 'Reconciliation adjustment')!;
+    expect(adj).toMatchObject({ amount: -5_000, cleared: 'reconciled' });
+    expect(rows.find((t) => t.name === 'Starting balance')!.cleared).toBe('reconciled');
+    expect(screen.queryByTestId('reconcile-sheet')).toBeNull();
+    expect(await screen.findByText('Cleared 95,000')).toBeTruthy();
+  });
+
+  test('reconcile yes locks cleared rows without an adjustment', async () => {
+    const { repo, ids } = await cashRegister();
+    await fireEvent.press(screen.getByRole('button', { name: 'Reconcile' }));
+    await fireEvent.press(within(await screen.findByTestId('reconcile-sheet')).getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(screen.queryByTestId('reconcile-sheet')).toBeNull());
+    const rows = await txs(repo, ids.cash);
+    expect(rows.filter((t) => t.kind === 'adjustment').map((t) => [t.name, t.cleared])).toEqual([['Starting balance', 'reconciled']]);
+    expect(rows.filter((t) => t.cleared === 'reconciled')).toHaveLength(1);
+  });
+
+  test('liability register shows the amount owed and reconciles with a positive amount you owe', async () => {
+    let loanId = '';
+    const { repo } = await mount(
+      async (s) => {
+        loanId = (await s.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 })).id;
+      },
+      () => <RegisterScreen id={loanId} />,
+    );
+    expect(await screen.findByTestId('register-balance')).toHaveTextContent('You owe 250,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Reconcile' }));
+    const sheet = await screen.findByTestId('reconcile-sheet');
+    expect(within(sheet).getByText('Do you owe IQD 250,000?')).toBeTruthy();
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'No' }));
+    expect(within(sheet).getByText('Enter the amount you owe')).toBeTruthy();
+    for (const k of ['2', '6']) await fireEvent.press(within(sheet).getByText(k));
+    await fireEvent.press(within(sheet).getByRole('button', { name: '0' }));
+    await fireEvent.press(within(sheet).getByText('000'));
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('register-balance')).toHaveTextContent('You owe 260,000');
+    const adj = (await txs(repo, loanId)).find((t) => t.name === 'Reconciliation adjustment')!;
+    expect(adj.amount).toBe(-10_000);
+  });
+
+  test('close account refuses a non-zero balance and closes an empty one', async () => {
+    const ids: Record<string, string> = {};
+    const { repo, services } = await mount(
+      async (s) => {
+        ids.cash = (await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 1_000 })).id;
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Account actions' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close account' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close Cash' }));
+    expect(await screen.findByText('Bring the balance to 0 before closing this account.')).toBeTruthy();
+    expect((await repo.get<Account>('accounts', ids.cash))!.closed).toBe(false);
+
+    await act(async () => {
+      await services.addTransaction({ accountId: ids.cash, date: today(), amount: -1_000 });
+    });
+    await waitFor(() => expect(screen.getByTestId('register-balance')).toHaveTextContent(/^0$/));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close Cash' }));
+    await waitFor(async () => expect((await repo.get<Account>('accounts', ids.cash))!.closed).toBe(true));
+    expect(mockNavigate).toHaveBeenCalledWith('/accounts');
+  });
+});

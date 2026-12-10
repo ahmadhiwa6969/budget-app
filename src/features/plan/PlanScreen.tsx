@@ -19,7 +19,7 @@ import { CategoryRow, type PlanRow } from './CategoryRow';
 import { MoveMoneySheet } from './MoveMoneySheet';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
-import { useRows } from './useRows';
+import { useRows } from '../shared/useRows';
 
 type Filter = 'all' | 'under' | 'over';
 type Sheet = { kind: 'assign' | 'move' | 'cover'; id: string } | { kind: 'auto' } | null;

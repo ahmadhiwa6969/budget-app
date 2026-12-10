@@ -1,0 +1,120 @@
+import Feather from '@expo/vector-icons/Feather';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { formatMoney } from '../../domain/money';
+import type { Transaction } from '../../domain/types';
+import { AmountText } from '../../ui/components';
+import { theme } from '../../ui/theme';
+import type { RegisterItem } from './balances';
+
+const CLEARED_LABEL: Record<Transaction['cleared'], string> = {
+  uncleared: 'Mark cleared',
+  cleared: 'Mark uncleared',
+  reconciled: 'Reconciled',
+};
+
+/** One register line: cleared indicator (tap to toggle) and the transaction (tap to edit). */
+export function RegisterRow({
+  item,
+  onToggleCleared,
+  onPress,
+  owed,
+}: {
+  item: RegisterItem;
+  onToggleCleared: () => void;
+  onPress: () => void;
+  /** Liability register: the running balance is a fact, shown in ink. */
+  owed?: boolean;
+}) {
+  const { tx, currency } = item;
+  const amount = formatMoney(tx.amount, currency);
+  const detail = item.running !== null ? `balance ${formatMoney(item.running, currency)}` : item.accountName;
+  const subtitle = item.label !== item.title ? item.label : null;
+  return (
+    <View testID={`tx-${tx.id}`} style={styles.row}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={CLEARED_LABEL[tx.cleared]}
+        accessibilityState={{ checked: tx.cleared !== 'uncleared', disabled: tx.cleared === 'reconciled' }}
+        disabled={tx.cleared === 'reconciled'}
+        onPress={onToggleCleared}
+        style={styles.toggle}
+      >
+        {tx.cleared === 'reconciled' ? (
+          <Feather name="lock" size={14} color={theme.color.muted} />
+        ) : (
+          <View style={[styles.dot, tx.cleared === 'cleared' && styles.dotCleared]}>
+            {tx.cleared === 'cleared' ? <Feather name="check" size={11} color={theme.color.surface} /> : null}
+          </View>
+        )}
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title}, ${amount}, ${detail}`}
+        onPress={onPress}
+        style={styles.body}
+      >
+        <View style={styles.left}>
+          <Text style={styles.title} numberOfLines={1}>
+            {item.title}
+          </Text>
+          {subtitle ? (
+            <Text style={[styles.subtitle, item.needsCategory && styles.needs]} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
+          {item.running === null ? <Text style={styles.subtitle}>{item.accountName}</Text> : null}
+        </View>
+        <View style={styles.right}>
+          <AmountText minor={tx.amount} currency={currency} size={15} />
+          {item.running !== null ? (
+            <AmountText
+              minor={item.running}
+              currency={currency}
+              size={12}
+              tone={owed ? 'ink' : 'auto'}
+              style={styles.running}
+            />
+          ) : null}
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.color.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.color.line,
+    paddingLeft: theme.space(1),
+  },
+  toggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: theme.color.muted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dotCleared: { backgroundColor: theme.color.accent, borderColor: theme.color.accent },
+  body: {
+    flex: 1,
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space(3),
+    paddingRight: theme.space(4),
+    paddingVertical: theme.space(2.5),
+  },
+  left: { flex: 1 },
+  right: { alignItems: 'flex-end' },
+  title: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink },
+  subtitle: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
+  needs: { color: theme.color.underFg, fontFamily: theme.font.medium },
+  running: { fontFamily: theme.font.regular, marginTop: 2 },
+});
