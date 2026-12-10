@@ -26,6 +26,17 @@ export const BUDGET_UNREACHABLE = "Can't reach the server to load your budget.";
 const LOCAL_USER: SessionUser = { id: 'local', email: null };
 const KEY_BUDGET = 'budget.id';
 const KEY_USER = 'auth.userId';
+const KEY_EMAIL = 'auth.email';
+
+type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error'>;
+const INITIAL: State = {
+  ready: false,
+  user: null,
+  budgetId: null,
+  budgetUnknown: false,
+  accountConflict: null,
+  error: null,
+};
 
 export type Session = {
   /** False until the device DB is open and the initial auth state is known. */
@@ -41,6 +52,18 @@ export type Session = {
   budgetUnknown: boolean;
   /** Retry the budget lookup (used by the "can't reach the server" screen). */
   retryBudget(): Promise<void>;
+  /**
+   * Set when a different account signs in while this device holds the previous account's
+   * unsynced changes. Resolve with eraseAndContinue() or cancelAccountSwitch().
+   */
+  accountConflict: { oldAccount: string } | null;
+  /** Wipe the previous account's data (and its unsynced changes), then continue as the new user. */
+  eraseAndContinue(): Promise<void>;
+  /** Sign the new user out and keep the previous account's data. */
+  cancelAccountSwitch(): Promise<void>;
+  /** A session step failed (opening the DB, adopting a user, wiping); retrySession() re-runs it. */
+  error: string | null;
+  retrySession(): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
   /** confirmEmail: the account was created but needs email confirmation before signing in. */
   signUp(email: string, password: string): Promise<{ confirmEmail: boolean }>;
@@ -49,7 +72,8 @@ export type Session = {
   createBudget(name: string): Promise<string>;
 };
 
-type SyncBinding = { syncNow(): Promise<unknown>; stop(): void };
+/** stop() stops the engine and resolves once any in-flight sync run has finished. */
+type SyncBinding = { syncNow(): Promise<unknown>; stop(): Promise<void> };
 
 /** Infrastructure for the data layer (src/features/data.tsx); screens use useSession(). */
 export type SessionInternals = {
@@ -91,20 +115,25 @@ export function SessionProvider({
   const native = Platform.OS !== 'web';
   const driver = deviceDb === undefined ? (native ? deviceDbDriver : null) : deviceDb;
 
-  type State = { ready: boolean; user: SessionUser | null; budgetId: string | null; budgetUnknown: boolean };
-  const [state, setState] = useState<State>({ ready: false, user: null, budgetId: null, budgetUnknown: false });
+  const [state, setState] = useState<State>(INITIAL);
   const stateRef = useRef(state);
   stateRef.current = state;
   const [db, setDb] = useState<Db | null>(null);
   const dbRef = useRef<Db | null>(null);
   const syncRef = useRef<SyncBinding | null>(null);
   const adopted = useRef<string | null>(null);
+  /** A different user waiting while this device holds the previous account's unsynced changes. */
+  const pending = useRef<User | null>(null);
+  const retryOp = useRef<(() => Promise<void>) | null>(null);
+  const unsubAuth = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const alive = useRef(true);
 
   const ops = useMemo(() => {
-    const update = (s: Omit<State, 'budgetUnknown'> & { budgetUnknown?: boolean }) =>
-      alive.current && setState({ budgetUnknown: false, ...s });
+    const patch = (p: Partial<State>) => alive.current && setState((s) => ({ ...s, ...p }));
+    /** Settle the session: clears the unknown-budget, conflict and error states. */
+    const update = (s: Pick<State, 'user' | 'budgetId'> & { budgetUnknown?: boolean }) =>
+      patch({ ready: true, budgetUnknown: false, accountConflict: null, error: null, ...s });
 
     /** Session changes run one at a time (auth events, sign-in, sign-out). */
     function serial<R>(fn: () => Promise<R>): Promise<R> {
@@ -113,17 +142,39 @@ export function SessionProvider({
       return next;
     }
 
-    /** Destroy and recreate the device DB. Signs the UI out first so nothing reads the old DB. */
+    /** Run a session step; if it fails, show the error screen, whose Retry re-runs the step. */
+    async function guarded(op: () => Promise<void>): Promise<void> {
+      try {
+        await serial(op);
+      } catch (e) {
+        retryOp.current = op;
+        patch({ error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+
+    async function ensureDb(): Promise<Db | null> {
+      if (driver && !dbRef.current) {
+        const d = await driver.open();
+        dbRef.current = d;
+        if (alive.current) setDb(d);
+      }
+      return dbRef.current;
+    }
+
+    /**
+     * Destroy and recreate the device DB. Signs the UI out first so nothing reads the old DB, and
+     * lets an in-flight sync finish before closing it. Safe to retry after a failure.
+     */
     async function wipe(): Promise<void> {
-      if (alive.current) setState((s) => ({ ...s, user: null, budgetId: null, budgetUnknown: false }));
-      syncRef.current?.stop();
+      patch({ user: null, budgetId: null, budgetUnknown: false });
+      await syncRef.current?.stop();
       const old = dbRef.current;
-      if (!driver || !old) return;
-      dbRef.current = null;
-      await driver.destroy(old);
-      const fresh = await driver.open();
-      dbRef.current = fresh;
-      if (alive.current) setDb(fresh);
+      if (!driver) return;
+      if (old) {
+        await driver.destroy(old);
+        dbRef.current = null; // only once the old file is really gone
+      }
+      await ensureDb();
     }
 
     async function discoverBudget(): Promise<string | null> {
@@ -141,50 +192,69 @@ export function SessionProvider({
       return id;
     }
 
-    const adopt = (user: User | null) =>
-      serial(async () => {
-        if (!user) {
-          adopted.current = null;
-          update({ ready: true, user: null, budgetId: null });
-          return;
-        }
-        if (adopted.current === user.id) return;
-        if (dbRef.current) {
-          const prev = await getSetting(dbRef.current, KEY_USER);
-          if (prev && prev !== user.id) await wipe();
-          await setSetting(dbRef.current!, KEY_USER, user.id);
-        }
-        adopted.current = user.id;
-        await lookUpBudget(toUser(user));
-      });
-
     /** An error is not "no budget": it leaves the budget unknown (no onboarding) until a retry. */
     async function lookUpBudget(user: SessionUser): Promise<void> {
       try {
-        update({ ready: true, user, budgetId: await discoverBudget() });
+        update({ user, budgetId: await discoverBudget() });
       } catch {
-        update({ ready: true, user, budgetId: null, budgetUnknown: true });
+        update({ user, budgetId: null, budgetUnknown: true });
       }
     }
 
-    async function init(): Promise<() => void> {
-      if (driver) {
-        const d = await driver.open();
-        dbRef.current = d;
-        if (alive.current) setDb(d);
+    async function adoptNow(user: User | null): Promise<void> {
+      if (!user) {
+        adopted.current = null;
+        pending.current = null;
+        update({ user: null, budgetId: null });
+        return;
       }
+      if (adopted.current === user.id) return;
+      const d = await ensureDb();
+      if (d) {
+        const prev = await getSetting(d, KEY_USER);
+        if (prev && prev !== user.id) {
+          if ((await readOutbox(d, 1)).length > 0) {
+            // Never erase another account's unsynced changes without asking.
+            adopted.current = null;
+            pending.current = user;
+            const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
+            update({ user: null, budgetId: null });
+            patch({ accountConflict: { oldAccount } });
+            return;
+          }
+          await wipe();
+        }
+        const cur = dbRef.current!;
+        await setSetting(cur, KEY_USER, user.id);
+        if (user.email) await setSetting(cur, KEY_EMAIL, user.email);
+      }
+      pending.current = null;
+      adopted.current = user.id;
+      await lookUpBudget(toUser(user));
+    }
+
+    const adopt = (user: User | null) => guarded(() => adoptNow(user));
+
+    async function signOutRemote(c: SupabaseClient): Promise<void> {
+      const { error } = await c.auth.signOut();
+      // Offline: at least drop the session on this device.
+      if (error) await c.auth.signOut({ scope: 'local' });
+    }
+
+    async function start(): Promise<void> {
+      await ensureDb();
       if (!client) {
         // Unconfigured: local-only on the device, sign-in screen with a notice on web.
         const budgetId = dbRef.current ? await getSetting(dbRef.current, KEY_BUDGET) : null;
-        update({ ready: true, user: native ? LOCAL_USER : null, budgetId: native ? budgetId : null });
-        return () => {};
+        update({ user: native ? LOCAL_USER : null, budgetId: native ? budgetId : null });
+        return;
       }
-      if (!alive.current) return () => {};
+      if (!alive.current || unsubAuth.current) return;
       const { data } = client.auth.onAuthStateChange((_event, session) => {
         // Supabase calls made inside this callback can deadlock on the auth lock: defer.
         setTimeout(() => void adopt(session?.user ?? null), 0);
       });
-      return () => data.subscription.unsubscribe();
+      unsubAuth.current = () => data.subscription.unsubscribe();
     }
 
     function requireClient(): SupabaseClient {
@@ -199,6 +269,28 @@ export function SessionProvider({
         serial(async () => {
           const s = stateRef.current;
           if (alive.current && s.user && s.budgetUnknown) await lookUpBudget(s.user);
+        }),
+
+      async retrySession() {
+        const op = retryOp.current;
+        retryOp.current = null;
+        patch({ error: null });
+        if (op) await guarded(op);
+      },
+
+      eraseAndContinue: () =>
+        guarded(async () => {
+          const user = pending.current;
+          if (!user) return;
+          await wipe();
+          await adoptNow(user);
+        }),
+
+      cancelAccountSwitch: () =>
+        guarded(async () => {
+          pending.current = null;
+          if (client) await signOutRemote(client);
+          update({ user: null, budgetId: null });
         }),
 
       async signIn(email, password) {
@@ -251,13 +343,11 @@ export function SessionProvider({
           await syncRef.current?.syncNow().catch(() => undefined);
           if (!opts?.force && (await readOutbox(d, 1)).length > 0) throw new UnsyncedChangesError();
         }
-        await serial(async () => {
-          const { error } = await client.auth.signOut();
-          // Offline: at least drop the session on this device.
-          if (error) await client.auth.signOut({ scope: 'local' });
+        await serial(() => signOutRemote(client));
+        await guarded(async () => {
           adopted.current = null;
           await wipe();
-          update({ ready: true, user: null, budgetId: null });
+          update({ user: null, budgetId: null });
         });
       },
 
@@ -274,31 +364,22 @@ export function SessionProvider({
           const { error } = await requireClient().rpc('create_budget', { p_id: id, p_name: name.trim() });
           if (error) throw new Error(error.message);
         }
-        if (alive.current) setState((s) => ({ ...s, budgetId: id }));
+        patch({ budgetId: id });
         return id;
       },
     };
 
-    return { init, session };
+    return { start: () => guarded(start), session };
     // The client and driver are fixed for the provider's lifetime.
   }, []);
 
   useEffect(() => {
     alive.current = true;
-    let cleanup: (() => void) | null = null;
-    ops
-      .init()
-      .then((c) => {
-        if (alive.current) cleanup = c;
-        else c();
-      })
-      .catch((e) => {
-        console.error('Session start failed:', e);
-        if (alive.current) setState({ ready: true, user: null, budgetId: null, budgetUnknown: false });
-      });
+    void ops.start();
     return () => {
       alive.current = false;
-      cleanup?.();
+      unsubAuth.current?.();
+      unsubAuth.current = null;
     };
   }, [ops]);
 

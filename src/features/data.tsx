@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { createRateServices } from '../data/rateServices';
 import type { Repository, TableName } from '../data/repository';
@@ -32,6 +32,10 @@ const IDLE_SYNC: SyncState = { enabled: false, status: 'idle', lastSyncedAt: nul
 const DataCtx = createContext<Loaded | null>(null);
 const SyncCtx = createContext<SyncState>(IDLE_SYNC);
 
+/** ready: data hooks may be used. error: loading the budget failed; retry() loads it again. */
+export type DataStatus = { ready: boolean; error: string | null; retry(): void };
+const StatusCtx = createContext<DataStatus>({ ready: false, error: null, retry: () => {} });
+
 /** getRate for services: the effective rate from the latest rates rows, or a clear error. */
 function rateGetter(rates: { current: RateEntry[] }) {
   return (c: CurrencyCode): number => {
@@ -57,8 +61,12 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   );
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [loadError, setLoadError] = useState<{ repo: Repository; message: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     setLoaded(null);
+    setLoadError(null);
     if (!repo) return;
     let alive = true;
     const rates = { current: [] as RateEntry[] };
@@ -88,18 +96,22 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       if (t === 'rates') reloadRates().catch((e) => console.warn('Could not reload rates:', e));
       if (t === 'categories' && !refreshed) refresh();
     });
-    reloadRates()
-      .catch((e) => console.warn('Could not load rates:', e))
-      .then(() => {
+    // Services are exposed only with the rates loaded; a failure surfaces through useDataStatus().
+    reloadRates().then(
+      () => {
         if (!alive) return;
         setLoaded({ repo, services: createServices(repo, rateGetter(rates)), rateServices });
         refresh();
-      });
+      },
+      (e) => {
+        if (alive) setLoadError({ repo, message: e instanceof Error ? e.message : String(e) });
+      },
+    );
     return () => {
       alive = false;
       unsub();
     };
-  }, [repo]);
+  }, [repo, attempt]);
 
   // Sync: device build only, when signed in to Supabase with a budget.
   const [sync, setSync] = useState<SyncState>(IDLE_SYNC);
@@ -107,7 +119,14 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     if (!repo || !native || !db || !client || !budgetId) return;
     const engine = createSyncEngine({ db, repo, remote: supabaseRemote(client, budgetId), budgetId, appState: AppState });
     const syncNow = () => engine.syncNow();
-    const unbind = bindSync({ syncNow, stop: () => engine.stop() });
+    const unbind = bindSync({
+      syncNow,
+      async stop() {
+        engine.stop();
+        // While a run is in flight syncNow() returns it: wait so the DB is not closed under it.
+        if (engine.status === 'syncing') await engine.syncNow().catch(() => undefined);
+      },
+    });
     const unsub = engine.status$.subscribe((status) =>
       setSync({ enabled: true, status, lastSyncedAt: engine.lastSyncedAt, syncNow }),
     );
@@ -122,11 +141,19 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
 
   const tipStore = useMemo(() => (db ? settingsTipStore(db) : webTipStore), [db]);
 
+  const status = useMemo<DataStatus>(() => {
+    const ready = loaded !== null && loaded.repo === repo;
+    const error = !ready && loadError?.repo === repo ? loadError.message : null;
+    return { ready, error, retry };
+  }, [loaded, loadError, repo, retry]);
+
   return (
-    <DataCtx.Provider value={loaded?.repo === repo ? loaded : null}>
-      <SyncCtx.Provider value={sync}>
-        <TipStoreProvider store={tipStore}>{children}</TipStoreProvider>
-      </SyncCtx.Provider>
+    <DataCtx.Provider value={status.ready ? loaded : null}>
+      <StatusCtx.Provider value={status}>
+        <SyncCtx.Provider value={sync}>
+          <TipStoreProvider store={tipStore}>{children}</TipStoreProvider>
+        </SyncCtx.Provider>
+      </StatusCtx.Provider>
     </DataCtx.Provider>
   );
 }
@@ -157,6 +184,10 @@ export function useDataReady(): boolean {
   return useContext(DataCtx) !== null;
 }
 
+export function useDataStatus(): DataStatus {
+  return useContext(StatusCtx);
+}
+
 export function useRepo(): Repository {
   return useLoaded().repo;
 }
@@ -175,10 +206,16 @@ export function useSyncStatus(): SyncState {
 
 const BUDGET_TABLES: TableName[] = ['categories', 'transactions', 'subtransactions', 'assignments'];
 
-/** The month's budget view; null while loading. Recomputes after writes (bursts coalesced). */
+/**
+ * The month's budget view; null while loading. Recomputes after writes (bursts coalesced).
+ * If loading fails the hook throws during render, so the nearest route ErrorBoundary shows it
+ * (app/(tabs)/_layout.tsx exports one); its retry remounts the screen, which loads again.
+ */
 export function useBudget(month: string): MonthView | null {
   const repo = useRepo();
   const [view, setView] = useState<MonthView | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  if (error) throw error;
 
   useEffect(() => {
     let alive = true;
@@ -194,7 +231,10 @@ export function useBudget(month: string): MonthView | null {
       ]);
       if (alive && mine === seq) setView(computeBudget({ categories, transactions, subtransactions, assignments }, month));
     };
-    const run = () => load().catch((e) => console.warn('Could not load the budget:', e));
+    const run = () =>
+      load().catch((e) => {
+        if (alive) setError(e instanceof Error ? e : new Error(String(e)));
+      });
     const unsub = repo.onChange((t) => {
       if (!BUDGET_TABLES.includes(t) || queued) return;
       queued = true;

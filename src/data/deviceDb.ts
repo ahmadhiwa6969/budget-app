@@ -14,7 +14,11 @@ export async function openDeviceDatabase() {
 
 /** Close the device database and delete its file (sign-out / account switch). */
 export async function deleteDeviceDatabase(db: Awaited<ReturnType<typeof openDeviceDatabase>>) {
-  await db.$client.closeAsync();
+  try {
+    await db.$client.closeAsync();
+  } catch {
+    // Already closed (an earlier attempt failed after closing): go on and delete the file.
+  }
   await deleteDatabaseAsync(DB_NAME);
 }
 

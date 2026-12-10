@@ -8,8 +8,8 @@ import {
 import { Slot } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AppState, View } from 'react-native';
 
 import { getSetting } from '../src/data/sqliteRepository';
 import { DataProvider } from '../src/features/data';
@@ -20,8 +20,8 @@ import {
   useSessionInternals,
   useSessionRedirect,
 } from '../src/features/session';
+import { StatusScreen } from '../src/features/StatusScreen';
 import { useAppLock } from '../src/platform/appLock';
-import { Button } from '../src/ui/components';
 import { theme } from '../src/ui/theme';
 
 SplashScreen.preventAutoHideAsync();
@@ -53,15 +53,66 @@ function AppShell() {
   useSessionRedirect();
 
   useEffect(() => {
-    if (session.ready) SplashScreen.hideAsync();
-  }, [session.ready]);
+    if (session.ready || session.error) SplashScreen.hideAsync();
+  }, [session.ready, session.error]);
 
-  if (!session.ready) return null;
+  if (!session.ready) return session.error ? <SessionError /> : null; // start-up failed
+  return <ReadyShell />;
+}
+
+function SessionError() {
+  const { error, retrySession } = useSession();
+  return (
+    <StatusScreen
+      title="Something went wrong"
+      body={error ?? undefined}
+      actions={[{ label: 'Retry', onPress: () => void retrySession() }]}
+    />
+  );
+}
+
+/** The routed app plus whichever full-screen cover applies; covered content is hidden from a11y. */
+function ReadyShell() {
+  const session = useSession();
+  const { native, db } = useSessionInternals();
+  const read = useCallback((key: string) => getSetting(db!, key), [db]);
+  // Device build only: never on web, which has no device DB.
+  const lock = useAppLock(native && db ? read : null);
+
+  let cover: React.ReactNode = null;
+  if (lock.checking) cover = <StatusScreen />;
+  else if (lock.locked)
+    cover = (
+      <StatusScreen
+        title="Budget is locked"
+        body="Unlock with your fingerprint, face or device PIN."
+        actions={[{ label: 'Unlock', onPress: () => void lock.unlock() }]}
+      />
+    );
+  else if (session.error) cover = <SessionError />;
+  else if (session.accountConflict)
+    cover = (
+      <StatusScreen
+        title={`This phone has changes from ${session.accountConflict.oldAccount} that haven't synced.`}
+        body="Sign in as that account to sync them, or erase them."
+        actions={[
+          { label: 'Erase', variant: 'dark', onPress: () => void session.eraseAndContinue() },
+          { label: 'Cancel', variant: 'ghost', onPress: () => void session.cancelAccountSwitch() },
+        ]}
+      />
+    );
+  else if (session.user && session.budgetUnknown) cover = <BudgetUnreachable retry={session.retryBudget} />;
+
   return (
     <>
-      <Slot />
-      {session.user && session.budgetUnknown ? <BudgetUnreachable retry={session.retryBudget} /> : null}
-      <LockGate />
+      <View
+        style={{ flex: 1 }}
+        importantForAccessibility={cover ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!cover}
+      >
+        <Slot />
+      </View>
+      {cover}
     </>
   );
 }
@@ -76,40 +127,19 @@ function BudgetUnreachable({ retry }: { retry: () => Promise<void> }) {
     return () => sub.remove();
   }, [retry]);
   return (
-    <View style={[styles.cover, styles.lock]}>
-      <Text style={styles.title}>{BUDGET_UNREACHABLE}</Text>
-      <Text style={styles.body}>Check your connection and try again.</Text>
-      <Button
-        label="Retry"
-        disabled={busy}
-        onPress={() => {
-          setBusy(true);
-          retry().finally(() => setBusy(false));
-        }}
-      />
-    </View>
+    <StatusScreen
+      title={BUDGET_UNREACHABLE}
+      body="Check your connection and try again."
+      actions={[
+        {
+          label: 'Retry',
+          disabled: busy,
+          onPress: () => {
+            setBusy(true);
+            retry().finally(() => setBusy(false));
+          },
+        },
+      ]}
+    />
   );
 }
-
-/** Device build only: covers the app until the user unlocks (never on web, which has no device DB). */
-function LockGate() {
-  const { native, db } = useSessionInternals();
-  const read = useCallback((key: string) => getSetting(db!, key), [db]);
-  const lock = useAppLock(native && db ? read : null);
-  if (lock.checking) return <View style={styles.cover} />;
-  if (!lock.locked) return null;
-  return (
-    <View style={[styles.cover, styles.lock]}>
-      <Text style={styles.title}>Budget is locked</Text>
-      <Text style={styles.body}>Unlock with your fingerprint, face or device PIN.</Text>
-      <Button label="Unlock" onPress={() => void lock.unlock()} />
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  cover: { ...StyleSheet.absoluteFill, backgroundColor: theme.color.bg },
-  lock: { alignItems: 'center', justifyContent: 'center', gap: theme.space(3), padding: theme.space(6) },
-  title: { fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, textAlign: 'center' },
-  body: { fontFamily: theme.font.regular, fontSize: 15, color: theme.color.muted, textAlign: 'center' },
-});

@@ -21,16 +21,29 @@ export function shouldLock(
 
 export type ReadSetting = (key: string) => Promise<string | null>;
 
-async function lockConfig(read: ReadSetting): Promise<{ enabled: boolean; timeoutSec: number }> {
-  const enabled = ((await read(LOCK_ENABLED_KEY)) ?? DEFAULT_ENABLED) === 'true';
-  const t = Number((await read(LOCK_TIMEOUT_KEY)) ?? DEFAULT_TIMEOUT_SEC);
-  if (!enabled) return { enabled, timeoutSec: DEFAULT_TIMEOUT_SEC };
-  // Without any enrolled credential (no PIN/pattern/biometric) there is nothing to unlock with.
-  const level = await LocalAuthentication.getEnrolledLevelAsync();
-  return {
-    enabled: level !== LocalAuthentication.SecurityLevel.NONE,
-    timeoutSec: Number.isFinite(t) && t >= 0 ? t : DEFAULT_TIMEOUT_SEC,
-  };
+/**
+ * Whether to lock now. Fails closed: if the settings cannot be read the lock counts as enabled
+ * (its default), and if enrolment cannot be read while enabled, the app locks. Only a readable
+ * "no credential enrolled" (nothing to unlock with) or a disabled lock leaves it open.
+ */
+async function decide(read: ReadSetting, lastBackgroundAt: number | null): Promise<boolean> {
+  let enabled = DEFAULT_ENABLED === 'true';
+  let timeoutSec = DEFAULT_TIMEOUT_SEC;
+  try {
+    enabled = ((await read(LOCK_ENABLED_KEY)) ?? DEFAULT_ENABLED) === 'true';
+    const t = Number((await read(LOCK_TIMEOUT_KEY)) ?? DEFAULT_TIMEOUT_SEC);
+    if (Number.isFinite(t) && t >= 0) timeoutSec = t;
+  } catch {
+    enabled = true;
+  }
+  if (!enabled) return false;
+  try {
+    const level = await LocalAuthentication.getEnrolledLevelAsync();
+    if (level === LocalAuthentication.SecurityLevel.NONE) return false;
+  } catch {
+    // unknown enrolment: stay closed
+  }
+  return shouldLock(lastBackgroundAt, Date.now(), timeoutSec, true);
 }
 
 export type AppLock = { checking: boolean; locked: boolean; unlock(): Promise<void> };
@@ -61,26 +74,29 @@ export function useAppLock(read: ReadSetting | null): AppLock {
     }
   }, []);
 
+  /** Resolves 'checking' to locked/unlocked; never unlocks an already locked app. */
   const evaluate = useCallback(async (lastBackgroundAt: number | null) => {
     const r = readRef.current;
     if (!r) return;
-    const { enabled, timeoutSec } = await lockConfig(r);
+    const lock = await decide(r, lastBackgroundAt);
     if (!alive.current) return;
-    if (shouldLock(lastBackgroundAt, Date.now(), timeoutSec, enabled)) setState('locked');
+    if (lock) setState('locked');
     else setState((s) => (s === 'checking' ? 'unlocked' : s));
   }, []);
 
   useEffect(() => {
     alive.current = true;
     if (!readRef.current) return;
-    evaluate(null).catch(() => alive.current && setState('unlocked'));
+    void evaluate(null);
     let backgroundAt: number | null = null;
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'background') backgroundAt = Date.now();
       else if (s === 'active' && backgroundAt !== null) {
         const at = backgroundAt;
         backgroundAt = null;
-        evaluate(at).catch(() => undefined);
+        // Cover the content right away; the async decision then resolves 'checking'.
+        setState((cur) => (cur === 'unlocked' ? 'checking' : cur));
+        void evaluate(at);
       }
     });
     return () => {

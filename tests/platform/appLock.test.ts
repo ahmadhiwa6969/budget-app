@@ -99,4 +99,53 @@ describe('useAppLock', () => {
     await waitFor(() => expect(result.current.locked).toBe(true));
     now.mockRestore();
   });
+
+  test('covers the app synchronously on return from background, before the settings resolve', async () => {
+    const now = jest.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    let gate: Promise<void> | null = null;
+    let open = () => {};
+    const read = async (k: string) => {
+      if (gate) await gate;
+      return k === LOCK_TIMEOUT_KEY ? '30' : null;
+    };
+    const { result } = await renderHook(() => useAppLock(read));
+    await waitFor(() => expect(result.current.locked).toBe(false)); // auto-unlocked at cold start
+    await waitFor(() => expect(appStateCb).not.toBeNull());
+
+    await act(async () => appStateCb!('background'));
+    gate = new Promise<void>((r) => (open = r)); // settings reads now hang
+    now.mockReturnValue(1_031_000);
+    auth.authenticateAsync.mockResolvedValue({ success: false } as any);
+    await act(async () => appStateCb!('active'));
+    expect(result.current.checking || result.current.locked).toBe(true); // never 'unlocked'
+    expect(result.current.locked).toBe(false);
+    await act(async () => open());
+    await waitFor(() => expect(result.current.locked).toBe(true));
+    now.mockRestore();
+  });
+
+  test('fails closed when the settings cannot be read', async () => {
+    auth.authenticateAsync.mockResolvedValue({ success: false } as any);
+    const { result } = await renderHook(() =>
+      useAppLock(async () => {
+        throw new Error('db closed');
+      }),
+    );
+    await waitFor(() => expect(result.current.locked).toBe(true));
+  });
+
+  test('fails closed when enrolment cannot be read while the lock is enabled', async () => {
+    auth.getEnrolledLevelAsync.mockRejectedValue(new Error('native error'));
+    auth.authenticateAsync.mockResolvedValue({ success: false } as any);
+    const { result } = await renderHook(() => useAppLock(reader()));
+    await waitFor(() => expect(result.current.locked).toBe(true));
+  });
+
+  test('stays open when the lock is disabled even if enrolment cannot be read', async () => {
+    auth.getEnrolledLevelAsync.mockRejectedValue(new Error('native error'));
+    const { result } = await renderHook(() => useAppLock(reader({ [LOCK_ENABLED_KEY]: 'false' })));
+    await waitFor(() => expect(result.current.checking).toBe(false));
+    expect(result.current.locked).toBe(false);
+  });
 });

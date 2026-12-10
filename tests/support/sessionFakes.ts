@@ -42,15 +42,21 @@ export function fakeSupabase(
   return client;
 }
 
-/** Device DB driver backed by in-memory better-sqlite3; `seed` settings go into every opened db. */
-export function testDeviceDb(seed: Record<string, string> = {}) {
+/**
+ * Device DB driver backed by in-memory better-sqlite3. `seed` settings and the `prepare` hook
+ * apply to the first opened db only (the "existing" device data).
+ */
+export function testDeviceDb(seed: Record<string, string> = {}, prepare?: (db: any) => Promise<void>) {
   const opened: any[] = [];
   return {
     opened,
     open: jest.fn(async () => {
       const db = drizzle(new Database(':memory:'));
       migrate(db, { migrationsFolder: './drizzle' });
-      if (opened.length === 0) for (const [k, v] of Object.entries(seed)) await setSetting(db, k, v);
+      if (opened.length === 0) {
+        for (const [k, v] of Object.entries(seed)) await setSetting(db, k, v);
+        await prepare?.(db);
+      }
       opened.push(db);
       return db as any;
     }),

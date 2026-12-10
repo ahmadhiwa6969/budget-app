@@ -33,10 +33,24 @@ jest.mock('expo-local-authentication', () => ({
   authenticateAsync: jest.fn(async () => ({ success: true })),
 }));
 
-import { getSetting, readOutbox } from '../../src/data/sqliteRepository';
+import { createSqliteRepository, getSetting, readOutbox } from '../../src/data/sqliteRepository';
 import { DataProvider, useDataReady, useRepo } from '../../src/features/data';
 import { SessionProvider, UnsyncedChangesError, useSession } from '../../src/features/session';
 import type { Account } from '../../src/domain/types';
+
+const CASH = { name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
+/** An unsynced local write by the previous account. */
+const unsyncedRow = async (db: any) => {
+  await createSqliteRepository(db, 'b-old').upsert<Account>('accounts', { ...CASH });
+};
+const OLD_ACCOUNT = { 'budget.id': 'b-old', 'auth.userId': 'u1', 'auth.email': 'old@example.com' };
+const CONFLICT_TEXT = "This phone has changes from old@example.com that haven't synced.";
+
+/** The session handles auth events on a 0 ms timer: let a pending one (e.g. SIGNED_OUT) land inside act. */
+const flushAuthEvents = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
 
 const routes = () => ({
   _layout: require('../../app/_layout').default,
@@ -96,6 +110,22 @@ describe('routing', () => {
     expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBe('b-remote');
   });
 
+  test('a different account with unsynced changes on the phone gets the Erase/Cancel screen', async () => {
+    mockClient = fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } });
+    mockDriver = testDeviceDb(OLD_ACCOUNT, unsyncedRow);
+    await renderRouter(routes(), { initialUrl: '/' });
+    expect(await screen.findByText(CONFLICT_TEXT)).toBeTruthy();
+    expect(screen.getByText('Sign in as that account to sync them, or erase them.')).toBeTruthy();
+    expect(mockDriver.destroy).not.toHaveBeenCalled();
+    expect(screen).not.toHavePathname('/onboarding');
+
+    await fireEvent.press(screen.getByLabelText('Erase'));
+    await waitFor(() => expect(screen).toHavePathname('/onboarding'));
+    expect(mockDriver.destroy).toHaveBeenCalledWith(mockDriver.opened[0]);
+    expect(await getSetting(mockDriver.opened[1], 'auth.userId')).toBe('u2');
+    expect(screen.queryByText(CONFLICT_TEXT)).toBeNull();
+  });
+
   test('local-only (Supabase unconfigured) skips sign-in and uses the stored budget', async () => {
     mockClient = null;
     mockDriver = testDeviceDb({ 'budget.id': 'b-local' });
@@ -106,6 +136,7 @@ describe('routing', () => {
 });
 
 describe('session', () => {
+  beforeEach(() => jest.useRealTimers()); // renderRouter (routing tests) leaves fake timers on
   type Captured = { session: ReturnType<typeof useSession>; repo: ReturnType<typeof useRepo> | null };
   function Probe({ out }: { out: Partial<Captured> }) {
     out.session = useSession();
@@ -148,6 +179,7 @@ describe('session', () => {
     expect(driver.destroy).not.toHaveBeenCalled();
 
     await act(() => out.session.signOut({ force: true }));
+    await flushAuthEvents();
     expect(client.auth.signOut).toHaveBeenCalled();
     expect(mockEngine.stop).toHaveBeenCalled();
     expect(driver.destroy).toHaveBeenCalledWith(driver.opened[0]);
@@ -162,6 +194,7 @@ describe('session', () => {
     const out = await mount(client, driver);
     await screen.findByText('ready');
     await act(() => out.session.signOut());
+    await flushAuthEvents();
     expect(driver.destroy).toHaveBeenCalledTimes(1);
     expect(out.session.user).toBeNull();
   });
@@ -174,6 +207,65 @@ describe('session', () => {
     expect(driver.destroy).toHaveBeenCalledWith(driver.opened[0]);
     expect(await getSetting(driver.opened[1], 'auth.userId')).toBe('u2');
     expect(out.session.budgetId).toBeNull();
+  });
+
+  test('cancelling an account switch signs the new user out and keeps the old changes', async () => {
+    const client = fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } });
+    const driver = testDeviceDb(OLD_ACCOUNT, unsyncedRow);
+    const out = await mount(client, driver);
+    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'old@example.com' }));
+    expect(out.session.user).toBeNull();
+
+    await act(() => out.session.cancelAccountSwitch());
+    await flushAuthEvents();
+    expect(client.auth.signOut).toHaveBeenCalled();
+    expect(driver.destroy).not.toHaveBeenCalled();
+    expect(out.session.accountConflict).toBeNull();
+    expect(out.session.user).toBeNull();
+    expect((await readOutbox(driver.opened[0], 10)).length).toBe(1);
+    expect(await getSetting(driver.opened[0], 'auth.userId')).toBe('u1');
+  });
+
+  test('a failed wipe shows an error with Retry instead of hanging, and retry completes it', async () => {
+    const client = fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } });
+    const driver = testDeviceDb({ 'budget.id': 'b-old', 'auth.userId': 'u1' });
+    driver.destroy.mockRejectedValueOnce(new Error('disk busy'));
+    const out = await mount(client, driver);
+    await waitFor(() => expect(out.session.error).toBe('disk busy'));
+    expect(driver.opened).toHaveLength(1); // the old db is still the current one
+
+    await act(() => out.session.retrySession());
+    expect(out.session.error).toBeNull();
+    expect(out.session.user).toEqual({ id: 'u2', email: 'new@example.com' });
+    expect(driver.destroy).toHaveBeenCalledTimes(2);
+    expect(await getSetting(driver.opened[1], 'auth.userId')).toBe('u2');
+  });
+
+  test('sign-out waits for an in-flight sync before closing the database', async () => {
+    const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' } });
+    const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' });
+    const out = await mount(client, driver);
+    await screen.findByText('ready');
+
+    // An interval run starts while signing out: the engine reports 'syncing' and syncNow()
+    // returns that run until it finishes.
+    let finish = () => {};
+    const run = new Promise((r) => (finish = () => r({ status: 'idle', pushed: 0, pulled: 0 })));
+    client.auth.signOut.mockImplementationOnce(async () => {
+      mockEngine.status = 'syncing';
+      mockEngine.syncNow.mockImplementation(() => run);
+      return { error: null };
+    });
+    const done = out.session.signOut({ force: true });
+    await waitFor(() => expect(mockEngine.stop).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(driver.destroy).not.toHaveBeenCalled();
+    finish();
+    await act(() => done);
+    await flushAuthEvents();
+    expect(driver.destroy).toHaveBeenCalledTimes(1);
   });
 
   test('createBudget refuses while the budget lookup has failed', async () => {

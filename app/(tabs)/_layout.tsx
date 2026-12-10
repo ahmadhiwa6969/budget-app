@@ -1,11 +1,22 @@
+import type { ErrorBoundaryProps } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 
-import { useDataReady } from '../../src/features/data';
+import { useDataStatus } from '../../src/features/data';
+import { StatusScreen } from '../../src/features/StatusScreen';
 import { theme } from '../../src/ui/theme';
 
 export default function TabsLayout() {
   // Tab screens read the budget through the data hooks: wait until the repository is loaded.
-  if (!useDataReady()) return null;
+  const data = useDataStatus();
+  if (data.error)
+    return (
+      <StatusScreen
+        title="Couldn't load your budget."
+        body={data.error}
+        actions={[{ label: 'Retry', onPress: data.retry }]}
+      />
+    );
+  if (!data.ready) return null;
   return (
     <Tabs
       screenOptions={{
@@ -28,5 +39,16 @@ export default function TabsLayout() {
       <Tabs.Screen name="accounts/index" options={{ title: 'Accounts' }} />
       <Tabs.Screen name="more" options={{ title: 'More' }} />
     </Tabs>
+  );
+}
+
+/** Render errors from tab screens (e.g. useBudget failing to load); retry remounts the screens. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <StatusScreen
+      title="Couldn't load your budget."
+      body={error.message}
+      actions={[{ label: 'Retry', onPress: () => void retry() }]}
+    />
   );
 }
