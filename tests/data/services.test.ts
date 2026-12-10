@@ -488,3 +488,39 @@ describe('rates services', () => {
     expect(await svc.reconcileAccount(a.id, 90000, D)).toBeNull();
   });
 });
+
+describe('category groups and names', () => {
+  const group = async (repo: any, name: string) =>
+    (await repo.list('category_groups')).find((g: CategoryGroup) => g.name === name) as CategoryGroup;
+
+  test('updateGroup renames and hides; blank name refused', async () => {
+    const { repo, svc } = await seeded();
+    const bills = await group(repo, 'Bills');
+    await svc.updateGroup(bills.id, { name: '  Home bills ', hidden: true });
+    expect(await repo.get<CategoryGroup>('category_groups', bills.id)).toMatchObject({ name: 'Home bills', hidden: true });
+    await expect(svc.updateGroup(bills.id, { name: '   ' })).rejects.toThrow(/name is required/);
+  });
+
+  test('deleteGroup refuses groups with categories and the built-in groups, deletes an empty one', async () => {
+    const { repo, svc } = await seeded();
+    const bills = await group(repo, 'Bills');
+    await expect(svc.deleteGroup(bills.id)).rejects.toThrow("Move or delete this group's categories first");
+    for (const n of ['System', 'Money owed', 'Fees & charges'])
+      await expect(svc.deleteGroup((await group(repo, n)).id)).rejects.toThrow(/cannot be deleted/);
+    const empty = await svc.createGroup('Temp');
+    await svc.deleteGroup(empty.id);
+    expect(await repo.get<CategoryGroup>('category_groups', empty.id)).toBeNull();
+  });
+
+  test('duplicate or blank category names are refused within a group', async () => {
+    const { repo, svc } = await seeded();
+    const everyday = await group(repo, 'Everyday');
+    await expect(svc.createCategory({ groupId: everyday.id, name: ' groceries ' })).rejects.toThrow(
+      'A category with this name already exists in Everyday',
+    );
+    await expect(svc.createCategory({ groupId: everyday.id, name: ' ' })).rejects.toThrow(/name is required/);
+    const fuel = (await repo.list<Category>('categories')).find((c) => c.name === 'Fuel')!;
+    await expect(svc.updateCategory(fuel.id, { name: 'Groceries' })).rejects.toThrow(/already exists in Everyday/);
+    await expect(svc.updateCategory(fuel.id, { name: 'Fuel' })).resolves.toBeTruthy(); // itself is fine
+  });
+});

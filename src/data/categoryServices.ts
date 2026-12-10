@@ -1,6 +1,6 @@
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
-import { ALWAYS_GROUPS, STARTER_CATEGORIES, SYSTEM_CATEGORIES } from '../domain/starterCategories';
+import { ALWAYS_GROUPS, FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP, STARTER_CATEGORIES, SYSTEM_CATEGORIES } from '../domain/starterCategories';
 import { assertInt } from '../domain/transfers';
 import type {
   Account,
@@ -38,10 +38,29 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
     return rows.reduce((m, r) => Math.max(m, r.sort + 1), 0);
   }
 
+  const cleanName = (name: string, what: string) => {
+    const n = name.trim();
+    if (!n) throw new Error(`${what} name is required`);
+    return n;
+  };
+
+  /** Refuses a category name already used (case-insensitively) by another live category in the group. */
+  async function assertFreeName(tx: Repository, groupId: string, name: string, selfId?: string) {
+    const taken = (await tx.list<Category>('categories', { groupId })).some(
+      (c) => c.id !== selfId && c.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (!taken) return;
+    const group = await must<CategoryGroup>(tx, 'category_groups', groupId, 'Category group');
+    throw new Error(`A category with this name already exists in ${group.name}`);
+  }
+
   async function updateCategory(id: string, patch: CategoryPatch): Promise<Category> {
     return repo.transaction(async (tx) => {
       const c = await must<Category>(tx, 'categories', id, 'Category');
-      return tx.upsert<Category>('categories', { ...editable(c), ...patch });
+      const next = { ...patch, ...(patch.name !== undefined ? { name: cleanName(patch.name, 'Category') } : {}) };
+      if (next.name !== undefined || next.groupId !== undefined)
+        await assertFreeName(tx, next.groupId ?? c.groupId, next.name ?? c.name, id);
+      return tx.upsert<Category>('categories', { ...editable(c), ...next });
     });
   }
 
@@ -76,17 +95,40 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
 
   return {
     async createGroup(name: string): Promise<CategoryGroup> {
+      const clean = cleanName(name, 'Group');
       return repo.transaction(async (tx) =>
-        tx.upsert<CategoryGroup>('category_groups', { name: name.trim(), sort: await nextSort(tx, 'category_groups'), hidden: false }),
+        tx.upsert<CategoryGroup>('category_groups', { name: clean, sort: await nextSort(tx, 'category_groups'), hidden: false }),
       );
     },
 
+    async updateGroup(id: string, patch: { name?: string; hidden?: boolean }): Promise<CategoryGroup> {
+      return repo.transaction(async (tx) => {
+        const g = await must<CategoryGroup>(tx, 'category_groups', id, 'Category group');
+        const name = patch.name !== undefined ? cleanName(patch.name, 'Group') : g.name;
+        return tx.upsert<CategoryGroup>('category_groups', { ...editable(g), name, hidden: patch.hidden ?? g.hidden });
+      });
+    },
+
+    /** Only an empty, user-made group can go; the built-in groups stay. */
+    async deleteGroup(id: string): Promise<void> {
+      await repo.transaction(async (tx) => {
+        const g = await must<CategoryGroup>(tx, 'category_groups', id, 'Category group');
+        if ([SYSTEM_GROUP, MONEY_OWED_GROUP, FEES_GROUP].includes(g.name))
+          throw new Error(`The ${g.name} group cannot be deleted`);
+        if ((await tx.list<Category>('categories', { groupId: id })).length > 0)
+          throw new Error("Move or delete this group's categories first");
+        await tx.softDelete('category_groups', id);
+      });
+    },
+
     async createCategory(input: CategoryInput): Promise<Category> {
+      const name = cleanName(input.name, 'Category');
       return repo.transaction(async (tx) => {
         await must<CategoryGroup>(tx, 'category_groups', input.groupId, 'Category group');
+        await assertFreeName(tx, input.groupId, name);
         return tx.upsert<Category>('categories', {
           groupId: input.groupId,
-          name: input.name.trim(),
+          name,
           sort: await nextSort(tx, 'categories', { groupId: input.groupId }),
           hidden: false,
           icon: input.icon ?? null,

@@ -1,3 +1,4 @@
+import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -108,13 +109,13 @@ export function PlanScreen() {
         <View style={styles.headerButtons}>
           <IconButton
             label="Search"
-            glyph="⌕"
+            icon="search"
             onPress={() => {
               if (searching) setQuery(''); // a closed search box must not keep filtering
               setSearching(!searching);
             }}
           />
-          <IconButton label="Edit plan" glyph="✎" onPress={() => goto('/categories')} />
+          <IconButton label="Edit plan" icon="edit-2" onPress={() => goto('/categories')} />
         </View>
       </View>
       {searching ? (
@@ -183,7 +184,7 @@ export function PlanScreen() {
         style={styles.fab}
         onPress={() => goto('/add')}
       >
-        <Text style={styles.fabText}>+</Text>
+        <Feather name="plus" size={28} color={theme.color.surface} />
       </Pressable>
 
       {view && sheet?.kind === 'auto' ? (
@@ -244,10 +245,10 @@ function AutoSheet({
   return <AutoAssignSheet plans={plans} onApply={onApply} onClose={onClose} />;
 }
 
-function IconButton({ label, glyph, onPress }: { label: string; glyph: string; onPress: () => void }) {
+function IconButton({ label, icon, onPress }: { label: string; icon: React.ComponentProps<typeof Feather>['name']; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} style={styles.iconButton} onPress={onPress}>
-      <Text style={styles.glyph}>{glyph}</Text>
+      <Feather name={icon} size={20} color={theme.color.ink2} />
     </Pressable>
   );
 }
@@ -271,7 +272,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  glyph: { fontSize: 20, color: theme.color.ink2 },
   search: {
     minHeight: 44,
     marginHorizontal: theme.space(4),
@@ -325,5 +325,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  fabText: { fontFamily: theme.font.medium, fontSize: 30, color: theme.color.surface, lineHeight: 34 },
 });

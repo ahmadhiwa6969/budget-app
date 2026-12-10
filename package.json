@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
+    "@expo/vector-icons": "^15.1.1",
     "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "^0.45.4",
     "expo": "~58.1.2",
