@@ -12,7 +12,14 @@ export type PlanRow = {
   /** 0..1, present only when the category has a target. */
   progress: number | null;
   subtitle: string | null;
+  /**
+   * Money owed rows only: what the person still owes (IQD, −Σ all-time activity), else null.
+   * Such a row shows "owes you X" / "settled" in neutral ink instead of an available pill.
+   */
+  owed: number | null;
 };
+
+export const owedText = (owed: number) => (owed > 0 ? `owes you ${formatMoney(owed, 'IQD')}` : 'settled');
 
 export function CategoryRow({
   row,
@@ -26,10 +33,11 @@ export function CategoryRow({
   onPress: () => void;
 }) {
   const amount = formatMoney(row.available, 'IQD');
+  const owed = row.owed !== null ? owedText(row.owed) : null;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${row.name}, available ${amount}`}
+      accessibilityLabel={owed ? `${row.name}, ${owed}` : `${row.name}, available ${amount}`}
       onPress={onPress}
       style={[styles.row, first && styles.first, last && styles.last, !last && styles.divider]}
     >
@@ -42,7 +50,11 @@ export function CategoryRow({
         ) : null}
         {row.subtitle ? <Text style={styles.subtitle}>{row.subtitle}</Text> : null}
       </View>
-      <Pill status={pillStatus(row.available, row.needed)}>{amount}</Pill>
+      {owed ? (
+        <Text style={styles.owed}>{owed}</Text>
+      ) : (
+        <Pill status={pillStatus(row.available, row.needed)}>{amount}</Pill>
+      )}
     </Pressable>
   );
 }
@@ -72,5 +84,6 @@ const styles = StyleSheet.create({
     marginTop: theme.space(1.5),
   },
   fill: { height: 4, borderRadius: 2, backgroundColor: theme.color.accent },
+  owed: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2, fontVariant: ['tabular-nums'] },
   subtitle: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
 });

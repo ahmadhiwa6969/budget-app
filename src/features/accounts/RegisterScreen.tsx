@@ -2,12 +2,13 @@ import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { today } from '../../data/serviceUtils';
+import { ACCOUNT_HAS_TRANSACTIONS, canDeleteAccount, today } from '../../data/serviceUtils';
 import { formatMoney } from '../../domain/money';
 import type { Account } from '../../domain/types';
 import { Button, Chip, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useRateServices, useServices } from '../data';
+import { NameSheet } from '../categories/NameSheet';
 import { useAction } from '../shared/useAction';
 import { accountTotals, isLiability, matchesSearch, owedLabel, registerItems } from './balances';
 import { ReconcileSheet } from './ReconcileSheet';
@@ -59,7 +60,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
       <Header
         title={account.name}
         onBack={onBack}
-        onActions={account.closed ? undefined : () => setSheet('actions')}
+        onActions={() => setSheet('actions')}
       />
       <FlatList
         data={visible}
@@ -119,26 +120,38 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
         />
       ) : null}
       {sheet === 'actions' ? (
-        <CloseAccountSheet account={account} balance={totals.balance} onClosed={onBack} onClose={() => setSheet(null)} />
+        <AccountActionsSheet
+          account={account}
+          balance={totals.balance}
+          deletable={canDeleteAccount(ledger.transactions.filter((t) => t.accountId === account.id))}
+          onGone={onBack}
+          onClose={() => setSheet(null)}
+        />
       ) : null}
     </View>
   );
 }
 
-/** Account actions: close, with a confirm step. Only an account at a zero balance can be closed. */
-function CloseAccountSheet({
+/**
+ * Account actions: rename; close (only at a zero balance) or reopen; delete (only an account whose
+ * sole transaction is its starting balance — otherwise it explains to close it instead).
+ */
+function AccountActionsSheet({
   account,
   balance,
-  onClosed,
+  deletable,
+  onGone,
   onClose,
 }: {
   account: Account;
   balance: number;
-  onClosed?: () => void;
+  deletable: boolean;
+  /** After the account was closed or deleted (leaves the register when not embedded). */
+  onGone?: () => void;
   onClose: () => void;
 }) {
   const services = useServices();
-  const [confirming, setConfirming] = useState(false);
+  const [step, setStep] = useState<'menu' | 'close' | 'delete' | 'rename'>('menu');
   const { run, busy, error } = useAction();
   const close = () =>
     run(async () => {
@@ -146,18 +159,63 @@ function CloseAccountSheet({
       if (balance !== 0) throw new Error('Bring the balance to 0 before closing this account.');
       await services.closeAccount(account.id);
       onClose();
-      onClosed?.();
+      onGone?.();
     });
+  const reopen = () =>
+    run(async () => {
+      await services.reopenAccount(account.id);
+      onClose();
+    });
+  const remove = () =>
+    run(async () => {
+      await services.deleteAccount(account.id);
+      onClose();
+      onGone?.();
+    });
+  if (step === 'rename')
+    return (
+      <NameSheet
+        title="Rename account"
+        initial={account.name}
+        onSubmit={async (name) => {
+          await services.updateAccount(account.id, { name });
+        }}
+        onClose={onClose}
+      />
+    );
   return (
     <Sheet visible onClose={onClose}>
-      {!confirming ? (
-        <Button variant="chip" label="Close account" onPress={() => setConfirming(true)} />
-      ) : (
+      {step === 'menu' ? (
+        <View style={styles.menu}>
+          <Button variant="chip" label="Rename account" onPress={() => setStep('rename')} />
+          {account.closed ? (
+            <Button variant="chip" label="Reopen account" disabled={busy} onPress={reopen} />
+          ) : (
+            <Button variant="chip" label="Close account" onPress={() => setStep('close')} />
+          )}
+          <Button variant="chip" label="Delete account" onPress={() => setStep('delete')} />
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </View>
+      ) : step === 'close' ? (
         <View style={styles.confirm}>
           <Text style={styles.confirmTitle}>Close {account.name}?</Text>
           <Text style={styles.confirmBody}>It moves to Closed on the accounts list. Its history is kept.</Text>
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Button variant="dark" label={`Close ${account.name}`} disabled={busy} onPress={close} />
+          <Button variant="ghost" label="Cancel" onPress={onClose} />
+        </View>
+      ) : deletable ? (
+        <View style={styles.confirm}>
+          <Text style={styles.confirmTitle}>Delete {account.name}?</Text>
+          <Text style={styles.confirmBody}>The account and its starting balance are removed.</Text>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <Button variant="dark" label={`Delete ${account.name}`} disabled={busy} onPress={remove} />
+          <Button variant="ghost" label="Cancel" onPress={onClose} />
+        </View>
+      ) : (
+        <View style={styles.confirm}>
+          <Text style={styles.confirmTitle}>Can't delete {account.name}</Text>
+          <Text style={styles.confirmBody}>{ACCOUNT_HAS_TRANSACTIONS}</Text>
           <Button variant="ghost" label="Cancel" onPress={onClose} />
         </View>
       )}
@@ -228,6 +286,7 @@ const styles = StyleSheet.create({
     paddingVertical: theme.space(8),
   },
   confirm: { gap: theme.space(2) },
+  menu: { gap: theme.space(2), alignItems: 'flex-start' },
   confirmTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
   confirmBody: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted, marginBottom: theme.space(2) },
   error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },

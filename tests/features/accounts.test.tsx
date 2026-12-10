@@ -370,4 +370,60 @@ describe('register', () => {
     await waitFor(async () => expect((await repo.get<Account>('accounts', ids.cash))!.closed).toBe(true));
     expect(mockNavigate).toHaveBeenCalledWith('/accounts');
   });
+
+  test('I8: rename an account from its actions', async () => {
+    const ids: Record<string, string> = {};
+    const { repo } = await mount(
+      async (s) => {
+        ids.cash = (await s.createAccount({ name: 'Csah', type: 'cash', currency: 'IQD', startingBalance: 1_000 })).id;
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Account actions' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Rename account' }));
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Cash');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(async () => expect((await repo.get<Account>('accounts', ids.cash))!.name).toBe('Cash'));
+    expect(await screen.findByRole('header', { name: 'Cash' })).toBeTruthy();
+  });
+
+  test('I8: a closed account can be reopened', async () => {
+    const ids: Record<string, string> = {};
+    const { repo } = await mount(
+      async (s) => {
+        ids.old = (await s.createAccount({ name: 'Old', type: 'cash', currency: 'IQD', startingBalance: 0 })).id;
+        await s.closeAccount(ids.old);
+      },
+      () => <RegisterScreen id={ids.old} />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Account actions' }));
+    expect(screen.queryByRole('button', { name: 'Close account' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Reopen account' }));
+    await waitFor(async () => expect((await repo.get<Account>('accounts', ids.old))!.closed).toBe(false));
+  });
+
+  test('I8: delete only an account with nothing but its starting balance; otherwise "Close it instead"', async () => {
+    const ids: Record<string, string> = {};
+    const { repo, services } = await mount(
+      async (s) => {
+        ids.cash = (await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 1_000 })).id;
+        await s.addTransaction({ accountId: ids.cash, date: today(), amount: -500 });
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Account actions' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete account' }));
+    expect(await screen.findByText('This account has transactions. Close it instead.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Delete Cash' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    const spent = (await txs(repo, ids.cash)).find((t) => t.amount === -500)!;
+    await act(() => services.deleteTransaction(spent.id));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Account actions' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete account' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Delete Cash' }));
+    await waitFor(async () => expect(await repo.get('accounts', ids.cash)).toBeNull());
+    expect(await txs(repo, ids.cash)).toEqual([]);
+    expect(mockNavigate).toHaveBeenCalledWith('/accounts');
+  });
 });

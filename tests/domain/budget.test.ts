@@ -222,3 +222,19 @@ describe('liability (I owe) accounts are off-budget', () => {
     expect(v.readyToAssign).toBe(48000);
   });
 });
+
+test('lifetimeActivity sums a category over every month (Money owed: lent − repaid)', () => {
+  const acct = { id: 'a', budgetId: 'b', updatedAt: '', deleted: false, name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
+  const cat = { id: 'karwan', budgetId: 'b', updatedAt: '', deleted: false, groupId: 'g', name: 'Lent to Karwan', sort: 0, hidden: false, icon: null, color: null, systemKey: null, target: null };
+  const tx = (id: string, date: string, amount: number) => ({
+    id, budgetId: 'b', updatedAt: '', deleted: false, accountId: 'a', date, time: null, amount, amountIqd: amount, rateMilli: 1000,
+    payeeId: null, categoryId: 'karwan', name: null, kind: 'normal', transferPeerId: null, transferAccountId: null,
+    cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null,
+  });
+  const input = {
+    accounts: [acct], categories: [cat], subtransactions: [], assignments: [],
+    transactions: [tx('t1', '2026-11-03', -100_000), tx('t2', '2026-12-05', 40_000)],
+  } as any;
+  expect(computeBudget(input, '2026-12').lifetimeActivity).toEqual({ karwan: -60_000 });
+  expect(computeBudget(input, '2026-11').lifetimeActivity).toEqual({ karwan: -60_000 });
+});

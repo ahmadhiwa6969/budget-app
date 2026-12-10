@@ -17,6 +17,8 @@ export type MonthView = {
   needsCategory: number;
   overspentLastMonth: number;
   rows: Record<string, CategoryMonth>;
+  /** Σ activity per row category over every month (e.g. what a "Money owed" person still owes: −this). */
+  lifetimeActivity?: Record<string, number>;
 };
 
 const monthOf = (date: string) => date.slice(0, 7);
@@ -125,7 +127,11 @@ export function computeBudget(input: BudgetInput, month: string): MonthView {
   const rows: Record<string, CategoryMonth> = {};
   for (const id of rowCats) rows[id] = { assigned: 0, activity: 0, available: 0, carried: 0 };
 
-  const result: MonthView = { month, readyToAssign: 0, needsCategory: 0, overspentLastMonth: 0, rows };
+  const lifetimeActivity: Record<string, number> = {};
+  for (const inner of activity.values())
+    for (const [c, v] of inner) lifetimeActivity[c] = (lifetimeActivity[c] ?? 0) + v;
+
+  const result: MonthView = { month, readyToAssign: 0, needsCategory: 0, overspentLastMonth: 0, rows, lifetimeActivity };
   const earliest = first.m;
   if (earliest === null || month < earliest) return result;
 

@@ -7,6 +7,7 @@ import { autoAssign, type AutoAssignStrategy } from '../../domain/autoAssign';
 import { computeBudgetRow } from './rows';
 import type { MonthView } from '../../domain/budget';
 import { formatMoney } from '../../domain/money';
+import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import { totalNeeded } from '../../domain/targets';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Chip, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
@@ -60,11 +61,16 @@ export function PlanScreen() {
 
   const flat = useMemo(() => (ordered ?? []).flatMap((g) => g.cats), [ordered]);
 
+  // "Money owed" people: lending is spending from cash and repayments are inflows to the same
+  // category, so what they still owe is −Σ that category's activity over all months.
+  const owedGroup = useMemo(() => groups?.find((g) => g.name === MONEY_OWED_GROUP)?.id ?? null, [groups]);
+
   const rows = useMemo(() => {
     const map = new Map<string, PlanRow>();
     if (!view) return map;
     for (const c of flat) {
       const r = computeBudgetRow(view, c, month);
+      const owed = c.groupId === owedGroup ? -(view.lifetimeActivity?.[c.id] ?? 0) : null;
       map.set(c.id, {
         id: c.id,
         name: c.name,
@@ -72,22 +78,23 @@ export function PlanScreen() {
         needed: r.needed,
         progress: r.progress,
         subtitle: c.target ? targetLabel(c.target) : null,
+        owed,
       });
     }
     return map;
-  }, [view, flat, month]);
+  }, [view, flat, month, owedGroup]);
 
   if (!ordered) return <View style={styles.root} />;
 
   const all = [...rows.values()];
   const loaded = view !== null;
-  const counts = {
-    under: all.filter((r) => pillStatus(r.available, r.needed) === 'under').length,
-    over: all.filter((r) => r.available < 0).length,
-  };
+  // Money owed rows are never underfunded or overspent: lending is not overspending.
+  const isUnder = (r: PlanRow) => r.owed === null && pillStatus(r.available, r.needed) === 'under';
+  const isOver = (r: PlanRow) => r.owed === null && r.available < 0;
+  const counts = { under: all.filter(isUnder).length, over: all.filter(isOver).length };
   const needle = query.trim().toLowerCase();
   const keep = (r: PlanRow) =>
-    (filter === 'all' || (filter === 'under' ? pillStatus(r.available, r.needed) === 'under' : r.available < 0)) &&
+    (filter === 'all' || (filter === 'under' ? isUnder(r) : isOver(r))) &&
     (needle === '' || r.name.toLowerCase().includes(needle));
   const sections: Section[] = [];
   for (const { group, cats } of ordered) {

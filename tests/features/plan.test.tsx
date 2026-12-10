@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { Repository } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
-import type { Assignment, Category } from '../../src/domain/types';
+import type { Account, Assignment, Category, CategoryGroup } from '../../src/domain/types';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
 import { SessionProvider } from '../../src/features/session';
 import { PlanScreen } from '../../src/features/plan/PlanScreen';
@@ -240,5 +240,33 @@ describe('plan screen', () => {
     expect(texts.indexOf('Needs a category')).toBeGreaterThanOrEqual(0);
     expect(texts.indexOf('Needs a category')).toBeLessThan(texts.indexOf('Ready to Assign'));
     expect(texts.indexOf('Needs a category')).toBeLessThan(texts.indexOf('All'));
+  });
+
+  test('I9: Money owed rows show "owes you X" (lent − repaid, all months), never overspent', async () => {
+    const { services, repo } = await mount();
+    const lastMonthDate = (() => {
+      const d = new Date();
+      d.setDate(1);
+      d.setMonth(d.getMonth() - 1);
+      return today(d);
+    })();
+    await act(async () => {
+      const owed = (await repo.list<CategoryGroup>('category_groups')).find((g) => g.name === 'Money owed')!;
+      const karwan = await services.createCategory({ groupId: owed.id, name: 'Lent to Karwan' });
+      const sara = await services.createCategory({ groupId: owed.id, name: 'Lent to Sara' });
+      const [cash] = await repo.list<Account>('accounts');
+      await services.addTransaction({ accountId: cash.id, date: lastMonthDate, amount: -100_000, categoryId: karwan.id });
+      await services.addTransaction({ accountId: cash.id, date: today(), amount: 40_000, categoryId: karwan.id });
+      await services.addTransaction({ accountId: cash.id, date: today(), amount: -5_000, categoryId: sara.id });
+      await services.addTransaction({ accountId: cash.id, date: today(), amount: 5_000, categoryId: sara.id });
+    });
+    const karwanRow = await screen.findByRole('button', { name: 'Lent to Karwan, owes you 60,000' });
+    expect(within(karwanRow).getByText('owes you 60,000')).toBeTruthy();
+    expect(within(karwanRow).getByText('owes you 60,000')).toHaveStyle({ color: '#3A404A' }); // neutral ink-2
+    expect(within(screen.getByRole('button', { name: 'Lent to Sara, settled' })).getByText('settled')).toBeTruthy();
+    // Only Fuel counts as overspent; the lending month never does.
+    await fireEvent.press(screen.getByRole('button', { name: 'Overspent 1' }));
+    expect(screen.queryByRole('button', { name: /Lent to Karwan/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Fuel/ })).toBeTruthy();
   });
 });
