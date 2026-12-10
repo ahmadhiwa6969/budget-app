@@ -41,6 +41,7 @@ export function OnboardingFlow({ fetchFn }: { fetchFn?: typeof fetch }) {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const alive = useRef(true);
+  const running = useRef(false);
 
   const onData = useCallback((d: OnboardingData | null) => {
     dataRef.current = d;
@@ -73,6 +74,8 @@ export function OnboardingFlow({ fetchFn }: { fetchFn?: typeof fetch }) {
   }, []);
 
   const finish = async () => {
+    if (running.current) return; // a second tap before the button disables
+    running.current = true;
     setBusy(true);
     setError(null);
     setOnboardingInProgress(true);
@@ -87,6 +90,7 @@ export function OnboardingFlow({ fetchFn }: { fetchFn?: typeof fetch }) {
     } catch (e) {
       if (alive.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
+      running.current = false;
       if (alive.current) setBusy(false);
     }
   };

@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, View } from 'react-native';
 
 import { getSetting } from '../src/data/sqliteRepository';
-import { DataProvider, useBudgetSeeded } from '../src/features/data';
+import { DataProvider, useBudgetSeeded, useInitialSync } from '../src/features/data';
 import { useOnboardingInProgress } from '../src/features/onboarding/progress';
 import {
   BUDGET_UNREACHABLE,
@@ -80,6 +80,7 @@ function ReadyShell() {
   const { native, db } = useSessionInternals();
   const read = useCallback((key: string) => getSetting(db!, key), [db]);
   // Device build only: never on web, which has no device DB.
+  const initial = useInitialSync();
   const lock = useAppLock(native && db ? read : null);
 
   let cover: React.ReactNode = null;
@@ -105,6 +106,15 @@ function ReadyShell() {
       />
     );
   else if (session.user && session.budgetUnknown) cover = <BudgetUnreachable retry={session.retryBudget} />;
+  else if (initial.state === 'downloading') cover = <StatusScreen title="Downloading your budget…" />;
+  else if (initial.state === 'failed')
+    cover = (
+      <StatusScreen
+        title={BUDGET_UNREACHABLE}
+        body="Check your connection and try again."
+        actions={[{ label: 'Retry', onPress: initial.retry }]}
+      />
+    );
 
   return (
     <>

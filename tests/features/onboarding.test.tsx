@@ -203,6 +203,66 @@ jest.mock('expo-router', () => ({
 }));
 
 describe('onboarding flow', () => {
+  /** Renders the flow and advances to the accounts step. */
+  async function openAccounts() {
+    const deviceDb = testDeviceDb();
+    await render(
+      <SessionProvider client={null} deviceDb={deviceDb}>
+        <DataProvider>
+          <OnboardingFlow fetchFn={liveFetch(1310)} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    const next = async (label = 'Continue') => await fireEvent.press(await screen.findByRole('button', { name: label }));
+    await next();
+    await fireEvent.changeText(await screen.findByLabelText('Budget name'), 'Our home');
+    await next();
+    await screen.findByText('Qi Card');
+    return { deviceDb, next };
+  }
+  const offExcept = async (keep: string) => {
+    for (const n of ['Qi Card', 'FIB', 'FastPay', 'Cash · wallet', 'Cash · home', 'USD cash'])
+      if (n !== keep) await fireEvent(screen.getByLabelText(`Use ${n}`), 'valueChange', false);
+  };
+  const dbRepo = async (deviceDb: ReturnType<typeof testDeviceDb>) =>
+    createSqliteRepository(deviceDb.opened[0], (await getSetting(deviceDb.opened[0], 'budget.id'))!);
+
+  test('two quick taps on Finish create one budget, one seed and one set of accounts', async () => {
+    const { deviceDb, next } = await openAccounts();
+    await offExcept('Qi Card');
+    await next();
+    await next(); // categories
+    await screen.findByText('Live rate');
+    const finish = await screen.findByRole('button', { name: 'Finish' });
+    // Both taps land before React re-renders the button as disabled.
+    expect(finish.props.onClick).toBeInstanceOf(Function);
+    await act(async () => {
+      finish.props.onClick();
+      finish.props.onClick();
+    });
+    expect(await screen.findByText("You're all set", {}, { timeout: 5000 })).toBeTruthy();
+    const repo = await dbRepo(deviceDb);
+    expect(await repo.list<Budget>('budgets')).toHaveLength(1);
+    expect(await repo.list<Category>('categories', { systemKey: 'rta' })).toHaveLength(1);
+    expect(await repo.list<Account>('accounts')).toHaveLength(1);
+  });
+
+  test('entering USD 100.50 stores 10050 minor units', async () => {
+    const { deviceDb, next } = await openAccounts();
+    await fireEvent.press(screen.getByText('USD cash'));
+    for (const k of ['1', '0', '0', '.', '5', '0']) await fireEvent.press((await screen.findAllByText(k)).at(-1)!); // the sheet renders last
+    await fireEvent.press(screen.getByRole('button', { name: 'Save account' }));
+    expect(await screen.findByText('$100.50')).toBeTruthy();
+    await offExcept('USD cash');
+    await next();
+    await next();
+    await screen.findByText('Live rate');
+    await next('Finish');
+    expect(await screen.findByText("You're all set", {}, { timeout: 5000 })).toBeTruthy();
+    const [t] = await (await dbRepo(deviceDb)).list<Transaction>('transactions', { kind: 'adjustment' });
+    expect(t).toMatchObject({ amount: 10_050, rateMilli: 1_310_000 });
+  });
+
   test('walks the six steps and creates the budget locally', async () => {
     const errors = jest.spyOn(console, 'error');
     const deviceDb = testDeviceDb();

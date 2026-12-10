@@ -25,6 +25,8 @@ export const NOT_CONFIGURED = "Cloud sign-in isn't configured yet.";
 export const BUDGET_UNREACHABLE = "Can't reach the server to load your budget.";
 const LOCAL_USER: SessionUser = { id: 'local', email: null };
 const KEY_BUDGET = 'budget.id';
+/** '1' while a budget found through budget_members has not been downloaded by a first sync yet. */
+export const KEY_DISCOVERED = 'budget.discovered';
 const KEY_USER = 'auth.userId';
 const KEY_EMAIL = 'auth.email';
 
@@ -188,7 +190,10 @@ export function SessionProvider({
       const { data, error } = await client.from('budget_members').select('budget_id').limit(1);
       if (error) throw new Error(error.message);
       const id: string | null = (data as { budget_id: string }[] | null)?.[0]?.budget_id ?? null;
-      if (id && d) await setSetting(d, KEY_BUDGET, id);
+      if (id && d) {
+        await setSetting(d, KEY_BUDGET, id);
+        await setSetting(d, KEY_DISCOVERED, '1');
+      }
       return id;
     }
 

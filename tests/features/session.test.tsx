@@ -49,6 +49,12 @@ const seededBudget = (budgetId: string) => async (db: any) => {
     groupId: 'g', name: 'Inflow: Ready to Assign', sort: 0, hidden: true, icon: null, color: null, systemKey: 'rta', target: null,
   });
 };
+/** A first sync that pulls the (already seeded) remote budget into the empty device DB. */
+const pullBudget = (budgetId: string) =>
+  jest.fn(async () => {
+    await seededBudget(budgetId)(mockDriver.opened[0]);
+    return { status: 'idle' as const, pushed: 0, pulled: 1 };
+  });
 const OLD_ACCOUNT = { 'budget.id': 'b-old', 'auth.userId': 'u1', 'auth.email': 'old@example.com' };
 const CONFLICT_TEXT = "This phone has changes from old@example.com that haven't synced.";
 
@@ -93,7 +99,8 @@ describe('routing', () => {
 
   test('a discovered budget membership is stored and routes to the tabs', async () => {
     mockClient = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }] });
-    mockDriver = testDeviceDb({}, seededBudget('b-remote'));
+    mockDriver = testDeviceDb();
+    mockEngine.syncNow = pullBudget('b-remote');
     await renderRouter(routes(), { initialUrl: '/' });
     await waitFor(() => expect(screen).toHavePathname('/plan'));
     expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBe('b-remote');
@@ -103,7 +110,8 @@ describe('routing', () => {
   test('a failed budget lookup shows the retry screen, not onboarding, until the server answers', async () => {
     const opts = { user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }], lookupError: true };
     mockClient = fakeSupabase(opts);
-    mockDriver = testDeviceDb({}, seededBudget('b-remote'));
+    mockDriver = testDeviceDb();
+    mockEngine.syncNow = pullBudget('b-remote');
     await renderRouter(routes(), { initialUrl: '/' });
     expect(await screen.findByText("Can't reach the server to load your budget.")).toBeTruthy();
     expect(screen).not.toHavePathname('/onboarding');
@@ -311,5 +319,52 @@ describe('routing: unseeded budget', () => {
     await waitFor(() => expect(screen).toHavePathname('/onboarding'));
     await fireEvent.press(await screen.findByLabelText('Continue'));
     expect(await screen.findByDisplayValue('Half done')).toBeTruthy();
+  });
+});
+
+describe('routing: remote budget on a new device', () => {
+  const member = { user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }] };
+
+  test('waits for the first sync instead of onboarding, then routes to Plan once the budget is pulled', async () => {
+    mockClient = fakeSupabase(member);
+    mockDriver = testDeviceDb();
+    let finish!: () => void;
+    mockEngine.syncNow = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = async () => {
+            await seededBudget('b-remote')(mockDriver.opened[0]);
+            resolve({ status: 'idle', pushed: 0, pulled: 1 });
+          };
+        }),
+    );
+    await renderRouter(routes(), { initialUrl: '/' });
+    expect(await screen.findByText('Downloading your budget…')).toBeTruthy();
+    expect(screen).not.toHavePathname('/onboarding');
+    await act(async () => finish());
+    await waitFor(() => expect(screen).toHavePathname('/plan'));
+    expect(screen.queryByText('Downloading your budget…')).toBeNull();
+    expect(await getSetting(mockDriver.opened[0], 'budget.discovered')).toBe('0');
+  });
+
+  test('an offline first sync shows the retry screen; retry syncs again', async () => {
+    mockClient = fakeSupabase(member);
+    mockDriver = testDeviceDb();
+    mockEngine.syncNow = jest
+      .fn()
+      .mockResolvedValueOnce({ status: 'offline', pushed: 0, pulled: 0 })
+      .mockImplementation(pullBudget('b-remote'));
+    await renderRouter(routes(), { initialUrl: '/' });
+    expect(await screen.findByText("Can't reach the server to load your budget.")).toBeTruthy();
+    expect(screen).not.toHavePathname('/onboarding');
+    await fireEvent.press(screen.getByLabelText('Retry'));
+    await waitFor(() => expect(screen).toHavePathname('/plan'));
+  });
+
+  test('a remote budget that really is unseeded goes to onboarding after the sync', async () => {
+    mockClient = fakeSupabase(member);
+    mockDriver = testDeviceDb();
+    await renderRouter(routes(), { initialUrl: '/' });
+    await waitFor(() => expect(screen).toHavePathname('/onboarding'));
   });
 });

@@ -12,7 +12,7 @@ import { computeBudget, type MonthView } from '../domain/budget';
 import { effectiveRate } from '../domain/rates';
 import type { Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
-import { useSession, useSessionInternals } from './session';
+import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
 
 export type RepoFactory = (ctx: { budgetId: string; db: Db | null; client: SupabaseClient | null }) => Repository;
 
@@ -26,6 +26,13 @@ export const defaultRepoFactory: RepoFactory = ({ budgetId, db, client }) => {
 type RateServices = ReturnType<typeof createRateServices>;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
+
+/**
+ * First download of a budget this device found remotely. 'checking' until we know whether one is
+ * needed; 'done' means the budget's data may be read (also the value everywhere sync is not used).
+ */
+export type InitialSync = 'checking' | 'downloading' | 'failed' | 'done';
+const InitialSyncCtx = createContext<{ state: InitialSync; retry(): void }>({ state: 'done', retry: () => {} });
 
 const IDLE_SYNC: SyncState = { enabled: false, status: 'idle', lastSyncedAt: null, syncNow: async () => undefined };
 
@@ -115,8 +122,11 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
 
   // Sync: device build only, when signed in to Supabase with a budget.
   const [sync, setSync] = useState<SyncState>(IDLE_SYNC);
+  const [initial, setInitial] = useState<{ repo: Repository; state: InitialSync } | null>(null);
+  const initialRetry = useRef<() => void>(() => {});
   useEffect(() => {
     if (!repo || !native || !db || !client || !budgetId) return;
+    let alive = true;
     const engine = createSyncEngine({ db, repo, remote: supabaseRemote(client, budgetId), budgetId, appState: AppState });
     const syncNow = () => engine.syncNow();
     const unbind = bindSync({
@@ -131,13 +141,37 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       setSync({ enabled: true, status, lastSyncedAt: engine.lastSyncedAt, syncNow }),
     );
     engine.start();
+
+    // A budget found through budget_members is empty here until the first sync has pulled it:
+    // hold the app (and the onboarding guard) until then.
+    const download = async () => {
+      setInitial({ repo, state: 'downloading' });
+      const r = await engine.syncNow().catch(() => null);
+      if (!alive) return;
+      if (r?.status === 'idle') {
+        await setSetting(db, KEY_DISCOVERED, '0');
+        if (alive) setInitial({ repo, state: 'done' });
+      } else setInitial({ repo, state: 'failed' });
+    };
+    initialRetry.current = () => void download();
+    getSetting(db, KEY_DISCOVERED).then(
+      (v) => alive && (v === '1' ? void download() : setInitial({ repo, state: 'done' })),
+      () => alive && setInitial({ repo, state: 'done' }),
+    );
     return () => {
+      alive = false;
       unsub();
       unbind();
       engine.stop();
       setSync(IDLE_SYNC);
     };
   }, [repo, native, db, client, budgetId, bindSync]);
+
+  const initialSync = useMemo(() => {
+    const needs = !!repo && native && !!db && !!client;
+    const state: InitialSync = !needs ? 'done' : initial?.repo === repo ? initial.state : 'checking';
+    return { state, retry: () => initialRetry.current() };
+  }, [repo, native, db, client, initial]);
 
   const tipStore = useMemo(() => (db ? settingsTipStore(db) : webTipStore), [db]);
 
@@ -151,7 +185,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     <DataCtx.Provider value={status.ready ? loaded : null}>
       <StatusCtx.Provider value={status}>
         <SyncCtx.Provider value={sync}>
-          <TipStoreProvider store={tipStore}>{children}</TipStoreProvider>
+          <InitialSyncCtx.Provider value={initialSync}>
+            <TipStoreProvider store={tipStore}>{children}</TipStoreProvider>
+          </InitialSyncCtx.Provider>
         </SyncCtx.Provider>
       </StatusCtx.Provider>
     </DataCtx.Provider>
@@ -202,9 +238,14 @@ export function useRateServices(): RateServices {
 
 /**
  * Whether the signed-in budget has been seeded (has its Ready to Assign category); null while that
- * is unknown (no budget yet, loading, or a failed load). Drives the onboarding guard.
+ * is unknown (no budget yet, loading, a failed load, or the first download of a remote budget). Drives the onboarding guard.
  */
+export function useInitialSync() {
+  return useContext(InitialSyncCtx);
+}
+
 export function useBudgetSeeded(): boolean | null {
+  const downloaded = useContext(InitialSyncCtx).state === 'done';
   const repo = useContext(DataCtx)?.repo ?? null;
   const [state, setState] = useState<{ repo: Repository; seeded: boolean } | null>(null);
   useEffect(() => {
@@ -221,8 +262,8 @@ export function useBudgetSeeded(): boolean | null {
       alive = false;
       unsub();
     };
-  }, [repo]);
-  return repo && state?.repo === repo ? state.seeded : null;
+  }, [repo, downloaded]);
+  return downloaded && repo && state?.repo === repo ? state.seeded : null;
 }
 
 export function useSyncStatus(): SyncState {
