@@ -176,6 +176,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     const syncNow = () => engine.syncNow();
     const unbind = bindSync({
       syncNow,
+      start: () => engine.start(),
       async stop() {
         engine.stop();
         // While a run is in flight syncNow() returns it: wait so the DB is not closed under it.

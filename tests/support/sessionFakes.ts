@@ -29,14 +29,21 @@ export function fakeSupabase(
         return { error: null };
       }),
     },
-    from: jest.fn((_table: string) => ({
-      select: () => ({
-        limit: async () =>
-          opts.lookupError
-            ? { data: null, error: { message: 'TypeError: Network request failed' }, status: 0 }
-            : { data: opts.members ?? [], error: null },
-      }),
-    })),
+    from: jest.fn((_table: string) => {
+      const reply = (members: { budget_id: string }[]) => async () =>
+        opts.lookupError
+          ? { data: null, error: { message: 'TypeError: Network request failed' }, status: 0 }
+          : { data: members, error: null };
+      return {
+        select: () => ({
+          // Unordered: whatever order the rows happen to be in (as Postgres would without ORDER BY).
+          limit: reply(opts.members ?? []),
+          order: (col: 'budget_id') => ({
+            limit: reply([...(opts.members ?? [])].sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0))),
+          }),
+        }),
+      };
+    }),
     rpc: jest.fn(async () => ({ data: null, error: null })),
   };
   return client;

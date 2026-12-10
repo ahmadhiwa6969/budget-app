@@ -4,7 +4,8 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
 import type { Account, Category, Transaction } from '../../src/domain/types';
-import { csvField, CSV_HEADER, csvFileName, EXPORT_TABLES, exportJson, exportTransactionsCsv, jsonFileName, plainAmount } from '../../src/platform/export';
+import { Platform } from 'react-native';
+import { csvField, CSV_HEADER, csvFileName, EXPORT_TABLES, exportJson, exportTransactionsCsv, jsonFileName, plainAmount, shareFile } from '../../src/platform/export';
 
 const RATES = { IQD: 1000, USD: 1_310_000 } as Record<string, number>;
 async function setup() {
@@ -95,5 +96,30 @@ describe('exportTransactionsCsv', () => {
     expect(csv).not.toContain('2026-12-07');
     expect(csv).not.toContain('−');
     expect((await repo.list<Account>('accounts')).length).toBe(2);
+  });
+});
+
+describe('web download (M8)', () => {
+  test('the object URL is revoked only after the click has had time to start the download', async () => {
+    jest.useFakeTimers();
+    const restoreOS = jest.replaceProperty(Platform, 'OS', 'web');
+    const order: string[] = [];
+    const anchor = { click: () => order.push('click'), remove: jest.fn(), href: '', download: '' };
+    (global as any).document = { createElement: () => anchor, body: { appendChild: jest.fn() } };
+    const urls = { createObjectURL: jest.fn(() => 'blob:x'), revokeObjectURL: jest.fn(() => order.push('revoke')) };
+    const realURL = global.URL;
+    (global as any).URL = Object.assign(function () {}, urls);
+    try {
+      await shareFile('budget.json', '{}', 'application/json');
+      expect(order).toEqual(['click']);
+      expect(urls.revokeObjectURL).not.toHaveBeenCalled();
+      jest.runAllTimers();
+      expect(urls.revokeObjectURL).toHaveBeenCalledWith('blob:x');
+    } finally {
+      (global as any).URL = realURL;
+      delete (global as any).document;
+      restoreOS.restore();
+      jest.useRealTimers();
+    }
   });
 });

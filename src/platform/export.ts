@@ -163,7 +163,8 @@ export async function shareFile(
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    // Revoking at once can cancel the download in Firefox and Safari: give it time to start.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     return;
   }
   const { File, Paths } = await import("expo-file-system");

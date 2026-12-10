@@ -15,6 +15,8 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'light',
   android: {
     package: 'app.budget.personal',
+    // The cloud is the backup. A restored device DB would come back without the SecureStore keys it needs.
+    allowBackup: false,
     versionCode: 1,
     adaptiveIcon: {
       backgroundColor: '#F6F5F1',

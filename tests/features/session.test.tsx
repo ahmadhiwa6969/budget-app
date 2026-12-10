@@ -109,6 +109,16 @@ describe('routing', () => {
     await waitFor(() => expect(mockEngine.start).toHaveBeenCalled());
   });
 
+  test('M3: with two memberships the oldest budget (lowest uuidv7) is picked, deterministically', async () => {
+    const members = [{ budget_id: '0190000b-0000-7000-8000-000000000000' }, { budget_id: '0190000a-0000-7000-8000-000000000000' }];
+    mockClient = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' }, members });
+    mockDriver = testDeviceDb();
+    mockEngine.syncNow = pullBudget('0190000a-0000-7000-8000-000000000000');
+    await renderRouter(routes(), { initialUrl: '/' });
+    await waitFor(() => expect(screen).toHavePathname('/plan'));
+    expect(await getSetting(mockDriver.opened[0], 'budget.id')).toBe('0190000a-0000-7000-8000-000000000000');
+  });
+
   test('a failed budget lookup shows the retry screen, not onboarding, until the server answers', async () => {
     const opts = { user: { id: 'u1', email: 'me@example.com' }, members: [{ budget_id: 'b-remote' }], lookupError: true };
     mockClient = fakeSupabase(opts);
@@ -202,6 +212,22 @@ describe('session', () => {
     expect(driver.opened).toHaveLength(2); // a fresh db for the next sign-in
     expect(out.session.user).toBeNull();
     expect(out.session.budgetId).toBeNull();
+  });
+
+  test('signOut checks the outbox only after sync has stopped, and restarts sync when it refuses', async () => {
+    const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' } });
+    const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' });
+    const out = await mount(client, driver);
+    await screen.findByText('ready');
+    // An automatic write (rates / revaluation) lands while sync is being stopped for sign-out.
+    mockEngine.stop.mockImplementationOnce(() => {
+      void out.repo!.upsert<Account>('accounts', { name: 'Late', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null });
+    });
+    mockEngine.start.mockClear();
+    await expect(out.session.signOut()).rejects.toBeInstanceOf(UnsyncedChangesError);
+    expect(client.auth.signOut).not.toHaveBeenCalled();
+    expect(driver.destroy).not.toHaveBeenCalled();
+    expect(mockEngine.start).toHaveBeenCalledTimes(1); // still signed in: sync resumes
   });
 
   test('signOut after a clean sync wipes the local db without asking', async () => {

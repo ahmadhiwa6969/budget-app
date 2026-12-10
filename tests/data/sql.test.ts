@@ -221,6 +221,20 @@ describe('supabase migration', () => {
     expect((await account()).name).toBe('Cash');
   });
 
+  test('RLS policies evaluate auth.uid() once per statement: (select auth.uid())', async () => {
+    const res = await db.query<{ policyname: string; qual: string | null; with_check: string | null }>(
+      `select policyname, qual, with_check from pg_policies where schemaname = 'public'`,
+    );
+    expect(res.rows.length).toBeGreaterThan(0);
+    for (const p of res.rows)
+      for (const expr of [p.qual, p.with_check]) {
+        if (!expr) continue;
+        expect(expr).toMatch(/auth\.uid\(\)/);
+        // Every call sits inside a scalar sub-select (an initPlan), never bare per row.
+        expect(expr.replace(/\(\s*SELECT auth\.uid\(\) AS uid\)/gi, '')).not.toMatch(/auth\.uid\(\)/);
+      }
+  });
+
   test('create_budget refuses anonymous callers', async () => {
     await as(null);
     await expect(db.query('select create_budget($1, $2)', [ACC, 'x'])).rejects.toThrow(

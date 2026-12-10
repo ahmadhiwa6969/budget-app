@@ -75,8 +75,8 @@ export type Session = {
   createBudget(name: string): Promise<string>;
 };
 
-/** stop() stops the engine and resolves once any in-flight sync run has finished. */
-type SyncBinding = { syncNow(): Promise<unknown>; stop(): Promise<void> };
+/** stop() stops the engine and resolves once any in-flight sync run has finished; start() resumes it. */
+type SyncBinding = { syncNow(): Promise<unknown>; stop(): Promise<void>; start(): void };
 
 /** Infrastructure for the data layer (src/features/data.tsx); screens use useSession(). */
 export type SessionInternals = {
@@ -197,7 +197,8 @@ export function SessionProvider({
       }
       if (!client) return null;
       // RLS returns only the signed-in user's own membership rows.
-      const { data, error } = await client.from('budget_members').select('budget_id').limit(1);
+      // Ordered, so every device picks the same (oldest: uuidv7 ids sort by creation) budget.
+      const { data, error } = await client.from('budget_members').select('budget_id').order('budget_id').limit(1);
       if (error) throw new Error(error.message);
       const id: string | null = (data as { budget_id: string }[] | null)?.[0]?.budget_id ?? null;
       if (id && d) {
@@ -364,11 +365,18 @@ export function SessionProvider({
       async signOut(opts) {
         if (!client) return; // local-only: nothing to sign out of
         const d = dbRef.current;
-        if (d) {
-          await syncRef.current?.syncNow().catch(() => undefined);
-          if (!opts?.force && (await readOutbox(d, 1)).length > 0) throw new UnsyncedChangesError();
-        }
-        await serial(() => signOutRemote(client));
+        if (d) await syncRef.current?.syncNow().catch(() => undefined);
+        await serial(async () => {
+          if (d) {
+            // Stop sync first, then check: nothing can land in the outbox between the check and the wipe.
+            await syncRef.current?.stop();
+            if (!opts?.force && (await readOutbox(d, 1)).length > 0) {
+              syncRef.current?.start(); // still signed in: keep syncing
+              throw new UnsyncedChangesError();
+            }
+          }
+          await signOutRemote(client);
+        });
         await guarded(async () => {
           adopted.current = null;
           await wipe();

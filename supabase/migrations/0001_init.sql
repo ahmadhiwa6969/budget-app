@@ -215,22 +215,22 @@ begin
     -- No delete policy: deletes are soft (deleted = true), so hard deletes match no rows.
     if t = 'budgets' then
       execute 'create policy budgets_select on public.budgets for select to authenticated
-        using (id in (select budget_id from public.budget_members where user_id = auth.uid()))';
+        using (id in (select budget_id from public.budget_members where user_id = (select auth.uid())))';
       execute 'create policy budgets_insert on public.budgets for insert to authenticated
-        with check (id in (select budget_id from public.budget_members where user_id = auth.uid()))';
+        with check (id in (select budget_id from public.budget_members where user_id = (select auth.uid())))';
       execute 'create policy budgets_update on public.budgets for update to authenticated
-        using (id in (select budget_id from public.budget_members where user_id = auth.uid()))
-        with check (id in (select budget_id from public.budget_members where user_id = auth.uid()))';
+        using (id in (select budget_id from public.budget_members where user_id = (select auth.uid())))
+        with check (id in (select budget_id from public.budget_members where user_id = (select auth.uid())))';
     else
       execute format('create policy %I on public.%I for select to authenticated
-        using (budget_id in (select budget_id from public.budget_members where user_id = auth.uid()))',
+        using (budget_id in (select budget_id from public.budget_members where user_id = (select auth.uid())))',
         t || '_select', t);
       execute format('create policy %I on public.%I for insert to authenticated
-        with check (budget_id in (select budget_id from public.budget_members where user_id = auth.uid()))',
+        with check (budget_id in (select budget_id from public.budget_members where user_id = (select auth.uid())))',
         t || '_insert', t);
       execute format('create policy %I on public.%I for update to authenticated
-        using (budget_id in (select budget_id from public.budget_members where user_id = auth.uid()))
-        with check (budget_id in (select budget_id from public.budget_members where user_id = auth.uid()))',
+        using (budget_id in (select budget_id from public.budget_members where user_id = (select auth.uid())))
+        with check (budget_id in (select budget_id from public.budget_members where user_id = (select auth.uid())))',
         t || '_update', t);
     end if;
     execute format('grant select, insert, update on public.%I to authenticated', t);
@@ -241,7 +241,7 @@ $$;
 -- Members see only their own membership rows; memberships are created only by create_budget.
 alter table public.budget_members enable row level security;
 create policy budget_members_select on public.budget_members for select to authenticated
-  using (user_id = auth.uid());
+  using (user_id = (select auth.uid()));
 grant select on public.budget_members to authenticated;
 
 -- ---------------------------------------------------------------- RPC
