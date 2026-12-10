@@ -1,0 +1,39 @@
+import type { ExpoConfig } from 'expo/config';
+
+// Single source of app config (replaces app.json). No secrets here: the Supabase URL and
+// anon key reach builds only through EXPO_PUBLIC_* environment variables.
+const baseUrl = process.env.EXPO_BASE_URL; // web only, e.g. "/budget-app" for GitHub project pages
+const projectId = process.env.EAS_PROJECT_ID; // filled in at go-live
+
+const config: ExpoConfig = {
+  name: 'Budget',
+  slug: 'budget-app',
+  version: '1.0.0',
+  orientation: 'portrait',
+  icon: './assets/images/icon.png',
+  scheme: 'budgetapp',
+  userInterfaceStyle: 'light',
+  android: {
+    package: 'app.budget.personal',
+    versionCode: 1,
+    adaptiveIcon: {
+      backgroundColor: '#F6F5F1',
+      foregroundImage: './assets/images/android-icon-foreground.png',
+      backgroundImage: './assets/images/android-icon-background.png',
+      monochromeImage: './assets/images/android-icon-monochrome.png',
+    },
+    predictiveBackGestureEnabled: false,
+  },
+  web: { output: 'single', favicon: './assets/images/favicon.png' },
+  plugins: [
+    'expo-router',
+    [
+      'expo-splash-screen',
+      { backgroundColor: '#F6F5F1', image: './assets/images/splash-icon.png', imageWidth: 76 },
+    ],
+  ],
+  experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },
+  ...(projectId ? { extra: { eas: { projectId } } } : {}),
+};
+
+export default config;
