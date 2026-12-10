@@ -27,3 +27,9 @@ test('reconcile ignores revaluation rows', () => {
   const { toReconcile } = reconcile(account, [tx('c', 10000, 'cleared'), rev], 10000, '2026-12-09', 1_310_000, 'rta');
   expect(toReconcile).toEqual(['c']);
 });
+
+test('a liability (I owe) account adjustment has no category', () => {
+  const loan: Account = { ...account, type: 'liability', currency: 'IQD' };
+  const { adjustment } = reconcile(loan, [tx('c', -10000, 'cleared')], -8000, '2026-12-09', 1000, 'rta');
+  expect(adjustment).toMatchObject({ amount: 2000, amountIqd: 2000, categoryId: null, kind: 'adjustment' });
+});

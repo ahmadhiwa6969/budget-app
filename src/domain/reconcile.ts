@@ -2,6 +2,10 @@ import { toIqd } from './money';
 import type { RevaluationRow } from './revaluation';
 import type { Account, Transaction } from './types';
 
+/**
+ * Adjusts the cleared balance to the actual one and lists the cleared rows to lock. The adjustment goes
+ * to Ready to Assign, except on an off-budget "I owe" account, where it has no category (no budget effect).
+ */
 export function reconcile(
   account: Account,
   transactions: Transaction[],
@@ -25,7 +29,7 @@ export function reconcile(
           amountIqd: toIqd(diff, account.currency, rate),
           rateMilli: rate,
           payeeId: null,
-          categoryId: rtaCategoryId,
+          categoryId: account.type === 'liability' ? null : rtaCategoryId,
           name: 'Reconciliation adjustment',
           kind: 'adjustment',
           transferPeerId: null,

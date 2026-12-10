@@ -622,3 +622,88 @@ describe('I owe (liability) accounts', () => {
     expect(balancesIqd).toBe(1_372_000);
   });
 });
+
+describe('quick add support (task 15)', () => {
+  const subsOf = async (repo: any, id: string) =>
+    ((await repo.list('subtransactions', { transactionId: id })) as Subtransaction[]).sort((x, y) => (x.id < y.id ? -1 : 1));
+
+  test('replaceSplits updates the parent amount and replaces the subtransactions atomically', async () => {
+    const { repo, svc, byName } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const s = await svc.addTransaction({
+      accountId: usd.id,
+      date: D,
+      amount: -1000,
+      name: 'Shop',
+      splits: [
+        { categoryId: byName('Groceries'), amount: -600 },
+        { categoryId: byName('Fuel'), amount: -400 },
+      ],
+    });
+    const old = await subsOf(repo, s.id);
+    const u = await svc.replaceSplits(s.id, {
+      amount: -1500,
+      rateMilli: 1_500_000,
+      splits: [
+        { categoryId: byName('Rent'), amount: -1000 },
+        { categoryId: byName('Fuel'), amount: -500 },
+      ],
+    });
+    expect(u).toMatchObject({ id: s.id, kind: 'split', amount: -1500, amountIqd: -22_500, rateMilli: 1_500_000, name: 'Shop', categoryId: null });
+    const subs = await subsOf(repo, s.id);
+    expect(subs.map((x) => [x.categoryId, x.amount, x.amountIqd])).toEqual([
+      [byName('Rent'), -1000, -15_000],
+      [byName('Fuel'), -500, -7_500],
+    ]);
+    for (const o of old) expect(await repo.get('subtransactions', o.id)).toBeNull();
+    // Validation happens before any write: a mismatched sum changes nothing.
+    await expect(
+      svc.replaceSplits(s.id, { amount: -1500, splits: [{ categoryId: byName('Rent'), amount: -1000 }, { categoryId: byName('Fuel'), amount: -1 }] }),
+    ).rejects.toThrow(/must equal/);
+    expect((await subsOf(repo, s.id)).map((x) => x.amount)).toEqual([-1000, -500]);
+    expect((await repo.get<Transaction>('transactions', s.id))!.amount).toBe(-1500);
+  });
+
+  test('replaceSplits turns a normal row into a split; refuses transfers, single rows and reconciled rows unless forced', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const card = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: cash.id, date: D, amount: -9000, categoryId: byName('Fuel') });
+    const splits = [
+      { categoryId: byName('Groceries'), amount: -4000 },
+      { categoryId: byName('Fuel'), amount: -5000 },
+    ];
+    const u = await svc.replaceSplits(t.id, { amount: -9000, splits });
+    expect(u).toMatchObject({ kind: 'split', categoryId: null, amountIqd: -9000, rateMilli: 1000 });
+    expect((await subsOf(repo, t.id)).map((x) => x.amountIqd)).toEqual([-4000, -5000]);
+    await expect(svc.replaceSplits(t.id, { amount: -9000, splits: [splits[0]] .map((x) => ({ ...x, amount: -9000 })) })).rejects.toThrow(/two/);
+    const [f] = await svc.addTransfer({ fromAccountId: cash.id, toAccountId: card.id, amount: 1000, date: D });
+    await expect(svc.replaceSplits(f.id, { amount: -1000, splits })).rejects.toThrow(/transfer/i);
+    await svc.updateTransaction(t.id, { cleared: 'reconciled' });
+    await expect(svc.replaceSplits(t.id, { amount: -9000, splits })).rejects.toThrow(/reconciled/);
+    await expect(svc.replaceSplits(t.id, { amount: -9000, splits, force: true })).resolves.toMatchObject({ amount: -9000 });
+  });
+
+  test('updateTransaction payeeName resolves or creates the payee and learns the category; empty clears it', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const t = await svc.addTransaction({ accountId: cash.id, date: D, amount: -7000, payeeName: 'Kiosk' });
+    const u = await svc.updateTransaction(t.id, { payeeName: ' Bakery ', categoryId: byName('Groceries') });
+    const payees = await repo.list<Payee>('payees');
+    const bakery = payees.find((p) => p.name === 'Bakery')!;
+    expect(bakery.defaultCategoryId).toBe(byName('Groceries'));
+    expect(u.payeeId).toBe(bakery.id);
+    expect((await svc.updateTransaction(t.id, { payeeName: 'kiosk' })).payeeId).toBe(payees.find((p) => p.name === 'Kiosk')!.id);
+    expect((await svc.updateTransaction(t.id, { payeeName: '' })).payeeId).toBeNull();
+  });
+
+  test('reconciling an I owe account adds an uncategorised adjustment (not Ready to Assign)', async () => {
+    const { repo, svc } = await seeded();
+    const loan = await svc.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 });
+    const adj = await svc.reconcileAccount(loan.id, -200_000, D);
+    expect(adj).toMatchObject({ amount: 50_000, kind: 'adjustment', categoryId: null });
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const rta = (await repo.list<Category>('categories', { systemKey: 'rta' }))[0];
+    expect(await svc.reconcileAccount(cash.id, 1000, D)).toMatchObject({ categoryId: rta.id });
+  });
+});

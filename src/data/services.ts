@@ -17,17 +17,26 @@ export type AddTransactionInput = {
   payeeName?: string | null;
   categoryId?: string | null;
   name?: string | null;
-  splits?: { categoryId: string; amount: number; name?: string | null }[];
+  splits?: SplitInput[];
   /** Ignored for IQD accounts (always 1000). */
   rateMilli?: number;
 };
+
+export type SplitInput = { categoryId: string; amount: number; name?: string | null };
 
 export type TransactionPatch = Partial<
   Pick<
     Transaction,
     'date' | 'time' | 'amount' | 'rateMilli' | 'payeeId' | 'categoryId' | 'name' | 'cleared' | 'approved' | 'flag'
   >
-> & { force?: boolean };
+> & {
+  force?: boolean;
+  /** Finds (case-insensitive) or creates the payee, like addTransaction; '' or null clears it. Overrides payeeId. */
+  payeeName?: string | null;
+};
+
+/** New money for a split (or a normal row becoming one): amounts carry the transaction's sign. */
+export type ReplaceSplitsInput = { amount: number; splits: SplitInput[]; rateMilli?: number; force?: boolean };
 
 export type AddTransferInput = {
   fromAccountId: string;
@@ -85,6 +94,30 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     if (c.systemKey === 'fx_rate_change') throw new Error('Rate change cannot be a transfer category');
   }
 
+  /** Split categories must exist and not be inflow buckets; amounts must sum to the parent amount. */
+  async function checkSplits(tx: Repository, splits: SplitInput[], amount: number): Promise<void> {
+    for (const s of splits) {
+      assertInt(s.amount, 'split amount');
+      const c = await must<Category>(tx, 'categories', s.categoryId, 'Category');
+      if (isInflowCategory(c)) throw new Error('Split category cannot be Ready to Assign or Rate change');
+    }
+    const sum = splits.reduce((s, x) => s + x.amount, 0);
+    if (sum !== amount) throw new Error(`Split amounts (${sum}) must equal the amount (${amount})`);
+  }
+
+  async function writeSplits(tx: Repository, t: Transaction, currency: CurrencyCode, splits: SplitInput[]): Promise<void> {
+    const iqds = splitIqd(splits.map((s) => s.amount), currency, t.rateMilli, t.amountIqd);
+    for (let i = 0; i < splits.length; i++) {
+      await tx.upsert<Subtransaction>('subtransactions', {
+        transactionId: t.id,
+        categoryId: splits[i].categoryId,
+        amount: splits[i].amount,
+        amountIqd: iqds[i],
+        name: splits[i].name ?? null,
+      });
+    }
+  }
+
   async function learnPayee(tx: Repository, payeeId: string, categoryId: string): Promise<void> {
     const p = await tx.get<Payee>('payees', payeeId);
     if (p && p.defaultCategoryId !== categoryId)
@@ -105,15 +138,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         const amountIqd = toIqd(input.amount, account.currency, rateMilli);
         const splits = input.splits && input.splits.length > 0 ? input.splits : null;
         const categoryId = splits ? null : (input.categoryId ?? null);
-        if (splits) {
-          for (const s of splits) {
-            assertInt(s.amount, 'split amount');
-            const c = await must<Category>(tx, 'categories', s.categoryId, 'Category');
-            if (isInflowCategory(c)) throw new Error('Split category cannot be Ready to Assign or Rate change');
-          }
-          const sum = splits.reduce((s, x) => s + x.amount, 0);
-          if (sum !== input.amount) throw new Error(`Split amounts (${sum}) must equal the amount (${input.amount})`);
-        }
+        if (splits) await checkSplits(tx, splits, input.amount);
         const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, categoryId) : null;
         const t = await tx.upsert<Transaction>('transactions', {
           accountId: account.id,
@@ -133,18 +158,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           categorySource: 'manual',
           flag: null,
         });
-        if (splits) {
-          const iqds = splitIqd(splits.map((s) => s.amount), account.currency, rateMilli, amountIqd);
-          for (let i = 0; i < splits.length; i++) {
-            await tx.upsert<Subtransaction>('subtransactions', {
-              transactionId: t.id,
-              categoryId: splits[i].categoryId,
-              amount: splits[i].amount,
-              amountIqd: iqds[i],
-              name: splits[i].name ?? null,
-            });
-          }
-        }
+        if (splits) await writeSplits(tx, t, account.currency, splits);
         return t;
       });
     },
@@ -155,7 +169,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
      * edits; use updateTransfer for the rest.
      */
     async updateTransaction(id: string, patch: TransactionPatch): Promise<Transaction> {
-      const { force, ...changes } = patch;
+      const { force, payeeName, ...changes } = patch;
       if (changes.date !== undefined) assertDate(changes.date);
       if (changes.amount !== undefined) assertInt(changes.amount, 'amount');
       if (changes.rateMilli !== undefined) assertRate(changes.rateMilli);
@@ -176,6 +190,10 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
             throw new Error('Cannot set a category on a split transaction; edit its splits');
         }
         const next = { ...editable(t), ...changes };
+        if (payeeName !== undefined) {
+          const category = changes.categoryId !== undefined ? changes.categoryId : t.categoryId;
+          next.payeeId = payeeName?.trim() ? (await resolvePayee(tx, payeeName, category)).id : null;
+        }
         if (changes.amount !== undefined || changes.rateMilli !== undefined)
           next.amountIqd = toIqd(next.amount, account.currency, next.rateMilli);
         if (t.kind === 'split' && changes.rateMilli !== undefined) {
@@ -191,6 +209,37 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           if (changes.categoryId && next.payeeId) await learnPayee(tx, next.payeeId, changes.categoryId);
         }
         return tx.upsert<Transaction>('transactions', next);
+      });
+    },
+
+    /**
+     * Sets a split's (or a normal row's, which becomes a split) amount, rate and splits in one write:
+     * the old subtransactions are soft-deleted and the new ones inserted. Needs at least two splits.
+     */
+    async replaceSplits(id: string, input: ReplaceSplitsInput): Promise<Transaction> {
+      assertInt(input.amount, 'amount');
+      if (input.rateMilli !== undefined) assertRate(input.rateMilli);
+      if (input.splits.length < 2) throw new Error('A split needs at least two parts');
+      return repo.transaction(async (tx) => {
+        const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
+        if (t.kind !== 'split' && t.kind !== 'normal') throw new Error(`Cannot split a ${t.kind} transaction`);
+        if (t.cleared === 'reconciled' && !input.force) throw new Error('Transaction is reconciled; pass force: true to edit');
+        const account = await must<Account>(tx, 'accounts', t.accountId, 'Account');
+        await checkSplits(tx, input.splits, input.amount);
+        const rateMilli = account.currency === 'IQD' ? 1000 : (input.rateMilli ?? t.rateMilli);
+        const parent = await tx.upsert<Transaction>('transactions', {
+          ...editable(t),
+          kind: 'split',
+          categoryId: null,
+          categorySource: 'manual',
+          amount: input.amount,
+          rateMilli,
+          amountIqd: toIqd(input.amount, account.currency, rateMilli),
+        });
+        for (const old of await tx.list<Subtransaction>('subtransactions', { transactionId: t.id }))
+          await tx.softDelete('subtransactions', old.id);
+        await writeSplits(tx, parent, account.currency, input.splits);
+        return parent;
       });
     },
 
