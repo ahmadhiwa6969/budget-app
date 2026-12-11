@@ -152,6 +152,22 @@ describe('security screen', () => {
     expect(screen.getByRole('button', { name: 'Immediately' }).props.accessibilityState.selected).toBe(true);
   });
 
+  test('"Show amounts on widgets" is on by default and stores 0/1 under widgets.showAmounts', async () => {
+    const { db } = await mount(async () => undefined, () => <SecurityScreen />);
+    const toggle = await screen.findByLabelText('Show amounts on widgets');
+    expect(toggle.props.value).toBe(true);
+    await fireEvent(toggle, 'valueChange', false);
+    await waitFor(async () => expect(await getSetting(db(), 'widgets.showAmounts')).toBe('0'));
+    expect(screen.getByLabelText('Show amounts on widgets').props.value).toBe(false);
+    await fireEvent(screen.getByLabelText('Show amounts on widgets'), 'valueChange', true);
+    await waitFor(async () => expect(await getSetting(db(), 'widgets.showAmounts')).toBe('1'));
+  });
+
+  test('shows a stored widget amounts setting', async () => {
+    await mount(async () => undefined, () => <SecurityScreen />, { 'budget.id': 'b1', 'widgets.showAmounts': '0' });
+    expect((await screen.findByLabelText('Show amounts on widgets')).props.value).toBe(false);
+  });
+
   test('shows stored values', async () => {
     await mount(async () => undefined, () => <SecurityScreen />, {
       'budget.id': 'b1', 'lock.enabled': 'false', 'lock.timeoutSec': '300',

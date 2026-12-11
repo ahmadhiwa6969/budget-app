@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Platform, ScrollView, Switch, Text, View } from "react-native";
 import { getSetting, setSetting } from "../../data/sqliteRepository";
 import { LOCK_ENABLED_KEY, LOCK_TIMEOUT_KEY } from "../../platform/appLock";
+import { KEY_WIDGET_AMOUNTS } from "../widgets/types";
 import { Chip } from "../../ui/components";
 import { theme } from "../../ui/theme";
 import { ScreenHeader } from "../categories/ScreenHeader";
@@ -21,6 +22,7 @@ export function SecurityScreen() {
   const router = useRouter();
   const { db } = useSessionInternals();
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [widgetAmounts, setWidgetAmounts] = useState(true); // absent = on
   const [timeoutSec, setTimeoutSec] = useState(DEFAULT_TIMEOUT_SEC);
   const [error, setError] = useState<string | null>(null);
   const available = Platform.OS !== "web" && !!db;
@@ -33,7 +35,9 @@ export function SecurityScreen() {
       const t = Number(
         (await getSetting(db, LOCK_TIMEOUT_KEY)) ?? DEFAULT_TIMEOUT_SEC,
       );
+      const w = await getSetting(db, KEY_WIDGET_AMOUNTS);
       if (!alive) return;
+      setWidgetAmounts(w !== "0");
       setEnabled((e ?? "true") === "true");
       if (Number.isFinite(t) && TIMEOUTS.some((o) => o.sec === t))
         setTimeoutSec(t);
@@ -102,6 +106,30 @@ export function SecurityScreen() {
                   />
                 ))}
               </View>
+            </View>
+            <View
+              style={[
+                screen.card,
+                screen.row,
+                { justifyContent: "space-between", flexWrap: "nowrap" },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={screen.title}>Show amounts on widgets</Text>
+                <Text style={screen.muted}>
+                  Show balances and Ready to Assign on your home screen.
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel="Show amounts on widgets"
+                value={widgetAmounts}
+                trackColor={{ true: theme.color.accent }}
+                onValueChange={(v) =>
+                  void save(KEY_WIDGET_AMOUNTS, v ? "1" : "0", () =>
+                    setWidgetAmounts(v),
+                  )
+                }
+              />
             </View>
             {error ? <Text style={screen.error}>{error}</Text> : null}
           </>
