@@ -4,6 +4,8 @@ import { toIqd } from './money';
 import type { Account, Transaction } from './types';
 
 export type TransferInput = {
+  /** Id of the from-side row; generated when omitted. */
+  id?: string;
   from: Account;
   to: Account;
   /** Minor units, from-account currency, > 0. */
@@ -93,7 +95,7 @@ export function buildTransfer(input: TransferInput): Transaction[] {
     categorySource: 'manual' as const,
     flag: null,
   };
-  const fromId = uuidv7();
+  const fromId = input.id ?? uuidv7();
   const toId = uuidv7();
   const rows: Transaction[] = [
     { ...common, id: fromId, accountId: from.id, amount: -amount, amountIqd: -iqd, rateMilli: fromRate, kind: 'transfer', transferPeerId: toId, transferAccountId: to.id, categoryId: from.type === 'liability' ? null : categoryId },

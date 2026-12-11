@@ -871,3 +871,22 @@ describe('final review fixes', () => {
     expect(after.plan).toBe(after.value);
   });
 });
+
+describe('caller-supplied ids', () => {
+  test('addTransaction with id uses it as the row id', async () => {
+    const { repo, svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const t = await svc.addTransaction({ id: 'tx-fixed', accountId: a.id, date: D, amount: -500 });
+    expect(t.id).toBe('tx-fixed');
+    expect(await repo.get<Transaction>('transactions', 'tx-fixed')).toMatchObject({ amount: -500 });
+  });
+
+  test('addTransfer with id uses it for the from-side row', async () => {
+    const { svc } = await seeded();
+    const a = await svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const b = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const [from, to] = await svc.addTransfer({ id: 'tr-fixed', fromAccountId: a.id, toAccountId: b.id, amount: 1000, date: D });
+    expect(from).toMatchObject({ id: 'tr-fixed', accountId: a.id, amount: -1000, transferPeerId: to.id });
+    expect(to.id).not.toBe('tr-fixed');
+  });
+});

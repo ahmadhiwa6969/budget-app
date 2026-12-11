@@ -10,6 +10,8 @@ import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
 
 export type AddTransactionInput = {
+  /** Caller-chosen row id (e.g. a widget's clientId); generated when omitted. */
+  id?: string;
   accountId: string;
   date: string;
   time?: string | null;
@@ -45,6 +47,8 @@ export type ReplaceSplitsInput = { amount: number; splits: SplitInput[]; rateMil
 >;
 
 export type AddTransferInput = {
+  /** Caller-chosen id of the from-side row; generated when omitted. */
+  id?: string;
   fromAccountId: string;
   toAccountId: string;
   amount: number;
@@ -61,7 +65,7 @@ export type AddTransferInput = {
  * Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the
  * current name; `categoryId` omitted keeps the current category while the transfer still has an "I owe" side.
  */
-export type UpdateTransferInput = Omit<AddTransferInput, 'fee'> & { force?: boolean };
+export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id'> & { force?: boolean };
 
 /** Fields that would desync a transfer pair if edited on one side only. */
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
@@ -147,6 +151,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         if (splits) await checkSplits(tx, splits, input.amount);
         const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, categoryId) : null;
         const t = await tx.upsert<Transaction>('transactions', {
+          ...(input.id ? { id: input.id } : {}),
           accountId: account.id,
           date: input.date,
           time: input.time ?? null,
