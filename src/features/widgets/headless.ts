@@ -19,11 +19,22 @@ const NO_BUDGET = 'Open Budget to get started';
 export async function bootstrapTarget(driver: DeviceDbDriver = deviceDbDriver): Promise<WidgetTarget | null> {
   const db = await driver.open();
   const budgetId = await getSetting(db, KEY_BUDGET);
-  if (!budgetId) return null;
+  if (!budgetId) {
+    await closeBootstrapped({ db } as WidgetTarget); // nothing will use this connection
+    return null;
+  }
   const repo = createSqliteRepository(db, budgetId);
   const rates = { current: await repo.list<RateEntry>('rates') };
   const getRate = rateGetter(rates);
   return { repo, services: createServices(repo, getRate), budgetId, getRate, db };
+}
+
+async function closeBootstrapped(target: WidgetTarget): Promise<void> {
+  try {
+    await (target.db as { $client?: { closeAsync?: () => Promise<void> } } | null)?.$client?.closeAsync?.();
+  } catch (e) {
+    console.warn('Widgets: could not close the database:', e);
+  }
 }
 
 async function drainOnce(): Promise<void> {
@@ -34,10 +45,14 @@ async function drainOnce(): Promise<void> {
     if (entries.length > 0) await completeEntries(entries.map((e) => ({ clientId: e.clientId, ok: false, error: NO_BUDGET })));
     return;
   }
-  if (entries.length > 0) await completeEntries(await processPending(target, entries));
-  // Signed out / switched while this ran: the snapshot was cleared, do not bring it back.
-  if (live && getLiveTarget() !== live) return;
-  await publishSnapshot(target.repo, target.budgetId, target.db);
+  try {
+    if (entries.length > 0) await completeEntries(await processPending(target, entries));
+    // Signed out / switched while this ran: the snapshot was cleared, do not bring it back.
+    if (live && getLiveTarget() !== live) return;
+    await publishSnapshot(target.repo, target.budgetId, target.db);
+  } finally {
+    if (!live) await closeBootstrapped(target); // only the connection this run opened
+  }
 }
 
 let inFlight: Promise<void> | null = null;

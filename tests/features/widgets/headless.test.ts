@@ -51,6 +51,35 @@ beforeEach(() => {
 });
 
 describe('runWidgetSave', () => {
+  test('closes the bootstrapped db after the run, never the live one', async () => {
+    const closeAsync = jest.fn(async () => {});
+    const driver = testDeviceDb({ 'budget.id': 'b1' }, async (db) => {
+      await seed(createSqliteRepository(db, 'b1'));
+    });
+    const db = await driver.open();
+    (db as any).$client = { closeAsync };
+    mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
+    await runWidgetSave();
+    expect(closeAsync).toHaveBeenCalledTimes(1);
+
+    const repo = createMemoryRepository('b1');
+    const { services } = await seed(repo);
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: db as any });
+    await runWidgetSave();
+    expect(closeAsync).toHaveBeenCalledTimes(1); // the live run left it open
+  });
+
+  test('a close error is logged and swallowed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const driver = testDeviceDb({ 'budget.id': 'b1' });
+    const db = await driver.open();
+    (db as any).$client = { closeAsync: jest.fn(async () => { throw new Error('boom'); }) };
+    mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
+    await expect(runWidgetSave()).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   test('uses the live target when registered (no DB open)', async () => {
     const repo = createMemoryRepository('b1');
     const { services, acc, food } = await seed(repo);
@@ -86,7 +115,11 @@ describe('runWidgetSave', () => {
   });
 
   test("no budget id → every pending entry completes ok:false 'Open Budget to get started'", async () => {
-    mockDriver.current = testDeviceDb({});
+    const closeAsync = jest.fn(async () => {});
+    const driver = testDeviceDb({});
+    const db = await driver.open();
+    (db as any).$client = { closeAsync };
+    mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
     mockQueue = [entry('b1', 'a', 'c', 'x1'), entry('b1', 'a', 'c', 'x2')];
     await runWidgetSave();
     expect(mockCompleted).toEqual([
@@ -94,5 +127,6 @@ describe('runWidgetSave', () => {
       { clientId: 'x2', ok: false, error: 'Open Budget to get started' },
     ]);
     expect(mockSnapshots).toHaveLength(0);
+    expect(closeAsync).toHaveBeenCalledTimes(1);
   });
 });
