@@ -33,6 +33,7 @@ const config: ExpoConfig = {
       'expo-splash-screen',
       { backgroundColor: '#F6F5F1', image: './assets/images/splash-icon.png', imageWidth: 76 },
     ],
+    './modules/budget-widgets/plugin/withBudgetWidgets',
   ],
   experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },
   ...(projectId ? { extra: { eas: { projectId } } } : {}),

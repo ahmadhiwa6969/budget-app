@@ -1,0 +1,7 @@
+{
+  "name": "budget-widgets",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android home-screen widgets for Budget: storage, headless save task and (later) the widgets themselves.",
+  "main": "index.ts"
+}
