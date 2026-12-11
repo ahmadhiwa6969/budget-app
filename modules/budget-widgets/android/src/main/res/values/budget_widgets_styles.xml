@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quick add widget styles (Paper colours). -->
+<resources>
+  <style name="BudgetWidgetTab">
+    <item name="android:layout_width">0dp</item>
+    <item name="android:layout_height">match_parent</item>
+    <item name="android:layout_weight">1</item>
+    <item name="android:gravity">center</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:ellipsize">end</item>
+    <item name="android:textColor">#5D6470</item>
+    <item name="android:textSize">13sp</item>
+  </style>
+  <style name="BudgetWidgetChip">
+    <item name="android:layout_width">0dp</item>
+    <item name="android:layout_height">match_parent</item>
+    <item name="android:layout_weight">1</item>
+    <item name="android:layout_marginEnd">3dp</item>
+    <item name="android:paddingStart">6dp</item>
+    <item name="android:paddingEnd">6dp</item>
+    <item name="android:background">@drawable/qa_chip</item>
+    <item name="android:gravity">center</item>
+    <item name="android:maxLines">2</item>
+    <item name="android:ellipsize">end</item>
+    <item name="android:textColor">#15171A</item>
+    <item name="android:textSize">11sp</item>
+  </style>
+  <style name="BudgetWidgetPick">
+    <item name="android:layout_width">wrap_content</item>
+    <item name="android:layout_height">28dp</item>
+    <item name="android:layout_marginEnd">4dp</item>
+    <item name="android:maxWidth">96dp</item>
+    <item name="android:paddingStart">8dp</item>
+    <item name="android:paddingEnd">8dp</item>
+    <item name="android:background">@drawable/qa_chip</item>
+    <item name="android:gravity">center</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:ellipsize">end</item>
+    <item name="android:textColor">#15171A</item>
+    <item name="android:textSize">12sp</item>
+  </style>
+  <style name="BudgetWidgetKeyRow">
+    <item name="android:layout_width">match_parent</item>
+    <item name="android:layout_height">0dp</item>
+    <item name="android:layout_weight">1</item>
+    <item name="android:orientation">horizontal</item>
+  </style>
+  <style name="BudgetWidgetKey">
+    <item name="android:layout_width">0dp</item>
+    <item name="android:layout_height">match_parent</item>
+    <item name="android:layout_weight">1</item>
+    <item name="android:background">@drawable/qa_key</item>
+    <item name="android:fontFeatureSettings">tnum</item>
+    <item name="android:gravity">center</item>
+    <item name="android:textColor">#15171A</item>
+    <item name="android:textSize">20sp</item>
+  </style>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signed out / not set up: one tap opens the app. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/qa_empty_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/budget_widget_bg"
+  android:padding="16dp">
+  <TextView
+    android:id="@+id/qa_empty_text"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center"
+    android:gravity="center"
+    android:text="@string/budget_widget_open_app"
+    android:textColor="#15171A"
+    android:textSize="15sp" />
+</FrameLayout>

@@ -51,3 +51,7 @@ example
 dist-e2e/
 test-results/
 playwright-report/
+
+# Widget core JVM tests (modules/budget-widgets/jvm-test)
+modules/budget-widgets/jvm-test/build/
+modules/budget-widgets/jvm-test/.gradle/

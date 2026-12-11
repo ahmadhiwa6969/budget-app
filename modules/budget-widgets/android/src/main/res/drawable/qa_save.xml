@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Save: accent green; greyed while disabled. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+  <item android:state_enabled="false">
+    <shape android:shape="rectangle"><solid android:color="#ECEAE4" /><corners android:radius="14dp" /></shape>
+  </item>
+  <item android:state_pressed="true">
+    <shape android:shape="rectangle"><solid android:color="#18603C" /><corners android:radius="14dp" /></shape>
+  </item>
+  <item>
+    <shape android:shape="rectangle"><solid android:color="#1F7A4D" /><corners android:radius="14dp" /></shape>
+  </item>
+</selector>

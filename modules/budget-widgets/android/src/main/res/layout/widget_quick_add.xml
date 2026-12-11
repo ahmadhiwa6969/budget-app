@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quick add widget (spec 3.1). RemoteViews-safe views only. Texts here are the preview; QuickAddRenderer
+     sets them from the widget state and snapshot. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/qa_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/budget_widget_bg"
+  android:orientation="vertical"
+  android:padding="10dp">
+
+  <!-- Tabs -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="28dp"
+    android:orientation="horizontal">
+    <TextView android:id="@+id/qa_tab_0" style="@style/BudgetWidgetTab" android:text="Expense" />
+    <TextView android:id="@+id/qa_tab_1" style="@style/BudgetWidgetTab" android:text="Income" />
+    <TextView android:id="@+id/qa_tab_2" style="@style/BudgetWidgetTab" android:text="Transfer" />
+    <TextView android:id="@+id/qa_tab_3" style="@style/BudgetWidgetTab" android:text="Loan" />
+  </LinearLayout>
+
+  <!-- Chip row: categories, From/To, or the loan kinds -->
+  <LinearLayout
+    android:id="@+id/qa_chip_row"
+    android:layout_width="match_parent"
+    android:layout_height="30dp"
+    android:layout_marginTop="6dp"
+    android:orientation="horizontal">
+    <TextView android:id="@+id/qa_chip_0" style="@style/BudgetWidgetChip" android:text="Food" />
+    <TextView android:id="@+id/qa_chip_1" style="@style/BudgetWidgetChip" android:text="Taxi" />
+    <TextView android:id="@+id/qa_chip_2" style="@style/BudgetWidgetChip" android:text="Bills" />
+    <TextView android:id="@+id/qa_chip_3" style="@style/BudgetWidgetChip" android:text="Rent" />
+    <TextView
+      android:id="@+id/qa_chip_more"
+      android:layout_width="30dp"
+      android:layout_height="match_parent"
+      android:layout_marginStart="3dp"
+      android:background="@drawable/qa_chip"
+      android:gravity="center"
+      android:text="→"
+      android:textColor="#15171A"
+      android:textSize="14sp" />
+  </LinearLayout>
+
+  <!-- Picks (account, person, category) and the amount; the status line covers them while it shows -->
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="38dp"
+    android:layout_marginTop="6dp">
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+      <TextView android:id="@+id/qa_pick_0" style="@style/BudgetWidgetPick" android:text="Cash · IQD ›" />
+      <TextView android:id="@+id/qa_pick_1" style="@style/BudgetWidgetPick" android:visibility="gone" />
+      <TextView android:id="@+id/qa_pick_2" style="@style/BudgetWidgetPick" android:visibility="gone" />
+      <TextView
+        android:id="@+id/qa_amount"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="6dp"
+        android:ellipsize="start"
+        android:fontFeatureSettings="tnum"
+        android:gravity="end|center_vertical"
+        android:maxLines="1"
+        android:text="IQD 0"
+        android:textColor="#15171A"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+    </LinearLayout>
+    <TextView
+      android:id="@+id/qa_status"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:background="#FFFFFF"
+      android:ellipsize="end"
+      android:gravity="end|center_vertical"
+      android:maxLines="2"
+      android:textColor="#15171A"
+      android:textSize="14sp"
+      android:visibility="gone" />
+  </FrameLayout>
+
+  <!-- Keypad: 7 8 9 ⌫ / 4 5 6 C / 1 2 3 Save / 0 000 . (Save spans the last two rows) -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_marginTop="4dp"
+    android:layout_weight="1"
+    android:orientation="horizontal">
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="3"
+      android:orientation="vertical">
+      <LinearLayout style="@style/BudgetWidgetKeyRow">
+        <TextView android:id="@+id/qa_key_7" style="@style/BudgetWidgetKey" android:text="7" />
+        <TextView android:id="@+id/qa_key_8" style="@style/BudgetWidgetKey" android:text="8" />
+        <TextView android:id="@+id/qa_key_9" style="@style/BudgetWidgetKey" android:text="9" />
+      </LinearLayout>
+      <LinearLayout style="@style/BudgetWidgetKeyRow">
+        <TextView android:id="@+id/qa_key_4" style="@style/BudgetWidgetKey" android:text="4" />
+        <TextView android:id="@+id/qa_key_5" style="@style/BudgetWidgetKey" android:text="5" />
+        <TextView android:id="@+id/qa_key_6" style="@style/BudgetWidgetKey" android:text="6" />
+      </LinearLayout>
+      <LinearLayout style="@style/BudgetWidgetKeyRow">
+        <TextView android:id="@+id/qa_key_1" style="@style/BudgetWidgetKey" android:text="1" />
+        <TextView android:id="@+id/qa_key_2" style="@style/BudgetWidgetKey" android:text="2" />
+        <TextView android:id="@+id/qa_key_3" style="@style/BudgetWidgetKey" android:text="3" />
+      </LinearLayout>
+      <LinearLayout style="@style/BudgetWidgetKeyRow">
+        <TextView android:id="@+id/qa_key_0" style="@style/BudgetWidgetKey" android:text="0" />
+        <TextView android:id="@+id/qa_key_000" style="@style/BudgetWidgetKey" android:text="000" />
+        <TextView android:id="@+id/qa_key_dot" style="@style/BudgetWidgetKey" android:text="." />
+      </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="1"
+      android:orientation="vertical">
+      <TextView android:id="@+id/qa_key_back" style="@style/BudgetWidgetKey" android:layout_width="match_parent" android:layout_height="0dp" android:text="⌫" />
+      <TextView android:id="@+id/qa_key_clear" style="@style/BudgetWidgetKey" android:layout_width="match_parent" android:layout_height="0dp" android:text="C" />
+      <TextView
+        android:id="@+id/qa_save"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_margin="3dp"
+        android:layout_weight="2"
+        android:background="@drawable/qa_save"
+        android:enabled="false"
+        android:gravity="center"
+        android:text="Save"
+        android:textColor="@color/qa_save_text"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>
