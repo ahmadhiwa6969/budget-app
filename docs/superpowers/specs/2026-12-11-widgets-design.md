@@ -1,6 +1,6 @@
 # Stage 2a — Android home-screen widgets: design
 
-Status: draft for approval · Date: 2026-12-11 · Parent spec: `2026-12-09-budget-app-design.md` (Stage 2)
+Status: approved by the user 2026-12-11 · Date: 2026-12-11 · Parent spec: `2026-12-09-budget-app-design.md` (Stage 2)
 
 ## 1. Intent
 
@@ -111,8 +111,7 @@ Paper style colours from the parent spec (surface white, ink `#15171A`, muted `#
 - A new setting, **More → Security → "Show amounts on widgets"**, defaults to on. When it is off,
   widgets show `•••••` in place of amounts and balances. The keypad's typed amount is still shown.
 - Widget saves are allowed while the app lock is on. This matches the user's Money Lover habit and
-  the "few seconds" goal. The app lock still guards viewing the app. *(Builder's call recorded: the
-  user didn't decide this; flagged for confirmation.)*
+  the "few seconds" goal. The app lock still guards viewing the app. **Decided by the user (2026-12-11): option A.**
 
 ## 4. Approaches considered
 
