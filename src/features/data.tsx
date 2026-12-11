@@ -10,9 +10,11 @@ import { createSupabaseRepository } from '../data/supabaseRepository';
 import { createSyncEngine, isNetworkError, supabaseRemote, type SyncStatus } from '../data/sync/syncEngine';
 import type { CurrencyCode } from '../domain/currency';
 import { computeBudget, type MonthView } from '../domain/budget';
-import { effectiveRate } from '../domain/rates';
+import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
+import { widgetsAvailable } from '../platform/widgets';
+import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
 
@@ -32,7 +34,7 @@ type RateServices = ReturnType<typeof createRateServices>;
 const RATE_REFRESH_MS = 3_600_000;
 /** Web only: how often an open, visible tab re-reads data other devices may have written. */
 const WEB_REFETCH_MS = 60_000;
-type Loaded = { repo: Repository; services: Services; rateServices: RateServices };
+type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
 /**
@@ -50,15 +52,6 @@ const SyncCtx = createContext<SyncState>(IDLE_SYNC);
 /** ready: data hooks may be used. error: loading the budget failed; retry() loads it again. */
 export type DataStatus = { ready: boolean; error: string | null; retry(): void };
 const StatusCtx = createContext<DataStatus>({ ready: false, error: null, retry: () => {} });
-
-/** getRate for services: the effective rate from the latest rates rows, or a clear error. */
-function rateGetter(rates: { current: RateEntry[] }) {
-  return (c: CurrencyCode): number => {
-    const r = effectiveRate(c, rates.current);
-    if (r === null) throw new Error(`No exchange rate for ${c}. Set one in Settings → Rates.`);
-    return r;
-  };
-}
 
 /**
  * Provides the repository, services, rate services, sync status and tip store for the
@@ -141,8 +134,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     reloadRates().then(
       () => {
         if (!alive) return;
-        const services = createServices(repo, rateGetter(rates));
-        setLoaded({ repo, services, rateServices });
+        const getRate = rateGetter(rates);
+        const services = createServices(repo, getRate);
+        setLoaded({ repo, services, rateServices, getRate });
         // A budget seeded only part-way (web seeding is not atomic) gets its system categories back.
         services
           .repairSystemCategories()
@@ -232,7 +226,19 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       <StatusCtx.Provider value={status}>
         <SyncCtx.Provider value={sync}>
           <InitialSyncCtx.Provider value={initialSync}>
-            <TipStoreProvider store={tipStore}>{children}</TipStoreProvider>
+            <TipStoreProvider store={tipStore}>
+              {children}
+              {status.ready && loaded && budgetId && widgetsAvailable ? (
+                <WidgetBridge
+                  repo={loaded.repo}
+                  services={loaded.services}
+                  getRate={loaded.getRate}
+                  budgetId={budgetId}
+                  db={db}
+                  syncStatus={sync.status}
+                />
+              ) : null}
+            </TipStoreProvider>
           </InitialSyncCtx.Provider>
         </SyncCtx.Provider>
       </StatusCtx.Provider>

@@ -1,0 +1,98 @@
+import { createMemoryRepository } from '../../../src/data/memoryRepository';
+import { createServices } from '../../../src/data/services';
+import { createSqliteRepository, setSetting } from '../../../src/data/sqliteRepository';
+import type { Account, Category, Transaction } from '../../../src/domain/types';
+import { testDeviceDb } from '../../support/sessionFakes';
+
+let mockQueue: any[] = [];
+const mockCompleted: any[] = [];
+const mockSnapshots: any[] = [];
+jest.mock('../../../src/platform/widgets', () => ({
+  widgetsAvailable: true,
+  takePending: jest.fn(async () => {
+    const q = mockQueue;
+    mockQueue = [];
+    return q;
+  }),
+  completeEntries: jest.fn(async (r: any[]) => void mockCompleted.push(...r)),
+  setSnapshot: jest.fn(async (s: any) => void mockSnapshots.push(s)),
+  clearAll: jest.fn(async () => {}),
+}));
+const mockDriver: { current: any } = { current: null };
+jest.mock('../../../src/data/deviceDb', () => ({
+  get deviceDbDriver() {
+    return mockDriver.current;
+  },
+}));
+
+import { bootstrapTarget, runWidgetSave } from '../../../src/features/widgets/headless';
+import { registerLiveTarget } from '../../../src/features/widgets/liveTarget';
+
+const DATE = '2026-12-11';
+const getRate = (c: string) => (c === 'IQD' ? 1000 : 1_310_000);
+const entry = (budgetId: string, accountId: string, categoryId: string, clientId = 'e1') => ({
+  clientId, budgetId, kind: 'expense', amount: 5_000, accountId, categoryId, date: DATE,
+});
+
+async function seed(repo: any) {
+  const services = createServices(repo, getRate as any);
+  await services.seedBudget('Home', ['Groceries']);
+  const acc = await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+  const cats = await repo.list('categories') as Category[];
+  return { services, acc, food: cats.find((c) => c.name === 'Groceries')!.id };
+}
+
+beforeEach(() => {
+  mockQueue = [];
+  mockCompleted.length = 0;
+  mockSnapshots.length = 0;
+  registerLiveTarget(null);
+  mockDriver.current = null;
+});
+
+describe('runWidgetSave', () => {
+  test('uses the live target when registered (no DB open)', async () => {
+    const repo = createMemoryRepository('b1');
+    const { services, acc, food } = await seed(repo);
+    mockDriver.current = { open: jest.fn(async () => { throw new Error('should not open'); }) };
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: null });
+    mockQueue = [entry('b1', acc.id, food)];
+    await runWidgetSave();
+    expect(mockDriver.current.open).not.toHaveBeenCalled();
+    expect(mockCompleted).toEqual([{ clientId: 'e1', ok: true, label: 'IQD 5,000 · Groceries' }]);
+    expect(await repo.list<Transaction>('transactions')).toHaveLength(1);
+    expect(mockSnapshots).toHaveLength(1);
+    expect(mockSnapshots[0]).toMatchObject({ ready: true, budgetId: 'b1' });
+  });
+
+  test('bootstraps from the device DB when no live target; entries are applied once even if the task runs twice', async () => {
+    const driver = testDeviceDb({ 'budget.id': 'b1' }, async (db) => {
+      await seed(createSqliteRepository(db, 'b1'));
+    });
+    const first = await driver.open();
+    mockDriver.current = { open: jest.fn(async () => first), destroy: jest.fn() }; // one file, reopened per run
+    const probe = await bootstrapTarget(mockDriver.current);
+    const acc = (await probe!.repo.list<Account>('accounts'))[0];
+    const food = (await probe!.repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!.id;
+    const e = entry('b1', acc.id, food);
+    mockQueue = [e];
+    await Promise.all([runWidgetSave(), runWidgetSave()]);
+    mockQueue = [e]; // the same entry delivered again
+    await runWidgetSave();
+    expect(mockCompleted.map((r) => r.ok)).toEqual([true, true]);
+    const rows = await createSqliteRepository(first, 'b1').list<Transaction>('transactions');
+    expect(rows).toHaveLength(1);
+    expect(mockSnapshots.at(-1)).toMatchObject({ budgetId: 'b1', ready: true });
+  });
+
+  test("no budget id → every pending entry completes ok:false 'Open Budget to get started'", async () => {
+    mockDriver.current = testDeviceDb({});
+    mockQueue = [entry('b1', 'a', 'c', 'x1'), entry('b1', 'a', 'c', 'x2')];
+    await runWidgetSave();
+    expect(mockCompleted).toEqual([
+      { clientId: 'x1', ok: false, error: 'Open Budget to get started' },
+      { clientId: 'x2', ok: false, error: 'Open Budget to get started' },
+    ]);
+    expect(mockSnapshots).toHaveLength(0);
+  });
+});

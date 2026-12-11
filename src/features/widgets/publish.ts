@@ -1,0 +1,42 @@
+import type { Repository } from '../../data/repository';
+import { today } from '../../data/serviceUtils';
+import { computeBudget } from '../../domain/budget';
+import type { Account, Assignment, Category, CategoryGroup, Subtransaction, Transaction } from '../../domain/types';
+import { getSetting, type Db } from '../../data/sqliteRepository';
+import { accountTotals } from '../accounts/balances';
+import { setSnapshot } from '../../platform/widgets';
+import { buildSnapshot } from './snapshot';
+import { KEY_WIDGET_AMOUNTS } from './types';
+
+/** Builds the snapshot from the repository (same ledger and budget computation as Accounts and Plan) and hands it to the widgets. */
+export async function publishSnapshot(repo: Repository, budgetId: string, db: Db | null): Promise<void> {
+  const [accounts, categories, groups, transactions, subtransactions, assignments, amounts] = await Promise.all([
+    repo.list<Account>('accounts'),
+    repo.list<Category>('categories'),
+    repo.list<CategoryGroup>('category_groups'),
+    repo.list<Transaction>('transactions'),
+    repo.list<Subtransaction>('subtransactions'),
+    repo.list<Assignment>('assignments'),
+    db ? getSetting(db, KEY_WIDGET_AMOUNTS) : Promise.resolve(null),
+  ]);
+  const now = new Date();
+  const month = today(now).slice(0, 7);
+  const view = computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month);
+  const totals = accountTotals(transactions);
+  const balances: Record<string, number> = {};
+  for (const a of accounts) balances[a.id] = totals.get(a.id)?.balance ?? 0;
+  await setSnapshot(
+    buildSnapshot({
+      budgetId,
+      seeded: categories.some((c) => c.systemKey === 'rta'),
+      showAmounts: amounts !== '0',
+      accounts,
+      categories,
+      groups,
+      transactions,
+      rtaIqd: view.readyToAssign,
+      balances,
+      now: now.toISOString(),
+    }),
+  );
+}

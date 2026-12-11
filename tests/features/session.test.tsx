@@ -26,6 +26,7 @@ jest.mock('../../src/data/sync/syncEngine', () => ({
   createSyncEngine: jest.fn(() => mockEngine),
   supabaseRemote: jest.fn(() => ({})),
 }));
+jest.mock('../../src/platform/widgets', () => ({ widgetsAvailable: false, clearAll: jest.fn(async () => {}) }));
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 jest.mock('expo-local-authentication', () => ({
   SecurityLevel: { NONE: 0 },
@@ -33,6 +34,7 @@ jest.mock('expo-local-authentication', () => ({
   authenticateAsync: jest.fn(async () => ({ success: true })),
 }));
 
+import { clearAll } from '../../src/platform/widgets';
 import { createSqliteRepository, getSetting, readOutbox } from '../../src/data/sqliteRepository';
 import { DataProvider, useDataReady, useRepo } from '../../src/features/data';
 import { SessionProvider, UnsyncedChangesError, useSession } from '../../src/features/session';
@@ -187,6 +189,17 @@ describe('session', () => {
     );
     return out as Captured;
   }
+
+  test('sign-out calls clearAll (widgets stop showing the old budget)', async () => {
+    const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' } });
+    const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' });
+    const out = await mount(client, driver);
+    await screen.findByText('ready');
+    (clearAll as jest.Mock).mockClear();
+    await act(() => out.session.signOut());
+    await flushAuthEvents();
+    expect(clearAll).toHaveBeenCalledTimes(1);
+  });
 
   test('signOut refuses with UnsyncedChangesError while the outbox is non-empty', async () => {
     const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' } });

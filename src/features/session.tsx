@@ -10,6 +10,7 @@ import { type DeviceDbDriver, deviceDbDriver } from '../data/deviceDb';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
+import { clearAll } from '../platform/widgets';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
 export type SessionUser = { id: string; email: string | null };
@@ -179,6 +180,8 @@ export function SessionProvider({
      */
     async function wipe(): Promise<void> {
       patch({ user: null, budgetId: null, budgetUnknown: false });
+      // Home-screen widgets must not keep showing (or saving into) the previous account's budget.
+      await clearAll().catch((e) => console.warn('Could not clear widgets:', e));
       await syncRef.current?.stop();
       const old = dbRef.current;
       if (!driver) return;

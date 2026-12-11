@@ -12,3 +12,12 @@ export function effectiveRate(currency: CurrencyCode, entries: RateEntry[]): num
   if (manual) return manual.rateMilli;
   return latest(mine.filter((e) => e.source === 'live'))?.rateMilli ?? null;
 }
+
+/** getRate for services: the effective rate from the latest rates rows, or a clear error. */
+export function rateGetter(rates: { current: RateEntry[] }) {
+  return (c: CurrencyCode): number => {
+    const r = effectiveRate(c, rates.current);
+    if (r === null) throw new Error(`No exchange rate for ${c}. Set one in Settings → Rates.`);
+    return r;
+  };
+}
