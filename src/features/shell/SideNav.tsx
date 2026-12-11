@@ -9,7 +9,7 @@ type Item = { label: string; icon: React.ComponentProps<typeof Feather>['name'];
 /** The tabs, in order. An account's register belongs to Accounts. */
 const ITEMS: Item[] = [
   { label: 'Plan', icon: 'pie-chart', route: 'plan' },
-  { label: 'Accounts', icon: 'credit-card', route: 'accounts/index', also: ['accounts/[id]'] },
+  { label: 'Accounts', icon: 'credit-card', route: 'accounts' },
   { label: 'More', icon: 'menu', route: 'more' },
 ];
 

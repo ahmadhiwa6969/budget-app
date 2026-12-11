@@ -42,10 +42,7 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="plan" options={{ title: 'Plan' }} />
-      <Tabs.Screen name="accounts/index" options={{ title: 'Accounts' }} />
-      {/* An account's register: reached from the Accounts tab, not a tab of its own. No button; not
-          `href: null`, which in this expo-router makes the route redirect to the first tab. */}
-      <Tabs.Screen name="accounts/[id]" options={{ tabBarButton: () => null }} />
+      <Tabs.Screen name="accounts" options={{ title: 'Accounts' }} />
       <Tabs.Screen name="more" options={{ title: 'More' }} />
     </Tabs>
   );

@@ -2,7 +2,6 @@ import Feather from "@expo/vector-icons/Feather";
 import { type Href, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, ListRow, Sheet, useTipStore } from "../../ui/components";
 import { theme } from "../../ui/theme";
 import { useSyncStatus } from "../data";
@@ -58,7 +57,6 @@ export function MoreScreen() {
   const sync = useSyncStatus();
   const router = useRouter();
   const tips = useTipStore();
-  const insets = useSafeAreaInsets();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +90,7 @@ export function MoreScreen() {
     <ScrollView
       style={styles.root}
       contentContainerStyle={{
-        paddingTop: insets.top + theme.space(4),
+        paddingTop: theme.space(4),
         paddingBottom: theme.space(8),
       }}
     >

@@ -10,6 +10,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getSetting } from '../src/data/sqliteRepository';
 import { DataProvider, useBudgetSeeded, useInitialSync } from '../src/features/data';
@@ -79,6 +80,7 @@ function SessionError() {
 
 /** The routed app plus whichever full-screen cover applies; covered content is hidden from a11y. */
 function ReadyShell() {
+  const insets = useSafeAreaInsets();
   const session = useSession();
   const { native, db } = useSessionInternals();
   const read = useCallback((key: string) => getSetting(db!, key), [db]);
@@ -128,7 +130,13 @@ function ReadyShell() {
       >
         {/* Sheets are native modals drawn above this tree: close them while a cover is up. */}
         <SheetsHidden hidden={!!cover}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.color.bg } }}>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              // Screens draw their own headers: keep them clear of the phone's status bar.
+              contentStyle: { backgroundColor: theme.color.bg, paddingTop: insets.top },
+            }}
+          >
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
           </Stack>
         </SheetsHidden>
