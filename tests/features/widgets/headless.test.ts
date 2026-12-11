@@ -130,3 +130,29 @@ describe('runWidgetSave', () => {
     expect(closeAsync).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('clearWidgets', () => {
+  test('a publish in flight when the clear happens does not call setSnapshot afterwards', async () => {
+    const { clearWidgets } = require('../../../src/features/widgets/clear');
+    const { publishSnapshot } = require('../../../src/features/widgets/publish');
+    const { clearAll } = require('../../../src/platform/widgets');
+    const repo = createMemoryRepository('b1');
+    await seed(repo);
+    const reading = publishSnapshot(repo, 'b1', null); // starts reading; clear lands before it writes
+    await clearWidgets();
+    await reading;
+    expect(clearAll).toHaveBeenCalled();
+    expect(mockSnapshots).toHaveLength(0);
+    await publishSnapshot(repo, 'b1', null); // later publishes (a new sign-in) work again
+    expect(mockSnapshots).toHaveLength(1);
+  });
+
+  test('also unregisters the live target', async () => {
+    const { clearWidgets } = require('../../../src/features/widgets/clear');
+    const { getLiveTarget } = require('../../../src/features/widgets/liveTarget');
+    const repo = createMemoryRepository('b1');
+    registerLiveTarget({ repo, services: createServices(repo, getRate as any), budgetId: 'b1', getRate: getRate as any, db: null });
+    await clearWidgets();
+    expect(getLiveTarget()).toBeNull();
+  });
+});

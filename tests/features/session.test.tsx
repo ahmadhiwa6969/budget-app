@@ -198,7 +198,35 @@ describe('session', () => {
     (clearAll as jest.Mock).mockClear();
     await act(() => out.session.signOut());
     await flushAuthEvents();
-    expect(clearAll).toHaveBeenCalledTimes(1);
+    expect(clearAll).toHaveBeenCalled();
+  });
+
+  test('every signed-out path clears the widgets: no session, account conflict, cancel, erase-and-continue', async () => {
+    // No session at all (adoptNow(null)).
+    (clearAll as jest.Mock).mockClear();
+    const noUser = await mount(fakeSupabase({ user: null }), testDeviceDb({ 'budget.id': 'b1' }));
+    await waitFor(() => expect(noUser.session.user).toBeNull());
+    await waitFor(() => expect(clearAll).toHaveBeenCalled());
+    await act(async () => {});
+
+    // Account conflict, then cancel.
+    (clearAll as jest.Mock).mockClear();
+    const client = fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } });
+    const out = await mount(client, testDeviceDb(OLD_ACCOUNT, unsyncedRow));
+    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'old@example.com' }));
+    expect(clearAll).toHaveBeenCalled(); // the conflict itself
+    (clearAll as jest.Mock).mockClear();
+    await act(() => out.session.cancelAccountSwitch());
+    await flushAuthEvents();
+    expect(clearAll).toHaveBeenCalled(); // cancelling
+
+    // Conflict, then erase-and-continue (wipe).
+    (clearAll as jest.Mock).mockClear();
+    const out2 = await mount(fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } }), testDeviceDb(OLD_ACCOUNT, unsyncedRow));
+    await waitFor(() => expect(out2.session.accountConflict).not.toBeNull());
+    (clearAll as jest.Mock).mockClear();
+    await act(() => out2.session.eraseAndContinue());
+    expect(clearAll).toHaveBeenCalled();
   });
 
   test('signOut refuses with UnsyncedChangesError while the outbox is non-empty', async () => {

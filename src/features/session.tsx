@@ -10,7 +10,7 @@ import { type DeviceDbDriver, deviceDbDriver } from '../data/deviceDb';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
-import { clearAll } from '../platform/widgets';
+import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
 export type SessionUser = { id: string; email: string | null };
@@ -181,7 +181,7 @@ export function SessionProvider({
     async function wipe(): Promise<void> {
       patch({ user: null, budgetId: null, budgetUnknown: false });
       // Home-screen widgets must not keep showing (or saving into) the previous account's budget.
-      await clearAll().catch((e) => console.warn('Could not clear widgets:', e));
+      await clearWidgets();
       await syncRef.current?.stop();
       const old = dbRef.current;
       if (!driver) return;
@@ -225,6 +225,7 @@ export function SessionProvider({
         adopted.current = null;
         pending.current = null;
         update({ user: null, budgetId: null });
+        await clearWidgets();
         return;
       }
       if (adopted.current === user.id) return;
@@ -239,6 +240,7 @@ export function SessionProvider({
             const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
             update({ user: null, budgetId: null });
             patch({ accountConflict: { oldAccount } });
+            await clearWidgets();
             return;
           }
           await wipe();
@@ -315,6 +317,7 @@ export function SessionProvider({
           pending.current = null;
           if (client) await signOutRemote(client);
           update({ user: null, budgetId: null });
+          await clearWidgets();
         }),
 
       async signIn(email, password) {

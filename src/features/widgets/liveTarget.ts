@@ -21,3 +21,14 @@ export function registerLiveTarget(t: WidgetTarget | null): void {
 export function getLiveTarget(): WidgetTarget | null {
   return live;
 }
+
+let generation = 0;
+
+/** Bumped by every clear; a publish that started before one must not write its snapshot. */
+export function snapshotGeneration(): number {
+  return generation;
+}
+
+export function bumpSnapshotGeneration(): void {
+  generation++;
+}

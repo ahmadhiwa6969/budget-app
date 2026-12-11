@@ -5,11 +5,13 @@ import type { Account, Assignment, Category, CategoryGroup, Subtransaction, Tran
 import { getSetting, type Db } from '../../data/sqliteRepository';
 import { accountTotals } from '../accounts/balances';
 import { setSnapshot } from '../../platform/widgets';
+import { snapshotGeneration } from './liveTarget';
 import { buildSnapshot } from './snapshot';
 import { KEY_WIDGET_AMOUNTS } from './types';
 
 /** Builds the snapshot from the repository (same ledger and budget computation as Accounts and Plan) and hands it to the widgets. */
 export async function publishSnapshot(repo: Repository, budgetId: string, db: Db | null): Promise<void> {
+  const generation = snapshotGeneration();
   const [accounts, categories, groups, transactions, subtransactions, assignments, amounts] = await Promise.all([
     repo.list<Account>('accounts'),
     repo.list<Category>('categories'),
@@ -25,6 +27,7 @@ export async function publishSnapshot(repo: Repository, budgetId: string, db: Db
   const totals = accountTotals(transactions);
   const balances: Record<string, number> = {};
   for (const a of accounts) balances[a.id] = totals.get(a.id)?.balance ?? 0;
+  if (generation !== snapshotGeneration()) return; // cleared (sign-out) while this was reading
   await setSnapshot(
     buildSnapshot({
       budgetId,
