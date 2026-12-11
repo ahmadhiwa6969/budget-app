@@ -3,4 +3,6 @@
   <string name="budget_widget_quick_add_label">Quick add</string>
   <string name="budget_widget_quick_add_description">Add an expense, income, transfer or loan from the home screen</string>
   <string name="budget_widget_open_app">Open Budget to get started</string>
+  <string name="budget_widget_balance_label">Balance</string>
+  <string name="budget_widget_balance_description">An account balance or Ready to Assign, with a quick add button</string>
 </resources>

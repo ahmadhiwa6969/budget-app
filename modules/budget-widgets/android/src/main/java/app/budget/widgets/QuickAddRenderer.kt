@@ -66,7 +66,7 @@ internal object QuickAddRenderer {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-  private fun openApp(context: Context, widgetId: Int, slot: Int, uri: String?): PendingIntent {
+  internal fun openApp(context: Context, widgetId: Int, slot: Int, uri: String?): PendingIntent {
     val intent = if (uri != null) {
       Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(context.packageName)
     } else {

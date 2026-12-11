@@ -1,0 +1,119 @@
+package app.budget.widgets
+
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.RemoteViews
+import app.budget.widgets.core.Stale
+import org.json.JSONObject
+
+/** The balance widget's provider (exported). Redraws on the app's refresh broadcast and the hourly system update. */
+class BalanceWidget : AppWidgetProvider() {
+  override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
+    appWidgetIds.forEach { Balance.redraw(context, it) }
+  }
+
+  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+    Balance.redraw(context, appWidgetId)
+  }
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    appWidgetIds.forEach { WidgetStore.removeWidgetState(context, it) }
+  }
+
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == WidgetStore.ACTION_REFRESH) Balance.redrawAll(context) else super.onReceive(context, intent)
+  }
+}
+
+/** What a balance widget shows: Ready to Assign, or one account. */
+internal class BalanceChoice(val accountId: String?) // null = Ready to Assign
+
+/** The parts of the snapshot the balance widget reads. */
+internal class BalanceSnapshot(val showAmounts: Boolean, val rtaText: String, val writtenAt: String?, val accounts: List<Account>) {
+  class Account(val id: String, val name: String, val balanceText: String)
+}
+
+internal object Balance {
+  private const val RTA_NAME = "Ready to Assign"
+  // PendingIntent slots, after QuickAddRenderer's; request codes are widgetId * 40 + slot (ids are unique across providers).
+  private const val SLOT_BODY = 33
+  private const val SLOT_ADD = 34
+
+  /** The snapshot when the app is signed in and set up; null shows "Open Budget to get started". */
+  fun snapshot(context: Context): BalanceSnapshot? {
+    val json = WidgetStore.snapshot(context) ?: return null
+    return try {
+      val o = JSONObject(json)
+      if (!o.optBoolean("ready", false) || o.isNull("budgetId")) return null
+      val arr = o.optJSONArray("accounts")
+      val accounts = ArrayList<BalanceSnapshot.Account>()
+      if (arr != null) for (i in 0 until arr.length()) {
+        val a = arr.optJSONObject(i) ?: continue
+        val id = a.optString("id").takeIf { it.isNotEmpty() } ?: continue
+        accounts.add(BalanceSnapshot.Account(id, a.optString("name"), a.optString("balanceText", "•••••")))
+      }
+      BalanceSnapshot(o.optBoolean("showAmounts", true), o.optString("rtaText", "•••••"), o.optString("writtenAt").takeIf { it.isNotEmpty() }, accounts)
+    } catch (e: Exception) {
+      null
+    }
+  }
+
+  fun choice(context: Context, widgetId: Int): BalanceChoice? {
+    val json = WidgetStore.widgetState(context, widgetId) ?: return null
+    return try {
+      val o = JSONObject(json)
+      when (o.optString("kind")) {
+        "rta" -> BalanceChoice(null)
+        "account" -> o.optString("accountId").takeIf { it.isNotEmpty() }?.let { BalanceChoice(it) }
+        else -> null
+      }
+    } catch (e: Exception) {
+      null
+    }
+  }
+
+  fun saveChoice(context: Context, widgetId: Int, accountId: String?) {
+    val o = JSONObject().put("kind", if (accountId == null) "rta" else "account")
+    if (accountId != null) o.put("accountId", accountId)
+    WidgetStore.setWidgetState(context, widgetId, o.toString())
+  }
+
+  fun widgetIds(context: Context): IntArray =
+    AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, BalanceWidget::class.java))
+
+  fun redrawAll(context: Context) = widgetIds(context).forEach { redraw(context, it) }
+
+  fun redraw(context: Context, id: Int) {
+    val m = AppWidgetManager.getInstance(context)
+    m.updateAppWidget(id, views(context, id))
+  }
+
+  private fun views(context: Context, id: Int): RemoteViews {
+    val snap = snapshot(context)
+    val choice = choice(context, id)
+    // A deleted or closed account is missing from the snapshot's open accounts: ask to reopen the app.
+    val account = choice?.accountId?.let { aid -> snap?.accounts?.firstOrNull { it.id == aid } }
+    if (snap == null || choice == null || (choice.accountId != null && account == null)) return QuickAddRenderer.empty(context, id)
+
+    val v = RemoteViews(context.packageName, R.layout.widget_balance)
+    v.setTextViewText(R.id.bal_name, account?.name ?: RTA_NAME)
+    v.setTextViewText(R.id.bal_amount, account?.balanceText ?: snap.rtaText)
+    val hours = Stale.hoursAgo(snap.writtenAt, System.currentTimeMillis())
+    if (hours != null) {
+      v.setTextViewText(R.id.bal_stale, Stale.label(hours))
+      v.setViewVisibility(R.id.bal_stale, View.VISIBLE)
+    } else {
+      v.setViewVisibility(R.id.bal_stale, View.GONE)
+    }
+    val body = if (account != null) "budgetapp://accounts/${account.id}" else "budgetapp://plan"
+    val add = if (account != null) "budgetapp://add?accountId=${account.id}" else "budgetapp://add"
+    v.setOnClickPendingIntent(R.id.bal_root, QuickAddRenderer.openApp(context, id, SLOT_BODY, body))
+    v.setOnClickPendingIntent(R.id.bal_add, QuickAddRenderer.openApp(context, id, SLOT_ADD, add))
+    return v
+  }
+}

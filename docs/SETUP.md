@@ -69,14 +69,21 @@ With your two tokens, Claude will:
 3. Google Play Protect may warn that the app is unknown. This is normal for apps not from the Play Store, because this one is built privately for you. Choose **Install anyway**.
 4. Open **Budget**, sign in with email or Google, and follow the first-run setup.
 
-### 7. The keystore (important)
+### 7. Add the widgets
+
+1. Open Budget once and sign in, so the widgets have data.
+2. Long-press an empty spot on the home screen, tap **Widgets**, and find **Budget**.
+3. Drag **Quick add** (add an expense, income, transfer or loan without opening the app) or **Balance** (one account's balance, or Ready to Assign) onto the home screen. For Balance, pick what to show when asked.
+4. To hide amounts on the home screen, turn off **Show amounts on widgets** under **More → Security**. Widgets then show `•••••`.
+
+### 8. The keystore (important)
 
 The keystore is a small file that proves updates really come from you. Android only accepts an
 update if it is signed with the same keystore as the installed app. If you lose it, you cannot
 update the app; you would have to uninstall and reinstall. The backup lives in your Google Drive
 (Claude will tell you the folder name). Do not delete it.
 
-### 8. Troubleshooting
+### 9. Troubleshooting
 
 - **"Not connected — configure Supabase"**: the build was made without the Supabase URL and anon key. Ask Claude to check the EAS variables (app) or the repository variables (web) and rebuild.
 - **Changes do not appear on the other device**: check the internet. The app works offline and syncs when it is back online. Open the app on both devices and wait a minute.

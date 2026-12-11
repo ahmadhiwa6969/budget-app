@@ -1,12 +1,14 @@
 // Config plugin for modules/budget-widgets: registers in the Android manifest the headless save service
-// (and the wake lock HeadlessJsTaskService takes), the quick add widget's receivers and its picker
-// activity. The widget's layouts, drawables and provider XML ship in the module's own res/.
+// (and the wake lock HeadlessJsTaskService takes), the quick add and balance widgets' receivers, the quick add picker and
+// the balance configuration activity. The widget's layouts, drawables and provider XML ship in the module's own res/.
 const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
 
 const PKG = 'app.budget.widgets';
 const SAVE_SERVICE = `${PKG}.SaveTaskService`;
 const QUICK_ADD_WIDGET = `${PKG}.QuickAddWidget`;
 const QUICK_ADD_ACTIONS = `${PKG}.QuickAddActionReceiver`;
+const BALANCE_WIDGET = `${PKG}.BalanceWidget`;
+const BALANCE_CONFIG = `${PKG}.BalanceConfigActivity`;
 const PICKER_ACTIVITY = `${PKG}.PickerActivity`;
 const REFRESH_ACTION = `${PKG}.REFRESH`; // WidgetStore.ACTION_REFRESH
 
@@ -38,6 +40,23 @@ function withBudgetWidgets(config) {
       'meta-data': [{ $: { 'android:name': 'android.appwidget.provider', 'android:resource': '@xml/quick_add_widget_info' } }],
     });
     upsert(m, 'receiver', { $: { 'android:name': QUICK_ADD_ACTIONS, 'android:exported': 'false' } });
+    upsert(m, 'receiver', {
+      $: { 'android:name': BALANCE_WIDGET, 'android:exported': 'true', 'android:label': '@string/budget_widget_balance_label' },
+      'intent-filter': [
+        {
+          action: [
+            { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+            { $: { 'android:name': REFRESH_ACTION } },
+          ],
+        },
+      ],
+      'meta-data': [{ $: { 'android:name': 'android.appwidget.provider', 'android:resource': '@xml/balance_widget_info' } }],
+    });
+    // The launcher starts the configuration activity when a balance widget is placed.
+    upsert(m, 'activity', {
+      $: { 'android:name': BALANCE_CONFIG, 'android:exported': 'true', 'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog' },
+      'intent-filter': [{ action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_CONFIGURE' } }] }],
+    });
     upsert(m, 'activity', {
       $: {
         'android:name': PICKER_ACTIVITY,
