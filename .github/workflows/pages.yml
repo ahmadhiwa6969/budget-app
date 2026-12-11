@@ -31,8 +31,8 @@ jobs:
         env:
           # Repository variables (not secrets): the anon key is public by design,
           # it ships inside the web app and is protected by Supabase row-level security.
-          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || 'https://xhnszdngbsjbizfraphr.supabase.co' }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhobnN6ZG5nYnNqYml6ZnJhcGhyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NzYwNzAsImV4cCI6MjExMjU1MjA3MH0.JOcTNAGD8JXev3ypRjGSzGnsUoy6SzaYS-rhkvNYXe4' }}
           EXPO_BASE_URL: /${{ github.event.repository.name }}
       - name: SPA deep-link fallback
         run: cp dist/index.html dist/404.html
