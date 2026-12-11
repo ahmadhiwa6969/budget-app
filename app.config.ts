@@ -3,7 +3,7 @@ import type { ExpoConfig } from 'expo/config';
 // Single source of app config (replaces app.json). No secrets here: the Supabase URL and
 // anon key reach builds only through EXPO_PUBLIC_* environment variables.
 const baseUrl = process.env.EXPO_BASE_URL; // web only, e.g. "/budget-app" for GitHub project pages
-const projectId = process.env.EAS_PROJECT_ID; // filled in at go-live
+const projectId = process.env.EAS_PROJECT_ID ?? '08c691b2-3a9b-4e1e-a514-eb09f706abc5'; // EAS project (not a secret)
 
 const config: ExpoConfig = {
   name: 'Budget',
