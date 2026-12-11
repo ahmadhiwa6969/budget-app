@@ -9,14 +9,15 @@ const DATE = '2026-12-11';
 
 async function setup(rates: Partial<Record<CurrencyCode, number>> = { IQD: 1000, USD: 1_310_000 }) {
   const repo = createMemoryRepository(BUDGET);
-  const services = createServices(repo, (c) => rates[c] as number);
+  const getRate = (c: CurrencyCode) => rates[c] as number;
+  const services = createServices(repo, getRate);
   await services.seedBudget('Home', ['Groceries', 'Fuel']);
   const cats = await repo.list<Category>('categories');
   const cat = (name: string) => cats.find((c) => c.name === name)!.id;
   const account = (name: string, currency: CurrencyCode = 'IQD', type: Account['type'] = 'cash') =>
     services.createAccount({ name, type, currency, startingBalance: 0 });
   const person = await services.createCategory({ name: 'Lent to Ali', groupId: cats.find((c) => c.name === 'Groceries')!.groupId });
-  const deps = { repo, services, budgetId: BUDGET };
+  const deps = { repo, services, budgetId: BUDGET, getRate };
   const rows = () => repo.list<Transaction>('transactions');
   return { repo, services, deps, cat, account, person, rows, rta: cats.find((c) => c.systemKey === 'rta')!.id };
 }
@@ -132,8 +133,9 @@ describe('applyWidgetEntry', () => {
     const withRate = await setup();
     const acct = await withRate.account('Dollars', 'USD');
     const noRate = createServices(withRate.repo, () => 0);
+    const noRateDeps = { ...withRate.deps, services: noRate, getRate: () => 0 };
     const e = entry({ accountId: acct.id, categoryId: withRate.cat('Groceries'), amount: 1_250 });
-    const result = await applyWidgetEntry({ ...withRate.deps, services: noRate }, e);
+    const result = await applyWidgetEntry(noRateDeps, e);
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining('exchange rate for USD') });
     expect((await withRate.repo.get('transactions', e.clientId))).toBeNull();
   });
@@ -167,6 +169,63 @@ describe('applyWidgetEntry', () => {
     const e = entry({ accountId: cash.id, categoryId: s.cat('Groceries'), amount });
     expect(await applyWidgetEntry(s.deps, e)).toEqual({ clientId: e.clientId, ok: false, error: 'Amount must be more than 0' });
     expect(await s.repo.get('transactions', e.clientId)).toBeNull();
+  });
+});
+
+describe('cross-currency entries', () => {
+  test('USD 42.00 transfer to an IQD account converts at the stored rate', async () => {
+    const s = await setup();
+    const usd = await s.account('Cash USD', 'USD');
+    const wallet = await s.account('SuperQi');
+    const e = entry({ kind: 'transfer', accountId: usd.id, toAccountId: wallet.id, amount: 4_200 });
+    expect(await applyWidgetEntry(s.deps, e)).toEqual({ clientId: e.clientId, ok: true, label: '$42.00 · Cash USD → SuperQi' });
+    expect((await s.rows()).filter((t) => t.kind === 'transfer')).toMatchObject([
+      { accountId: usd.id, amount: -4_200, amountIqd: -55_020 },
+      { accountId: wallet.id, amount: 55_020, amountIqd: 55_020 },
+    ]);
+  });
+
+  test('IQD 131,000 transfer to a USD account gives $100.00', async () => {
+    const s = await setup();
+    const usd = await s.account('Cash USD', 'USD');
+    const wallet = await s.account('SuperQi');
+    const e = entry({ kind: 'transfer', accountId: wallet.id, toAccountId: usd.id, amount: 131_000 });
+    expect(await applyWidgetEntry(s.deps, e)).toMatchObject({ ok: true });
+    expect((await s.rows()).find((t) => t.accountId === usd.id && t.kind === 'transfer')).toMatchObject({ amount: 10_000 });
+  });
+
+  test('borrowed from a USD liability into an IQD account converts', async () => {
+    const s = await setup();
+    const wallet = await s.account('SuperQi');
+    const loan = await s.account('Mum USD', 'USD', 'liability');
+    const e = entry({ kind: 'borrowed', accountId: wallet.id, personId: loan.id, amount: 4_200 });
+    expect(await applyWidgetEntry(s.deps, e)).toMatchObject({ ok: true, label: '$42.00 · Mum USD → SuperQi' });
+    expect((await s.rows()).filter((t) => t.kind === 'transfer')).toMatchObject([
+      { accountId: loan.id, amount: -4_200 },
+      { accountId: wallet.id, amount: 55_020, categoryId: s.rta },
+    ]);
+  });
+
+  test('paidBack to a USD liability from an IQD account converts', async () => {
+    const s = await setup();
+    const wallet = await s.account('SuperQi');
+    const loan = await s.account('Mum USD', 'USD', 'liability');
+    const e = entry({ kind: 'paidBack', accountId: wallet.id, personId: loan.id, categoryId: s.cat('Fuel'), amount: 131_000 });
+    expect(await applyWidgetEntry(s.deps, e)).toMatchObject({ ok: true });
+    expect((await s.rows()).find((t) => t.accountId === loan.id && t.kind === 'transfer')).toMatchObject({ amount: 10_000 });
+  });
+
+  test('a missing rate fails with the rate error and an amount that rounds to zero is too small', async () => {
+    const s = await setup();
+    const usd = await s.account('Cash USD', 'USD');
+    const wallet = await s.account('SuperQi');
+    const e = entry({ kind: 'transfer', accountId: wallet.id, toAccountId: usd.id, amount: 1 });
+    expect(await applyWidgetEntry(s.deps, e)).toEqual({ clientId: e.clientId, ok: false, error: 'Amount too small to convert' });
+    const e2 = entry({ kind: 'transfer', accountId: usd.id, toAccountId: wallet.id });
+    const r = await applyWidgetEntry({ ...s.deps, getRate: () => 0 }, e2);
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('exchange rate for USD') });
+    expect(await s.repo.get('transactions', e.clientId)).toBeNull();
+    expect(await s.repo.get('transactions', e2.clientId)).toBeNull();
   });
 });
 

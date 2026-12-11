@@ -70,6 +70,18 @@ export function toIqd(minor: number, currency: CurrencyCode, rateMilli: number):
   return result === 0 ? 0 : result;
 }
 
+/** Inverse of toIqd: minor units of `currency` worth `iqd` at rateMilli. Half away from zero. */
+export function fromIqd(iqd: number, currency: CurrencyCode, rateMilli: number): number {
+  const { decimals } = CURRENCIES[currency];
+  const num = BigInt(iqd) * 10n ** BigInt(decimals) * 1000n;
+  const den = BigInt(rateMilli);
+  const neg = num < 0n;
+  const absNum = neg ? -num : num;
+  const q = (absNum * 2n + den) / (den * 2n);
+  const result = Number(neg ? -q : q);
+  return result === 0 ? 0 : result;
+}
+
 /** Parse an exchange rate (IQD per 1 major unit) into rateMilli. Null if invalid, ≤ 0, or > 3 decimals. */
 export function parseRate(text: string): number | null {
   const s = normalise(text);

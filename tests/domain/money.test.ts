@@ -1,4 +1,4 @@
-import { formatMoney, parseAmount, toIqd, parseRate } from '../../src/domain/money';
+import { formatMoney, fromIqd, parseAmount, toIqd, parseRate } from '../../src/domain/money';
 
 test('formats IQD and USD', () => {
   expect(formatMoney(350000,'IQD')).toBe('350,000');
@@ -25,4 +25,16 @@ test('parseRate', () => {
   expect(parseRate('1480')).toBe(1480000);
   expect(parseRate('1478.5')).toBe(1478500);
   expect(parseRate('0')).toBeNull();
+});
+
+describe('fromIqd', () => {
+  test('inverts toIqd and rounds half away from zero', () => {
+    expect(fromIqd(131000, 'USD', 1_310_000)).toBe(10000);
+    expect(fromIqd(55020, 'USD', 1_310_000)).toBe(4200);
+    expect(fromIqd(500, 'IQD', 1000)).toBe(500);
+    expect(fromIqd(1, 'USD', 1_310_000)).toBe(0); // 0.076 cents
+    expect(fromIqd(7, 'USD', 1_310_000)).toBe(1); // 0.53 cents
+    expect(fromIqd(-7, 'USD', 1_310_000)).toBe(-1);
+    expect(fromIqd(0, 'USD', 1_310_000)).toBe(0);
+  });
 });
