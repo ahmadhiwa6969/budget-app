@@ -59,7 +59,8 @@ class QuickAddActionReceiver : BroadcastReceiver() {
       ACTION_CHIP -> QuickAdd.change(context, id) { it.withCategory(if (it.categoryId == arg) null else arg) }
       ACTION_LOAN_KIND -> LoanKind.entries.firstOrNull { it.name == arg }?.let { k -> QuickAdd.change(context, id) { it.withLoanKind(k) } }
       ACTION_SAVE -> QuickAdd.save(context, id)
-      ACTION_DISMISS -> QuickAdd.change(context, id) { if (it.status == Status.SAVED || it.status == Status.QUEUED) it.copy(status = Status.IDLE, message = null) else it }
+      // Only "Saved" is dismissed: a queued entry's digits stay (and keep Save blocked) until its result.
+      ACTION_DISMISS -> QuickAdd.change(context, id) { if (it.status == Status.SAVED) it.copy(status = Status.IDLE, message = null) else it }
     }
   }
 
@@ -90,11 +91,9 @@ internal object QuickAdd {
 
   private fun store(context: Context, id: Int, s: WidgetState) = WidgetStore.setWidgetState(context, id, QuickAddJson.stateJson(s))
 
-  /** Settles [s] against the recorded result of its pending entry and the status timeouts. */
-  private fun settled(context: Context, s: WidgetState): WidgetState {
-    val result = s.pendingClientId?.let { QuickAddJson.result(WidgetStore.resultFor(context, it)) }
-    return s.settle(result, System.currentTimeMillis())
-  }
+  /** Settles [s] against the recorded results of its outstanding entries and the status timeouts. */
+  private fun settled(context: Context, s: WidgetState): WidgetState =
+    s.settle({ id: String -> QuickAddJson.result(WidgetStore.resultFor(context, id)) }, System.currentTimeMillis())
 
   /** The stored state, reconciled with the snapshot and settled. */
   fun state(context: Context, id: Int, snap: Snapshot): WidgetState = current(context, id, snap)
@@ -143,7 +142,7 @@ internal object QuickAdd {
     val before = settled(context, reconciled)
     val s = before.withKey(key)
     store(context, id, s)
-    if (before == reconciled && s.status == before.status) {
+    if (before == reconciled && s.shownStatus == before.shownStatus) {
       manager(context).partiallyUpdateAppWidget(id, QuickAddRenderer.keys(context, s, snap))
     } else {
       draw(context, id, s, snap)

@@ -60,15 +60,22 @@ describe('buildSnapshot', () => {
     expect(s.chips.expense).toEqual(['c3', 'c1', 'c2', 'c4']);
   });
 
-  test('income chips start with the Ready to Assign category id, then up to 3 inflow categories by use', () => {
+  test('income chips are Ready to Assign, then up to 3 non-system, non-Money-owed categories used by inflows in 60 days, by count', () => {
     const rate = cat('rate', 'gA', 50, { systemKey: 'fx_rate_change' });
     const transactions = [
-      ...repeat(3, () => tx('cash', 'rate', '2026-12-01', 500)),
-      ...repeat(5, () => tx('cash', 'rta', '2026-12-01', 500)),
-      ...repeat(9, () => tx('cash', 'c1', '2026-12-01', -500)),
+      ...repeat(9, () => tx('cash', 'rate', '2026-12-01', 500)), // system: never a chip
+      ...repeat(9, () => tx('cash', 'lentA', '2026-12-01', 500)), // Money owed: never a chip
+      ...repeat(5, () => tx('cash', 'rta', '2026-12-01', 500)), // already first
+      ...repeat(9, () => tx('cash', 'c5', '2026-12-01', -500)), // spending, not an inflow
+      ...repeat(9, () => tx('cash', 'c5', '2026-10-01', 500)), // too old
+      ...repeat(4, () => tx('cash', 'c2', '2026-12-01', 500)),
+      ...repeat(3, () => tx('cash', 'c3', '2026-11-20', 500)),
+      ...repeat(2, () => tx('cash', 'c1', '2026-11-01', 500)),
+      ...repeat(1, () => tx('cash', 'c4', '2026-11-01', 500)),
+      tx('cash', 'c4', '2026-12-01', 500, { kind: 'transfer' }), // not a normal transaction
     ];
-    const s = buildSnapshot(input({ categories: [rta, rate, ...c], transactions }));
-    expect(s.chips.income).toEqual(['rta', 'rate']);
+    const s = buildSnapshot(input({ categories: [rta, rate, ...c, lentA], transactions }));
+    expect(s.chips.income).toEqual(['rta', 'c2', 'c3', 'c1']);
     expect(buildSnapshot(input()).chips.income).toEqual(['rta']);
   });
 

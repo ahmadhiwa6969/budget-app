@@ -131,10 +131,11 @@ internal object QuickAddRenderer {
         picks += accountChip to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
       }
       Tab.TRANSFER -> {
-        chips += Chip("From ${account?.name ?: "…"} ›", false, picker(context, widgetId, SLOT_CHIP, PickerActivity.FIELD_ACCOUNT))
-        chips += Chip("To ${snap.account(state.toAccountId)?.name ?: "…"} ›", false, picker(context, widgetId, SLOT_CHIP + 1, PickerActivity.FIELD_TO_ACCOUNT))
+        // In the picks row, so the status line (over the chip row) never hides the accounts.
+        picks += "From ${account?.name ?: "…"} ›" to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
+        picks += "To ${snap.account(state.toAccountId)?.name ?: "…"} ›" to picker(context, widgetId, SLOT_PICK + 1, PickerActivity.FIELD_TO_ACCOUNT)
         if (state.categoryRequired) {
-          chips += Chip("${name(state.categoryId) ?: "Category"} ›", false, picker(context, widgetId, SLOT_CHIP + 2, PickerActivity.FIELD_CATEGORY))
+          picks += "${name(state.categoryId) ?: "Category"} ›" to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
         }
       }
       Tab.LOAN -> {
@@ -183,8 +184,8 @@ internal object QuickAddRenderer {
     v.setBoolean(R.id.qa_save, "setEnabled", state.canSave)
     v.setOnClickPendingIntent(R.id.qa_save, action(context, widgetId, SLOT_SAVE, QuickAddActionReceiver.ACTION_SAVE))
 
-    // Status line over the picks and amount
-    val status = when (state.status) {
+    // Status line over the chip row: it never covers the amount or the account pick.
+    val status = when (state.shownStatus) {
       Status.IDLE -> null
       Status.SAVING -> SAVING
       Status.SAVED -> WidgetState.savedText(state.message ?: "", snap.showAmounts)
@@ -196,8 +197,11 @@ internal object QuickAddRenderer {
       v.setTextViewText(R.id.qa_status, status)
       v.setOnClickPendingIntent(
         R.id.qa_status,
-        if (state.status == Status.FAILED) openApp(context, widgetId, SLOT_STATUS, addLink(state))
-        else action(context, widgetId, SLOT_STATUS, QuickAddActionReceiver.ACTION_DISMISS),
+        when (state.shownStatus) {
+          Status.FAILED -> openApp(context, widgetId, SLOT_STATUS, addLink(state))
+          Status.QUEUED -> openApp(context, widgetId, SLOT_STATUS, null) // opening Budget applies the queue
+          else -> action(context, widgetId, SLOT_STATUS, QuickAddActionReceiver.ACTION_DISMISS)
+        },
       )
     }
     return v

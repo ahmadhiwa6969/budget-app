@@ -75,7 +75,7 @@ describe('runWidgetSave', () => {
     const db = await driver.open();
     (db as any).$client = { closeAsync: jest.fn(async () => { throw new Error('boom'); }) };
     mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
-    await expect(runWidgetSave()).resolves.toBeUndefined();
+    await expect(runWidgetSave()).resolves.toEqual([]);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -112,6 +112,36 @@ describe('runWidgetSave', () => {
     const rows = await createSqliteRepository(first, 'b1').list<Transaction>('transactions');
     expect(rows).toHaveLength(1);
     expect(mockSnapshots.at(-1)).toMatchObject({ budgetId: 'b1', ready: true });
+  });
+
+  test('bootstrapTarget closes the db it opened when reading the budget or the rates throws', async () => {
+    const closeAsync = jest.fn(async () => {});
+    const notADb = { $client: { closeAsync } }; // getSetting throws on it
+    await expect(bootstrapTarget({ open: jest.fn(async () => notADb), destroy: jest.fn() } as any)).rejects.toThrow();
+    expect(closeAsync).toHaveBeenCalledTimes(1);
+
+    const driver = testDeviceDb({ 'budget.id': 'b1' });
+    const db = await driver.open();
+    const close2 = jest.fn(async () => {});
+    (db as any).$client = { closeAsync: close2 };
+    const spy = jest.spyOn(require('../../../src/data/sqliteRepository'), 'createSqliteRepository').mockImplementation((() => ({
+      list: async () => { throw new Error('no such table: rates'); },
+    })) as any);
+    try {
+      await expect(bootstrapTarget({ open: jest.fn(async () => db), destroy: jest.fn() } as any)).rejects.toThrow('no such table');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(close2).toHaveBeenCalledTimes(1);
+  });
+
+  test('runWidgetSave resolves with the failed entries, their amount with the currency code, and the error', async () => {
+    const repo = createMemoryRepository('b1');
+    const { services, acc, food } = await seed(repo);
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: null });
+    const bad = { ...entry('b1', acc.id, 'gone', 'x1'), amount: 25_000 };
+    mockQueue = [bad, entry('b1', acc.id, food, 'x2')];
+    expect(await runWidgetSave()).toEqual([{ entry: bad, amountText: 'IQD 25,000', error: 'Category not found' }]);
   });
 
   test("no budget id → every pending entry completes ok:false 'Open Budget to get started'", async () => {

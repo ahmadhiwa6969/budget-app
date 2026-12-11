@@ -1,4 +1,3 @@
-import { isInflowCategory } from '../../data/serviceUtils';
 import { CURRENCIES } from '../../domain/currency';
 import { formatMoney } from '../../domain/money';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
@@ -58,7 +57,8 @@ export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
   const expense = [...new Set([...mostUsed, ...fallback])].slice(0, MAX_CHIPS);
 
   const rta = live.find((c) => c.systemKey === 'rta');
-  const inflowUsed = useCounts((t, c) => t.amount > 0 && isInflowCategory(c) && c.systemKey !== 'rta');
+  // Ready to Assign, then the categories inflows were filed under most (refunds, reimbursements...).
+  const inflowUsed = useCounts((t, c) => t.amount > 0 && spending(c));
   const income = [...(rta ? [rta.id] : []), ...inflowUsed].slice(0, MAX_CHIPS);
 
   const open = openAccounts(accounts);

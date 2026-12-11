@@ -5,7 +5,7 @@ import type { Account, Assignment, Category, CategoryGroup, Subtransaction, Tran
 import { getSetting, type Db } from '../../data/sqliteRepository';
 import { accountTotals } from '../accounts/balances';
 import { setSnapshot } from '../../platform/widgets';
-import { snapshotGeneration } from './liveTarget';
+import { getLiveTarget, snapshotGeneration } from './liveTarget';
 import { buildSnapshot } from './snapshot';
 import { KEY_WIDGET_AMOUNTS } from './types';
 
@@ -42,4 +42,13 @@ export async function publishSnapshot(repo: Repository, budgetId: string, db: Db
       now: now.toISOString(),
     }),
   );
+}
+
+/**
+ * Publishes again through the mounted app's live target, for a change the repository does not see
+ * (the "Show amounts on widgets" setting). A no-op when no budget is open or widgets are unavailable.
+ */
+export async function republishWidgets(): Promise<void> {
+  const t = getLiveTarget();
+  if (t) await publishSnapshot(t.repo, t.budgetId, t.db);
 }

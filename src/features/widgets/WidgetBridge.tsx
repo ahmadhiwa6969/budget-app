@@ -1,12 +1,14 @@
+import { router, type Href } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import type { Repository } from '../../data/repository';
 import type { Services } from '../../data/services';
 import type { Db } from '../../data/sqliteRepository';
 import type { SyncStatus } from '../../data/sync/syncEngine';
 import type { CurrencyCode } from '../../domain/currency';
-import { clearAll, widgetsAvailable } from '../../platform/widgets';
-import { runWidgetSave } from './headless';
+import { widgetsAvailable } from '../../platform/widgets';
+import type { WidgetEntryKind } from './entries';
+import { runWidgetSave, type FailedWidgetEntry } from './headless';
 import { registerLiveTarget } from './liveTarget';
 import { publishSnapshot } from './publish';
 
@@ -22,6 +24,28 @@ export type WidgetBridgeProps = {
 };
 
 const warn = (what: string) => (e: unknown) => console.warn(`Widgets: ${what}:`, e);
+
+/** The Add screen mode for a widget entry kind (as the widget's "Couldn't save — tap to open" link). */
+const ADD_MODE: Record<WidgetEntryKind, 'expense' | 'income' | 'transfer'> = {
+  expense: 'expense',
+  lent: 'expense',
+  income: 'income',
+  repaid: 'income',
+  transfer: 'transfer',
+  borrowed: 'transfer',
+  paidBack: 'transfer',
+};
+
+/** Tells the user about a widget entry this app's drain could not save, so the amount is not lost silently. */
+function showFailed({ entry, amountText, error }: FailedWidgetEntry) {
+  Alert.alert("A widget entry wasn't saved", `${amountText}: ${error}`, [
+    { text: 'Dismiss', style: 'cancel' },
+    {
+      text: 'Add it now',
+      onPress: () => router.push({ pathname: '/add', params: { mode: ADD_MODE[entry.kind], accountId: entry.accountId } } as Href),
+    },
+  ]);
+}
 
 /** Keeps the home-screen widgets in step with the open budget. Renders nothing; native only. */
 export function WidgetBridge(props: WidgetBridgeProps) {
@@ -39,10 +63,13 @@ function Active({ repo, services, budgetId, getRate, db, syncStatus }: WidgetBri
       if (alive) publishSnapshot(repo, budgetId, db).catch(warn('could not publish the snapshot'));
     };
     const drain = () =>
-      runWidgetSave().catch((e) => {
-        warn('could not apply widget entries')(e);
-        publish(); // the widgets still get a snapshot
-      });
+      runWidgetSave().then(
+        (failed) => failed.forEach(showFailed),
+        (e) => {
+          warn('could not apply widget entries')(e);
+          publish(); // the widgets still get a snapshot
+        },
+      );
 
     void drain(); // applies what the widgets queued, then publishes (the mount snapshot)
     const unsub = repo.onChange(() => {

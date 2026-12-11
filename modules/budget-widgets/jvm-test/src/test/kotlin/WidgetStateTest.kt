@@ -1,3 +1,4 @@
+import app.budget.widgets.core.Keypad
 import app.budget.widgets.core.LoanKind
 import app.budget.widgets.core.SaveResult
 import app.budget.widgets.core.SnapAccount
@@ -202,6 +203,58 @@ class WidgetStateTest {
     assertEquals(Status.QUEUED, queued.status)
     assertEquals("c1", queued.pendingClientId) // a later result is still shown
     assertEquals(Status.SAVED, queued.settle(SaveResult("c1", true, "IQD 5"), now = 20_000).status)
+  }
+
+  @Test
+  fun `queued keeps the digits and blocks Save for that entry until the user changes the amount`() {
+    val queued = state(Tab.EXPENSE) { withCategory("food").type("2", "5") }.saving("c1", now = 0).settle(null, now = 10_000)
+    assertEquals(Status.QUEUED, queued.status)
+    assertEquals("25", queued.digits)
+    assertFalse(queued.canSave) // the same entry is already queued
+    val cleared = queued.withKey(Keypad.CLEAR)
+    assertEquals("", cleared.digits)
+    assertEquals(Status.IDLE, cleared.status)
+    assertNull(cleared.pendingClientId)
+    assertTrue(cleared.withKey("7").canSave)
+    // A late success for the queued entry clears the kept digits.
+    val saved = queued.settle(SaveResult("c1", true, "IQD 25 · Food"), now = 20_000)
+    assertEquals(Status.SAVED, saved.shownStatus)
+    assertEquals("", saved.digits)
+    // A late failure keeps them and shows the error.
+    val failed = queued.settle(SaveResult("c1", false, "database is locked"), now = 20_000)
+    assertEquals(Status.FAILED, failed.shownStatus)
+    assertEquals("25", failed.digits)
+    assertTrue(failed.canSave)
+  }
+
+  @Test
+  fun `a later save does not hide an earlier entry's failure`() {
+    val first = state(Tab.EXPENSE) { withCategory("food").type("2", "5") }.saving("c1", now = 0).settle(null, now = 10_000)
+    val second = first.withKey(Keypad.CLEAR).type("7").reconcile(snap).saving("c2", now = 11_000)
+    assertEquals(listOf("c1", "c2"), second.outstanding)
+    val results = mapOf("c1" to SaveResult("c1", false, "Account not found"), "c2" to SaveResult("c2", true, "IQD 7 · Food"))
+    val after = second.settle({ id: String -> results[id] }, now = 12_000)
+    assertEquals(Status.SAVED, after.status)
+    assertEquals(Status.FAILED, after.shownStatus) // the earlier error wins over the later "Saved"
+    assertEquals(listOf("c1"), after.failed)
+    assertEquals(emptyList(), after.outstanding)
+    // Still shown after the "Saved" timeout; the next key acknowledges it.
+    val later = after.settle({ _: String -> null }, now = 20_000)
+    assertEquals(Status.FAILED, later.shownStatus)
+    assertEquals(Status.IDLE, later.withKey("1").shownStatus)
+    // While a newer save is in flight, "Saving…" shows; the failure follows it.
+    val busy = first.withKey(Keypad.CLEAR).type("7").reconcile(snap).saving("c2", now = 11_000)
+      .settle({ id: String -> if (id == "c1") SaveResult("c1", false, "x") else null }, now = 11_500)
+    assertEquals(Status.SAVING, busy.shownStatus)
+    assertEquals(Status.FAILED, busy.settle({ id: String -> if (id == "c2") SaveResult("c2", true, "IQD 7") else null }, now = 12_000).shownStatus)
+  }
+
+  @Test
+  fun `outstanding entries are capped`() {
+    var s = state(Tab.EXPENSE) { withCategory("food") }
+    for (i in 1..30) s = s.withKey(Keypad.CLEAR).type("5").saving("c$i", now = i * 100_000L).settle(null, now = i * 100_000L + 10_000)
+    assertEquals(WidgetState.MAX_OUTSTANDING, s.outstanding.size)
+    assertEquals("c30", s.outstanding.last())
   }
 
   @Test

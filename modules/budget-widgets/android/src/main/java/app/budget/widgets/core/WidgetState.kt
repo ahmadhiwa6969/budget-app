@@ -48,7 +48,12 @@ data class WidgetState(
   val status: Status = Status.IDLE,
   /** The saved label while [Status.SAVED]. */
   val message: String? = null,
+  /** The entry whose digits are on screen (saving or queued); Save is blocked while it is set. */
   val pendingClientId: String? = null,
+  /** Every entry this widget queued that has no result yet, oldest first (includes [pendingClientId]). */
+  val outstanding: List<String> = emptyList(),
+  /** Entries of this widget that failed and the user has not acknowledged yet, most recent first. */
+  val failed: List<String> = emptyList(),
   /** When [status] was set (ms), for the 2 s "Saved" and 10 s "Queued" timeouts. */
   val since: Long = 0,
   /** Set by [reconcile]: decimals of the currency the amount is typed in. */
@@ -56,16 +61,34 @@ data class WidgetState(
   /** Set by [reconcile]: the tab needs a category (a transfer with exactly one liability side, paid back). */
   val categoryRequired: Boolean = false,
 ) {
-  /** Keeps the account; clears the amount and the tab's picks. A save in flight stays guarded. */
-  fun withTab(t: Tab): WidgetState =
-    copy(
+  /**
+   * Keeps the account; clears the amount and the tab's picks, and acknowledges failures. A save in
+   * flight stays guarded. A queued entry stays outstanding (its result is still shown).
+   */
+  fun withTab(t: Tab): WidgetState {
+    val busy = status == Status.SAVING
+    return copy(
       tab = t, digits = "", categoryId = null, toAccountId = null, personId = null,
-      status = if (status == Status.SAVING) status else Status.IDLE, message = null,
+      status = if (busy) status else Status.IDLE, message = null,
+      pendingClientId = if (busy) pendingClientId else null, failed = if (busy) failed else emptyList(),
     )
+  }
 
-  /** Keys are ignored while saving (the status line covers the amount); any other status clears. */
+  /**
+   * Keys are ignored while saving; otherwise a key acknowledges failures and makes a new entry (a queued
+   * one stays outstanding, so its result is still shown, but no longer blocks Save).
+   */
   fun withKey(key: String): WidgetState =
-    if (status == Status.SAVING) this else copy(digits = Keypad.applyKey(digits, key, decimals), status = Status.IDLE, message = null)
+    if (status == Status.SAVING) this
+    else copy(digits = Keypad.applyKey(digits, key, decimals), status = Status.IDLE, message = null, pendingClientId = null, failed = emptyList())
+
+  /** What the status line shows: "Saving…" first, then any unacknowledged failure, then [status]. */
+  val shownStatus: Status
+    get() = when {
+      status == Status.SAVING -> Status.SAVING
+      failed.isNotEmpty() -> Status.FAILED
+      else -> status
+    }
 
   fun withLoanKind(k: LoanKind): WidgetState =
     copy(loanKind = k, personId = if (k.owesMe == loanKind.owesMe) personId else null, categoryId = null)
@@ -156,37 +179,56 @@ data class WidgetState(
     }
   }
 
-  /** Save is accepted when the entry is complete and no save from this widget is in flight. */
-  val canSave: Boolean get() = status != Status.SAVING && toEntry("-", "-", "-") != null
+  /** Save is accepted when the entry is complete and the amount on screen is not already saving or queued. */
+  val canSave: Boolean get() = status != Status.SAVING && pendingClientId == null && toEntry("-", "-", "-") != null
 
   fun saving(clientId: String, now: Long): WidgetState =
-    copy(status = Status.SAVING, pendingClientId = clientId, since = now, message = null)
+    copy(
+      status = Status.SAVING, pendingClientId = clientId, since = now, message = null, failed = emptyList(),
+      outstanding = (outstanding - clientId + clientId).takeLast(MAX_OUTSTANDING),
+    )
+
+  /** [settle] with the single recorded result for [pendingClientId] (or another outstanding entry). */
+  fun settle(result: SaveResult?, now: Long): WidgetState = settle({ id: String -> result?.takeIf { it.clientId == id } }, now)
 
   /**
-   * Applies the recorded [result] for [pendingClientId] (ignored for another id) and the timeouts:
-   * "Saved" shows for [SAVED_MS] then returns to idle; with no result after [QUEUED_MS] the entry stays
-   * queued for the app and the widget is free again. Digits reset on success (tab and account kept) and
-   * on "Queued"; an error keeps them.
+   * Applies the recorded results of this widget's outstanding entries and the timeouts. For the entry on
+   * screen: ok shows "Saved" (for [SAVED_MS], then idle) and clears the digits; an error keeps them.
+   * Any failure, of that entry or an earlier one, is kept in [failed] until the user acknowledges it,
+   * so a later save cannot hide it. With no result after [QUEUED_MS] the entry stays queued for the
+   * app: the digits stay and Save stays blocked for them.
    */
-  fun settle(result: SaveResult?, now: Long): WidgetState {
-    if (pendingClientId != null && result != null && result.clientId == pendingClientId) {
-      val wasSaving = status == Status.SAVING
-      return if (result.ok) {
-        copy(status = Status.SAVED, message = result.text, digits = if (wasSaving) "" else digits, pendingClientId = null, since = now)
-      } else {
-        copy(status = Status.FAILED, message = null, pendingClientId = null, since = now)
+  fun settle(resultFor: (String) -> SaveResult?, now: Long): WidgetState {
+    val watched = (outstanding + listOfNotNull(pendingClientId)).distinct()
+    val resolved = watched.mapNotNull { id -> resultFor(id)?.takeIf { it.clientId == id } }
+    var s = this
+    if (resolved.isNotEmpty()) {
+      val done = resolved.map { it.clientId }.toSet()
+      val newlyFailed = resolved.filter { !it.ok }.map { it.clientId }.reversed()
+      s = s.copy(outstanding = outstanding.filter { it !in done }, failed = (newlyFailed + failed).distinct().take(MAX_OUTSTANDING))
+      val mine = resolved.firstOrNull { it.clientId == pendingClientId }
+      if (mine != null) {
+        val onScreen = status == Status.SAVING || status == Status.QUEUED
+        s = if (mine.ok) {
+          s.copy(status = Status.SAVED, message = mine.text, digits = if (onScreen) "" else digits, pendingClientId = null, since = now)
+        } else {
+          s.copy(status = Status.FAILED, message = null, pendingClientId = null, since = now)
+        }
+        return s
       }
     }
     return when {
-      status == Status.SAVING && now - since >= QUEUED_MS -> copy(status = Status.QUEUED, digits = "", since = now)
-      status == Status.SAVED && now - since >= SAVED_MS -> copy(status = Status.IDLE, message = null)
-      else -> this
+      s.status == Status.SAVING && now - s.since >= QUEUED_MS -> s.copy(status = Status.QUEUED, since = now)
+      s.status == Status.SAVED && now - s.since >= SAVED_MS -> s.copy(status = Status.IDLE, message = null)
+      else -> s
     }
   }
 
   companion object {
     const val SAVED_MS = 2_000L
     const val QUEUED_MS = 10_000L
+    /** Outstanding and failed entries kept per widget (the app keeps the last 20 results). */
+    const val MAX_OUTSTANDING = 20
     const val HIDDEN_AMOUNT = "•••••"
 
     /**

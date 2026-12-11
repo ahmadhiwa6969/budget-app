@@ -72,6 +72,8 @@ internal object QuickAddJson {
         status = enumOr(o.str("status"), Status.IDLE),
         message = o.str("message"),
         pendingClientId = o.str("pendingClientId"),
+        outstanding = o.optJSONArray("outstanding").strings(),
+        failed = o.optJSONArray("failed").strings(),
         since = o.optLong("since", 0),
       )
     } catch (e: Exception) {
@@ -95,6 +97,8 @@ internal object QuickAddJson {
       .put("status", s.status.name)
       .putOpt("message", s.message)
       .putOpt("pendingClientId", s.pendingClientId)
+      .put("outstanding", JSONArray(s.outstanding))
+      .put("failed", JSONArray(s.failed))
       .put("since", s.since)
       .toString()
 

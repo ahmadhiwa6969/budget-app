@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Platform, ScrollView, Switch, Text, View } from "react-native";
 import { getSetting, setSetting } from "../../data/sqliteRepository";
 import { LOCK_ENABLED_KEY, LOCK_TIMEOUT_KEY } from "../../platform/appLock";
+import { republishWidgets } from "../widgets/publish";
 import { KEY_WIDGET_AMOUNTS } from "../widgets/types";
 import { Chip } from "../../ui/components";
 import { theme } from "../../ui/theme";
@@ -125,9 +126,13 @@ export function SecurityScreen() {
                 value={widgetAmounts}
                 trackColor={{ true: theme.color.accent }}
                 onValueChange={(v) =>
-                  void save(KEY_WIDGET_AMOUNTS, v ? "1" : "0", () =>
-                    setWidgetAmounts(v),
-                  )
+                  void save(KEY_WIDGET_AMOUNTS, v ? "1" : "0", () => {
+                    setWidgetAmounts(v);
+                    // The home screen must stop (or start) showing amounts now, not at the next data change.
+                    republishWidgets().catch((e) =>
+                      console.warn("Widgets: could not publish the snapshot:", e),
+                    );
+                  })
                 }
               />
             </View>

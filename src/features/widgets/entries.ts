@@ -55,6 +55,17 @@ async function labelFor(repo: Repository, row: Transaction): Promise<string> {
   return `${amount} · ${c.name.startsWith(LENT_PREFIX) ? c.name.slice(LENT_PREFIX.length) : c.name}`;
 }
 
+/** Just the amount ("IQD 25,000"), for when the full label cannot be built. */
+async function fallbackLabel(repo: Repository, row: Transaction): Promise<string> {
+  try {
+    const account = await repo.get<Account>('accounts', row.accountId);
+    if (account) return moneyLabel(Math.abs(row.amount), account.currency);
+  } catch {
+    // fall through
+  }
+  return 'Transaction';
+}
+
 /** Cross-currency transfers need the received amount: sent -> IQD at the from rate -> receiving currency. */
 function receivedFor(getRate: EntryDeps['getRate'], from: Account, to: Account, amount: number): { receivedAmount?: number } {
   if (from.currency === to.currency) return {};
@@ -113,7 +124,8 @@ export async function applyWidgetEntry(deps: EntryDeps, e: WidgetEntry): Promise
     if (e.budgetId !== deps.budgetId) reject('Different budget');
     const existing = await deps.repo.get<Transaction>('transactions', e.clientId);
     const row = existing ?? (await write(deps, e));
-    return { clientId: e.clientId, ok: true, label: await labelFor(deps.repo, row) };
+    // The row is written: report ok whatever happens to the label, or a retry would save it twice.
+    return { clientId: e.clientId, ok: true, label: await labelFor(deps.repo, row).catch(() => fallbackLabel(deps.repo, row)) };
   } catch (err) {
     return { clientId: e.clientId, ok: false, error: err instanceof Error ? err.message : String(err) };
   }

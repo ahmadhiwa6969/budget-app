@@ -59,9 +59,10 @@ Paper style colours from the parent spec (surface white, ink `#15171A`, muted `#
 - **Expense:** chips are the 4 most-used categories in the last 60 days (fallback: first 4 non-system
   categories). `→` opens the category picker. The selected chip is highlighted. The account chip is
   the payment account.
-- **Income:** the first chip is **Ready to Assign** (selected by default), then the 3 most-used
-  income categories. Same account chip.
-- **Transfer:** the chip row becomes `From [Cash ›]  →  To [SuperQi ›]`. If exactly one side is an
+- **Income:** the first chip is **Ready to Assign** (selected by default), then up to 3
+  non-system, non-Money-owed categories most used by inflow (positive) normal transactions in the
+  last 60 days, by count (final-review ruling). Same account chip.
+- **Transfer:** the picks row shows `From [Cash ›]  To [SuperQi ›]` (not the chip row, so the status line never covers them). If exactly one side is an
   "I owe" account, a category chip appears, as the app's TransferForm requires.
 - **Loan:** four choice chips: **Lent**, **Got paid back**, **Borrowed**, **Paid back**. Then a
   person chip and the account chip.

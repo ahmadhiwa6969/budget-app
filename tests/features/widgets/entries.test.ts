@@ -251,6 +251,24 @@ describe('processPending', () => {
     expect(await s.rows()).toHaveLength(count);
   });
 
+  test('a saved entry whose label cannot be built still reports ok (with the amount), so a retry cannot duplicate it', async () => {
+    const s = await setup();
+    const cash = await s.account('Cash');
+    const e = entry({ accountId: cash.id, categoryId: s.cat('Groceries') });
+    const repo = {
+      ...s.repo,
+      get: async (table: string, id: string) => {
+        // Category reads fail once the row is written (the label step), not before (validation).
+        if (table === 'categories' && (await s.repo.get('transactions', e.clientId))) throw new Error('disk I/O error');
+        return s.repo.get(table as any, id);
+      },
+    } as typeof s.repo;
+    const deps = { ...s.deps, repo };
+    expect(await applyWidgetEntry(deps, e)).toEqual({ clientId: e.clientId, ok: true, label: 'IQD 25,000' });
+    expect(await applyWidgetEntry(deps, e)).toEqual({ clientId: e.clientId, ok: true, label: 'IQD 25,000' });
+    expect((await s.rows()).filter((t) => t.id === e.clientId)).toHaveLength(1);
+  });
+
   test('never throws when the repository fails', async () => {
     const s = await setup();
     const cash = await s.account('Cash');
