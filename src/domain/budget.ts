@@ -35,6 +35,53 @@ function prevMonth(m: string): string {
   return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
 }
 
+export type BudgetLine = {
+  date: string;
+  categoryId: string | null;
+  amountIqd: number;
+  kind: Transaction['kind'];
+  accountId: string;
+};
+
+/**
+ * Every line the budget books, in input order: transactions on on-budget accounts ("I owe" accounts are
+ * tracking accounts and never touch the budget); a transfer only when its peer is an "I owe" account
+ * (repaying debt is spending, borrowing is income — between two on-budget accounts it moves money without
+ * changing it); a live split's live subs (kind 'normal') plus its non-zero remainder (categoryId null).
+ */
+export function forEachBudgetLine(input: BudgetInput, visit: (l: BudgetLine) => void): void {
+  const offBudget = new Set(input.accounts.filter((a) => a.type === 'liability').map((a) => a.id));
+  const emit = (t: Transaction, categoryId: string | null, amountIqd: number, kind: Transaction['kind']) =>
+    visit({ date: t.date, categoryId, amountIqd, kind, accountId: t.accountId });
+
+  const liveParents = new Map<string, Transaction>();
+  const subSums = new Map<string, number>();
+  for (const t of input.transactions) {
+    if (t.deleted || offBudget.has(t.accountId)) continue;
+    if (t.kind === 'transfer') {
+      if (t.transferAccountId !== null && offBudget.has(t.transferAccountId)) emit(t, t.categoryId, t.amountIqd, t.kind);
+      continue;
+    }
+    if (t.kind === 'split') {
+      liveParents.set(t.id, t);
+      subSums.set(t.id, 0);
+      continue;
+    }
+    emit(t, t.categoryId, t.amountIqd, t.kind);
+  }
+  for (const s of input.subtransactions) {
+    if (s.deleted) continue;
+    const p = liveParents.get(s.transactionId);
+    if (!p) continue;
+    subSums.set(p.id, (subSums.get(p.id) ?? 0) + s.amountIqd);
+    emit(p, s.categoryId, s.amountIqd, 'normal');
+  }
+  for (const [id, p] of liveParents) {
+    const diff = p.amountIqd - (subSums.get(id) ?? 0);
+    if (diff !== 0) emit(p, null, diff, 'normal');
+  }
+}
+
 export function computeBudget(input: BudgetInput, month: string): MonthView {
   const rowCats: string[] = [];
   const rtaCats = new Set<string>();
@@ -83,38 +130,8 @@ export function computeBudget(input: BudgetInput, month: string): MonthView {
     }
   };
 
-  // "I owe" accounts are tracking (off-budget) accounts: nothing on them touches the budget. A transfer
-  // between two on-budget accounts moves money without changing it; a transfer with exactly one side on
-  // a liability counts on the on-budget side as an ordinary line (repaying debt is spending, borrowing is income).
-  const offBudget = new Set(input.accounts.filter((a) => a.type === 'liability').map((a) => a.id));
-
-  const liveParents = new Map<string, Transaction>();
-  const subSums = new Map<string, number>();
-  for (const t of input.transactions) {
-    if (t.deleted || offBudget.has(t.accountId)) continue;
-    if (t.kind === 'transfer') {
-      if (t.transferAccountId !== null && offBudget.has(t.transferAccountId))
-        line(monthOf(t.date), t.categoryId, t.amountIqd, t.kind);
-      continue;
-    }
-    if (t.kind === 'split') {
-      liveParents.set(t.id, t);
-      subSums.set(t.id, 0);
-      continue;
-    }
-    line(monthOf(t.date), t.categoryId, t.amountIqd, t.kind);
-  }
-  for (const s of input.subtransactions) {
-    if (s.deleted) continue;
-    const p = liveParents.get(s.transactionId);
-    if (!p) continue;
-    subSums.set(p.id, (subSums.get(p.id) ?? 0) + s.amountIqd);
-    line(monthOf(p.date), s.categoryId, s.amountIqd, 'normal');
-  }
-  for (const [id, p] of liveParents) {
-    const diff = p.amountIqd - (subSums.get(id) ?? 0);
-    if (diff !== 0) uncategorised(monthOf(p.date), diff);
-  }
+  // A split remainder arrives as an uncategorised 'normal' line, so it lands in "needs a category".
+  forEachBudgetLine(input, (l) => line(monthOf(l.date), l.categoryId, l.amountIqd, l.kind));
 
   let totalAssigned = 0;
   for (const a of input.assignments) {
