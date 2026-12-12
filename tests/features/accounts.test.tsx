@@ -253,6 +253,17 @@ describe('register', () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: ids.groceries } });
   });
 
+  test('register row shows the category badge', async () => {
+    await cashRegister();
+    const row = screen.getByRole('button', { name: /^Carrefour/ });
+    const glyph = String.fromCodePoint(
+      require('@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Feather.json')['shopping-cart'],
+    );
+    expect(within(row).getByText(glyph, { includeHiddenElements: true })).toBeTruthy();
+    // The uncategorised row has no badge.
+    expect(within(screen.getByRole('button', { name: /^Bread/ })).queryByText(glyph, { includeHiddenElements: true })).toBeNull();
+  });
+
   test('cleared indicator toggles uncleared ↔ cleared; reconciled rows do not toggle', async () => {
     const { repo, services, ids } = await cashRegister();
     expect(screen.getByText('Cleared 100,000')).toBeTruthy();

@@ -16,9 +16,13 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
+// Glyph the Feather icon renders as text under jest.
+const render_glyph = (name: string) =>
+  String.fromCodePoint(require('@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Feather.json')[name]);
+
 const MONTH = today().slice(0, 7);
 
-type Out = { services?: Services; repo?: Repository };
+type Out = { services?: Services; repo?: Repository; setShow?: (v: boolean) => void };
 /** Like the tabs layout: render the screen only once the data is ready. */
 function Probe({ out }: { out: Out }) {
   return useDataReady() ? <Inner out={out} /> : null;
@@ -26,7 +30,9 @@ function Probe({ out }: { out: Out }) {
 function Inner({ out }: { out: Out }) {
   out.services = useServices();
   out.repo = useRepo();
-  return <PlanScreen />;
+  const [show, setShow] = React.useState(true);
+  out.setShow = setShow;
+  return show ? <PlanScreen /> : null;
 }
 
 /**
@@ -62,7 +68,7 @@ async function mount(seed = true) {
       await services.addTransaction({ accountId: cash.id, date, amount: -10_000, categoryId: ids.Fuel });
     });
   }
-  return { services, repo, ids };
+  return { services, repo, ids, setShow: out.setShow! };
 }
 
 const assigned = async (repo: Repository, id: string) =>
@@ -268,5 +274,72 @@ describe('plan screen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Overspent 1' }));
     expect(screen.queryByRole('button', { name: /Lent to Karwan/ })).toBeNull();
     expect(screen.getByRole('button', { name: /^Fuel/ })).toBeTruthy();
+  });
+
+  describe('badges and folding', () => {
+    /** The heading of the group that holds the named category. */
+    async function groupOf(repo: Repository, ids: Record<string, string>, name: string) {
+      const cat = (await repo.list<Category>('categories')).find((c) => c.id === ids[name])!;
+      return (await repo.list<CategoryGroup>('category_groups')).find((g) => g.id === cat.groupId)!.name;
+    }
+
+    test('category rows render a badge with the category\'s icon', async () => {
+      await mount();
+      const row = await screen.findByRole('button', { name: 'Groceries, available 182,500' });
+      // Groceries default icon is shopping-cart (Feather glyph rendered as text in tests)
+      // The badge is hidden from accessibility, so look it up including hidden elements.
+      expect(within(row).getByText(render_glyph('shopping-cart'), { includeHiddenElements: true })).toBeTruthy();
+    });
+
+    test('tapping a group heading hides its rows and shows the group total; tapping again shows them', async () => {
+      const { repo, ids } = await mount();
+      await screen.findByRole('button', { name: 'Groceries, available 182,500' });
+      const group = await groupOf(repo, ids, 'Groceries');
+      const heading = screen.getByRole('button', { name: `Fold ${group}` });
+      expect(within(heading).getByText('▾')).toBeTruthy();
+      await fireEvent.press(heading);
+      expect(screen.queryByRole('button', { name: /^Groceries/ })).toBeNull();
+      const folded = screen.getByRole('button', { name: `Unfold ${group}` });
+      expect(within(folded).getByText('▸')).toBeTruthy();
+      expect(within(folded).getByText(group.toUpperCase())).toBeTruthy();
+      expect(within(folded).getByText('172,500')).toBeTruthy(); // Groceries 182,500 + Fuel −10,000
+      await fireEvent.press(folded);
+      expect(screen.getByRole('button', { name: 'Groceries, available 182,500' })).toBeTruthy();
+    });
+
+    test('a folded group holding an overspent category shows its total in the overspent colour', async () => {
+      const { repo, ids, services } = await mount();
+      await screen.findByRole('button', { name: /^Fuel/ });
+      const [cash] = await repo.list<Account>('accounts');
+      await act(async () => {
+        await services.addTransaction({ accountId: cash.id, date: today(), amount: -200_000, categoryId: ids.Fuel });
+      });
+      const group = await groupOf(repo, ids, 'Fuel');
+      await fireEvent.press(await screen.findByRole('button', { name: `Fold ${group}` }));
+      const folded = screen.getByRole('button', { name: `Unfold ${group}` });
+      expect(within(folded).getByText('−27,500')).toHaveStyle({ color: '#A3261F' });
+    });
+
+    test('folded state survives remount', async () => {
+      const { repo, ids, setShow } = await mount();
+      await screen.findByRole('button', { name: 'Groceries, available 182,500' });
+      const group = await groupOf(repo, ids, 'Groceries');
+      await fireEvent.press(screen.getByRole('button', { name: `Fold ${group}` }));
+      expect(screen.queryByRole('button', { name: /^Groceries/ })).toBeNull();
+      await act(async () => setShow(false));
+      await act(async () => setShow(true));
+      await screen.findByRole('button', { name: `Unfold ${group}` });
+      expect(screen.queryByRole('button', { name: /^Groceries/ })).toBeNull();
+    });
+
+    test('Overspent filter shows rows of a folded group', async () => {
+      const { repo, ids } = await mount();
+      await screen.findByRole('button', { name: /^Fuel/ });
+      const group = await groupOf(repo, ids, 'Fuel');
+      await fireEvent.press(screen.getByRole('button', { name: `Fold ${group}` }));
+      expect(screen.queryByRole('button', { name: /^Fuel/ })).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Overspent 1' }));
+      expect(screen.getByRole('button', { name: /^Fuel/ })).toBeTruthy();
+    });
   });
 });

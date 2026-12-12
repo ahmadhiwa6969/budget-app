@@ -3,7 +3,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatMoney } from '../../domain/money';
 import type { Transaction } from '../../domain/types';
-import { AmountText } from '../../ui/components';
+import { AmountText, CategoryBadge } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import type { RegisterItem } from './balances';
 
@@ -54,6 +54,9 @@ export function RegisterRow({
         onPress={onPress}
         style={styles.body}
       >
+        {item.category ? (
+          <CategoryBadge icon={item.category.icon} color={item.category.color} size={32} name={item.category.name} />
+        ) : null}
         <View style={styles.left}>
           <Text style={styles.title} numberOfLines={1}>
             {item.title}

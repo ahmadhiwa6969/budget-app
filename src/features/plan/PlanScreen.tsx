@@ -18,13 +18,23 @@ import { AssignSheet } from './AssignSheet';
 import { AUTO_CHOICES, AutoAssignSheet } from './AutoAssignSheet';
 import { CategoryRow, type PlanRow } from './CategoryRow';
 import { MoveMoneySheet } from './MoveMoneySheet';
+import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
 import { useRows } from '../shared/useRows';
 
 type Filter = 'all' | 'under' | 'over';
 type Sheet = { kind: 'assign' | 'move' | 'cover'; id: string } | { kind: 'auto' } | null;
-type Section = { id: string; title: string; data: PlanRow[]; first: boolean };
+type Section = {
+  id: string;
+  title: string;
+  data: PlanRow[];
+  first: boolean;
+  folded: boolean;
+  /** Σ available of the group's rows (Money owed: Σ owed); negative = overspent. */
+  total: number;
+  owedGroup: boolean;
+};
 
 const prevMonth = (m: string) => {
   const idx = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 2;
@@ -39,6 +49,7 @@ export function PlanScreen() {
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [sheet, setSheet] = useState<Sheet>(null);
+  const { folded, toggle } = useFoldedGroups();
 
   const view = useBudget(month);
   const prev = useBudget(prevMonth(month));
@@ -67,7 +78,8 @@ export function PlanScreen() {
 
   const rows = useMemo(() => {
     const map = new Map<string, PlanRow>();
-    if (!view) return map;
+    if (!view || !ordered) return map;
+    const groupNames = new Map(ordered.map(({ group }) => [group.id, group.name]));
     for (const c of flat) {
       const r = computeBudgetRow(view, c, month);
       const owed = c.groupId === owedGroup ? -(view.lifetimeActivity?.[c.id] ?? 0) : null;
@@ -79,10 +91,13 @@ export function PlanScreen() {
         progress: r.progress,
         subtitle: c.target ? targetLabel(c.target) : null,
         owed,
+        icon: c.icon,
+        color: c.color,
+        groupName: groupNames.get(c.groupId) ?? null,
       });
     }
     return map;
-  }, [view, flat, month, owedGroup]);
+  }, [view, flat, ordered, month, owedGroup]);
 
   if (!ordered) return <View style={styles.root} />;
 
@@ -96,10 +111,24 @@ export function PlanScreen() {
   const keep = (r: PlanRow) =>
     (filter === 'all' || (filter === 'under' ? isUnder(r) : isOver(r))) &&
     (needle === '' || r.name.toLowerCase().includes(needle));
+  // Folding is ignored while a filter or search is active: every matching row shows.
+  const narrowed = filter !== 'all' || needle !== '';
   const sections: Section[] = [];
   for (const { group, cats } of ordered) {
     const data = cats.flatMap((c) => rows.get(c.id) ?? []).filter(keep);
-    if (data.length > 0) sections.push({ id: group.id, title: group.name, data, first: sections.length === 0 });
+    if (data.length === 0) continue;
+    const isOwed = group.id === owedGroup;
+    const total = data.reduce((sum, r) => sum + (isOwed ? (r.owed ?? 0) : r.available), 0);
+    const isFolded = !narrowed && folded.has(group.id);
+    sections.push({
+      id: group.id,
+      title: group.name,
+      data: isFolded ? [] : data,
+      first: sections.length === 0,
+      folded: isFolded,
+      total,
+      owedGroup: isOwed,
+    });
   }
 
   const needed = view ? totalNeeded(view, flat, month) : 0;
@@ -171,10 +200,30 @@ export function PlanScreen() {
           loaded ? <Text style={styles.empty}>No categories match.</Text> : undefined
         }
         renderSectionHeader={({ section }) => (
-          <View style={styles.groupHeader}>
-            <Text style={styles.groupTitle}>{section.title.toUpperCase()}</Text>
-            {section.first ? <Text style={styles.groupTitle}>AVAILABLE</Text> : null}
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${section.folded ? 'Unfold' : 'Fold'} ${section.title}`}
+            accessibilityState={{ expanded: !section.folded }}
+            onPress={() => toggle(section.id)}
+            style={styles.groupHeader}
+          >
+            <View style={styles.groupLeft}>
+              <Text style={styles.groupTitle}>{section.folded ? '▸' : '▾'}</Text>
+              <Text style={styles.groupTitle}>{section.title.toUpperCase()}</Text>
+            </View>
+            {section.folded ? (
+              <Text
+                style={[
+                  styles.groupTotal,
+                  section.total < 0 ? { color: theme.color.overFg } : section.owedGroup ? { color: theme.color.ink2 } : null,
+                ]}
+              >
+                {formatMoney(section.total, 'IQD')}
+              </Text>
+            ) : section.first ? (
+              <Text style={styles.groupTitle}>AVAILABLE</Text>
+            ) : null}
+          </Pressable>
         )}
         renderItem={({ item, index, section }) => (
           <CategoryRow
@@ -314,12 +363,16 @@ const styles = StyleSheet.create({
   needsLabel: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.underFg },
   needsAmount: { fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.underFg, fontVariant: ['tabular-nums'] },
   groupHeader: {
+    minHeight: 44,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.space(5),
-    paddingTop: theme.space(3.5),
+    paddingTop: theme.space(2),
     paddingBottom: theme.space(1.5),
   },
+  groupLeft: { flexDirection: 'row', alignItems: 'center', gap: theme.space(1.5) },
+  groupTotal: { fontFamily: theme.font.semibold, fontSize: 13, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   groupTitle: { fontFamily: theme.font.semibold, fontSize: 12, letterSpacing: 0.72, color: theme.color.muted },
   fab: {
     position: 'absolute',

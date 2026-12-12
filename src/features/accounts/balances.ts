@@ -47,6 +47,8 @@ export type RegisterItem = {
   /** Category, "Split", "Transfer → X" or "Needs a category". */
   label: string;
   needsCategory: boolean;
+  /** The row's own category (none for splits, transfers between on-budget accounts, uncategorised). */
+  category: Pick<Category, 'name' | 'icon' | 'color'> | null;
   currency: CurrencyCode;
   accountName: string;
   /** Account balance after this row; null where it has no meaning (cross-account lists). */
@@ -76,7 +78,8 @@ function describe(t: Transaction, ledger: Ledger, accounts: Map<string, Account>
   } else label = categoryName ?? 'Adjustment';
   const payee = t.payeeId ? ledger.payees.find((p) => p.id === t.payeeId)?.name : undefined;
   const title = payee ?? t.name ?? label;
-  return { label, needsCategory, title, currency: account?.currency ?? 'IQD', accountName: account?.name ?? '' };
+  const badge = category && label === categoryName ? { name: category.name, icon: category.icon, color: category.color } : null;
+  return { label, needsCategory, category: badge, title, currency: account?.currency ?? 'IQD', accountName: account?.name ?? '' };
 }
 
 /**

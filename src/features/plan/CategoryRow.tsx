@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatMoney } from '../../domain/money';
-import { Pill, pillStatus } from '../../ui/components';
+import { CategoryBadge, Pill, pillStatus } from '../../ui/components';
 import { theme } from '../../ui/theme';
 
 export type PlanRow = {
@@ -17,6 +17,9 @@ export type PlanRow = {
    * Such a row shows "owes you X" / "settled" in neutral ink instead of an available pill.
    */
   owed: number | null;
+  icon: string | null;
+  color: string | null;
+  groupName: string | null;
 };
 
 export const owedText = (owed: number) => (owed > 0 ? `owes you ${formatMoney(owed, 'IQD')}` : 'settled');
@@ -41,6 +44,7 @@ export function CategoryRow({
       onPress={onPress}
       style={[styles.row, first && styles.first, last && styles.last, !last && styles.divider]}
     >
+      <CategoryBadge icon={row.icon} color={row.color} size={32} name={row.name} groupName={row.groupName} />
       <View style={styles.left}>
         <Text style={styles.name}>{row.name}</Text>
         {row.progress !== null ? (
