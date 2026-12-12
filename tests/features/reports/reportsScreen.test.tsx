@@ -68,8 +68,8 @@ describe('reports screen', () => {
   test('tapping a group shows its categories and All groups returns', async () => {
     await mount();
     await fireEvent.press(await screen.findByRole('button', { name: 'Everyday, 150,000, 27%' }));
-    expect(screen.getByRole('button', { name: 'Groceries, 120,000' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Eating out, 30,000' })).toBeTruthy();
+    expect(screen.getByLabelText('Groceries, 120,000')).toBeTruthy();
+    expect(screen.getByLabelText('Eating out, 30,000')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'All groups' }));
     expect(screen.getByRole('button', { name: 'Bills, 400,000, 73%' })).toBeTruthy();
   });

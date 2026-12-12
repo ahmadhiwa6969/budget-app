@@ -40,7 +40,6 @@ export function SpendingCard({ input, period }: { input: ReportInput; period: Pe
             <View
               key={c.categoryId}
               accessible
-              accessibilityRole="button"
               accessibilityLabel={`${c.name}, ${formatMoney(c.amount, 'IQD')}`}
               style={styles.row}
             >
@@ -61,6 +60,7 @@ export function SpendingCard({ input, period }: { input: ReportInput; period: Pe
               key={g.groupId}
               accessibilityRole="button"
               accessibilityLabel={`${g.name}, ${formatMoney(g.amount, 'IQD')}, ${pct}%`}
+              accessibilityHint="Shows its categories"
               onPress={() => setGroupId(g.groupId)}
               style={styles.row}
             >
@@ -70,6 +70,7 @@ export function SpendingCard({ input, period }: { input: ReportInput; period: Pe
               </View>
               <Text style={styles.amount}>{formatMoney(g.amount, 'IQD')}</Text>
               <Text style={styles.pct}>{pct}%</Text>
+              <Text style={styles.chevron}>›</Text>
             </Pressable>
           );
         })
@@ -96,5 +97,6 @@ const styles = StyleSheet.create({
   main: { flex: 1, gap: theme.space(1) },
   name: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.ink },
   amount: { fontFamily: theme.font.regular, fontSize: 15, color: theme.color.ink },
+  chevron: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.muted },
   pct: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, width: 40, textAlign: 'right' },
 });

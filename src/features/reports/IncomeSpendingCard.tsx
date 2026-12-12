@@ -6,6 +6,7 @@ import { theme } from '../../ui/theme';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const BAR_MAX = 96;
+const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
 export function IncomeSpendingCard({ input, month }: { input: ReportInput; month: string }) {
   const r = useMemo(() => incomeVsSpending(input, month, 6), [input, month]);
@@ -16,9 +17,18 @@ export function IncomeSpendingCard({ input, month }: { input: ReportInput; month
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Income vs spending</Text>
+      <View style={styles.legend}>
+        <LegendItem color={theme.color.accent} label="Income" />
+        <LegendItem color={theme.color.ink} label="Spending" />
+      </View>
       <View style={styles.chart}>
         {r.months.map((m) => (
-          <View key={m.month} style={styles.col}>
+          <View
+            key={m.month}
+            accessible
+            accessibilityLabel={`${monthName(m.month)}: income ${formatMoney(m.income, 'IQD')}, spending ${formatMoney(m.spending, 'IQD')}`}
+            style={styles.col}
+          >
             <View style={styles.pair}>
               <View testID={`ivs-income-${m.month}`} style={[styles.bar, { height: h(m.income), backgroundColor: theme.color.accent }]} />
               <View testID={`ivs-spending-${m.month}`} style={[styles.bar, { height: h(m.spending), backgroundColor: theme.color.ink }]} />
@@ -30,6 +40,15 @@ export function IncomeSpendingCard({ input, month }: { input: ReportInput; month
       <SummaryRow label="Average income" value={r.avgIncome} />
       <SummaryRow label="Average spending" value={r.avgSpending} />
       <SummaryRow label={saved ? 'Saved' : 'Overspent'} value={saved ? r.difference : -r.difference} />
+    </View>
+  );
+}
+
+function LegendItem({ color, label }: { color: string; label: string }) {
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.swatch, { backgroundColor: color }]} />
+      <Text style={styles.legendLabel}>{label}</Text>
     </View>
   );
 }
@@ -53,6 +72,10 @@ const styles = StyleSheet.create({
     gap: theme.space(2),
   },
   title: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.ink2 },
+  legend: { flexDirection: 'row', gap: theme.space(4) },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: theme.space(1.5) },
+  swatch: { width: 10, height: 10, borderRadius: 2 },
+  legendLabel: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.ink2 },
   chart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingTop: theme.space(2) },
   col: { flex: 1, alignItems: 'center', gap: theme.space(1) },
   pair: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: BAR_MAX },

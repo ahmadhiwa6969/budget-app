@@ -1,6 +1,5 @@
 import { computeBudget } from '../../src/domain/budget';
 import { defaultLook } from '../../src/domain/categoryLooks';
-import type { CurrencyCode } from '../../src/domain/currency';
 import {
   ageOfMoney,
   incomeVsSpending,

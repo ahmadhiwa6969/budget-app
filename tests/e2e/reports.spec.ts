@@ -31,7 +31,7 @@ test('reports: spending two-level, net worth opens the explainer, banner opens i
   await expect(page).toHaveURL(/\/reports$/);
   await expect(page.getByTestId('spending-total')).toHaveText('IQD 12,000');
   await page.getByRole('button', { name: 'Everyday, 12,000, 100%' }).click();
-  await expect(page.getByRole('button', { name: 'Groceries, 12,000' })).toBeVisible();
+  await expect(page.getByLabel('Groceries, 12,000')).toBeVisible();
   await page.getByRole('button', { name: 'All groups' }).click();
   await expect(page.getByText('Not enough history yet')).toBeVisible();
   await expect(page.getByTestId('net-worth')).toHaveText('IQD −12,000');

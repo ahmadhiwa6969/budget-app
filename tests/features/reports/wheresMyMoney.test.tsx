@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { Repository } from '../../../src/data/repository';
 import { today } from '../../../src/data/serviceUtils';
 import type { Services } from '../../../src/data/services';
-import type { Account, Assignment, Category, CategoryGroup } from '../../../src/domain/types';
+import type { Account, Category, CategoryGroup } from '../../../src/domain/types';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../../src/features/data';
 import { SessionProvider } from '../../../src/features/session';
 import { PlanScreen } from '../../../src/features/plan/PlanScreen';
@@ -16,10 +16,6 @@ jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
   useRouter: () => ({ push: mockPush }),
 }));
-
-// Glyph the Feather icon renders as text under jest.
-const render_glyph = (name: string) =>
-  String.fromCodePoint(require('@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Feather.json')[name]);
 
 const MONTH = today().slice(0, 7);
 
