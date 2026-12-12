@@ -3,7 +3,7 @@ import { formatMoney } from '../../domain/money';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import type { Account, Category, CategoryGroup, Transaction } from '../../domain/types';
 import { moneyLabel } from '../accounts/balances';
-import { addDays } from '../transactions/format';
+import { rankByUse } from '../transactions/mostUsedCategories';
 import { categoryName, defaultAccountId, openAccounts } from '../transactions/useQuickAddDefaults';
 import { HIDDEN_AMOUNT, type WidgetSnapshot } from './types';
 
@@ -20,7 +20,6 @@ export type SnapshotInput = {
   now: string; // ISO timestamp (or a 'YYYY-MM-DD' date)
 };
 
-const CHIP_WINDOW_DAYS = 60;
 const MAX_CHIPS = 4;
 const LENT_PREFIX = 'Lent to ';
 
@@ -38,18 +37,8 @@ export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
   const liveById = new Map(live.map((c) => [c.id, c]));
   const owed = (c: Category) => groupName(c) === MONEY_OWED_GROUP;
 
-  const since = addDays(input.now.slice(0, 10), -CHIP_WINDOW_DAYS);
-  const useCounts = (keep: (t: Transaction, c: Category) => boolean) => {
-    const counts = new Map<string, number>();
-    for (const t of transactions) {
-      if (t.deleted || t.kind !== 'normal' || !t.categoryId || t.date < since) continue;
-      const c = liveById.get(t.categoryId);
-      if (c && keep(t, c)) counts.set(c.id, (counts.get(c.id) ?? 0) + 1);
-    }
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || liveById.get(a[0])!.name.localeCompare(liveById.get(b[0])!.name))
-      .map(([id]) => id);
-  };
+  const useCounts = (keep: (t: Transaction, c: Category) => boolean) =>
+    rankByUse(transactions, liveById, input.now, keep);
 
   const spending = (c: Category) => c.systemKey === null && !owed(c);
   const mostUsed = useCounts((t, c) => t.amount < 0 && spending(c));

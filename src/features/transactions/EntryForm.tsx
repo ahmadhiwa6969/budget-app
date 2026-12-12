@@ -135,7 +135,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
     ]);
     setSheet('split');
   };
-  const lists = { categories: data.categories, groups: data.groups, budgetRows: budget?.rows };
+  const lists = { categories: data.categories, groups: data.groups, budgetRows: budget?.rows, transactions: data.transactions };
 
   return (
     <>
@@ -186,7 +186,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       {sheet === 'category' ? (
         <CategoryPicker
           {...lists}
-          includeRta={mode === 'income'}
+          allowReadyToAssign={mode === 'income'}
           selectedId={category}
           onPick={(id) => {
             pickCategory(id);

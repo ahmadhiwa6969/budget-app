@@ -194,7 +194,8 @@ export function TransferForm({ common }: { common: FormCommon }) {
           categories={data.categories}
           groups={data.groups}
           budgetRows={budget?.rows}
-          includeRta={borrowed}
+          allowReadyToAssign={borrowed}
+          transactions={data.transactions}
           selectedId={category?.id ?? null}
           onPick={(id) => {
             setCategoryId(id);

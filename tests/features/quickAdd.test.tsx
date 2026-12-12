@@ -60,6 +60,12 @@ async function mount(seed: (s: Services, repo: Repository) => Promise<Record<str
   return { services, repo };
 }
 
+/** Pick a category in an open picker by searching for it (flat list). */
+const chooseCategory = async (root: Parameters<typeof within>[0], name: string) => {
+  const scope = within(root);
+  await fireEvent.changeText(scope.getByLabelText('Search categories'), name);
+  await fireEvent.press(scope.getByRole('button', { name }));
+};
 const cat = async (repo: Repository, name: string) => (await repo.list<Category>('categories')).find((c) => c.name === name)!;
 const rta = async (repo: Repository) => (await repo.list<Category>('categories', { systemKey: 'rta' }))[0];
 const userTxs = async (repo: Repository) =>
@@ -175,7 +181,7 @@ describe('quick add: expense and income', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Category, None' }));
     const picker = await screen.findByTestId('category-picker');
     expect(within(picker).queryByRole('button', { name: 'Ready to Assign' })).toBeNull(); // not for an expense
-    await fireEvent.press(within(picker).getByRole('button', { name: 'Fuel' }));
+    await chooseCategory(picker, 'Fuel');
     expect(screen.queryByTestId('category-picker')).toBeNull();
     expect(screen.getByRole('button', { name: /^Category, Fuel/ })).toBeTruthy();
 
@@ -233,7 +239,7 @@ describe('quick add: expense and income', () => {
     const editor = await screen.findByTestId('split-editor');
     const pick = async (row: number, name: string) => {
       await fireEvent.press(within(editor).getByRole('button', { name: `Split ${row} category` }));
-      await fireEvent.press(within(editor).getByRole('button', { name }));
+      await chooseCategory(editor, name);
     };
     await pick(1, 'Groceries');
     await fireEvent.changeText(within(editor).getByLabelText('Split 1 amount'), '20000');
@@ -329,7 +335,7 @@ describe('quick add: transfers', () => {
     const row = screen.getByRole('button', { name: 'Category, Choose' });
     expect(within(row).getByText('Debt payment from Cash')).toBeTruthy();
     await fireEvent.press(row);
-    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Debt payments' }));
+    await chooseCategory(await screen.findByTestId('category-picker'), 'Debt payments');
     expect(save('Save transfer')).toBeEnabled();
     await fireEvent.press(save('Save transfer'));
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
@@ -367,7 +373,7 @@ describe('quick add: edit mode', () => {
     await type('back', 'back', 'back', '5', '000');
     await fireEvent.changeText(screen.getByLabelText('Payee'), 'Bakery');
     await fireEvent.press(screen.getByRole('button', { name: 'Category, None' }));
-    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Groceries' }));
+    await chooseCategory(await screen.findByTestId('category-picker'), 'Groceries');
     await fireEvent.press(save('Save changes'));
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
     const rows = await userTxs(repo);
@@ -471,7 +477,7 @@ describe('quick add: fix round 1', () => {
   test('a category picked by hand survives choosing a payee', async () => {
     const { repo } = await mount(async (s, repo) => void (await withCarrefour(s, repo)));
     await fireEvent.press(screen.getByRole('button', { name: 'Category, None' }));
-    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Fuel' }));
+    await chooseCategory(await screen.findByTestId('category-picker'), 'Fuel');
     await fireEvent.press(within(screen.getByTestId('payee-suggestions')).getByRole('button', { name: 'Carrefour' }));
     expect(screen.getByRole('button', { name: /^Category, Fuel/ })).toBeTruthy();
     await type('9');
@@ -600,7 +606,7 @@ describe('quick add: fix round 1', () => {
     await fireEvent.press(within(to()).getByRole('button', { name: 'Cash' }));
     await type('4', '000');
     await fireEvent.press(screen.getByRole('button', { name: 'Category, Choose' }));
-    await fireEvent.press(within(await screen.findByTestId('category-picker')).getByRole('button', { name: 'Ready to Assign' }));
+    await chooseCategory(await screen.findByTestId('category-picker'), 'Ready to Assign');
     expect(save('Save transfer')).toBeEnabled();
     await fireEvent.press(within(from()).getByRole('button', { name: 'Cash' }));
     await fireEvent.press(within(to()).getByRole('button', { name: 'Ali loan' }));
