@@ -97,9 +97,9 @@ internal object Balance {
   private fun views(context: Context, id: Int): RemoteViews {
     val snap = snapshot(context)
     val choice = choice(context, id)
-    // A deleted or closed account is missing from the snapshot's open accounts: ask to reopen the app.
+    // A deleted or closed account is missing from the snapshot's open accounts: fall back to Ready to Assign (keeps the switcher reachable).
     val account = choice?.accountId?.let { aid -> snap?.accounts?.firstOrNull { it.id == aid } }
-    if (snap == null || choice == null || (choice.accountId != null && account == null)) return QuickAddRenderer.empty(context, id)
+    if (snap == null || choice == null) return QuickAddRenderer.empty(context, id)
 
     val v = RemoteViews(context.packageName, R.layout.widget_balance)
     v.setTextViewText(R.id.bal_name, account?.name ?: RTA_NAME)
