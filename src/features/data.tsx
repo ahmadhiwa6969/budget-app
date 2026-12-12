@@ -7,6 +7,7 @@ import type { Repository, TableName } from '../data/repository';
 import { createServices, type Services } from '../data/services';
 import { clearSettings, createSqliteRepository, type Db, getSetting, setSetting } from '../data/sqliteRepository';
 import { createSupabaseRepository } from '../data/supabaseRepository';
+import { backfillLooksAfterFirstSync } from '../data/sync/lookBackfill';
 import { createSyncEngine, isNetworkError, supabaseRemote, type SyncStatus } from '../data/sync/syncEngine';
 import type { CurrencyCode } from '../domain/currency';
 import { computeBudget, type MonthView } from '../domain/budget';
@@ -72,6 +73,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const [loadError, setLoadError] = useState<{ repo: Repository; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  // Same condition as the sync effect below: this device syncs its SQLite copy with Supabase.
+  const syncOn = !!repo && native && !!db && !!client && !!budgetId;
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
@@ -143,7 +146,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
           .catch((e) => {
             if (alive && !isNetworkError(e)) console.warn('Could not repair system categories:', e);
           })
-          .then(() => services.fillMissingLooks())
+          // Synced device: the look backfill waits for the first successful sync (see the sync effect).
+          .then(() => (syncOn ? 0 : services.fillMissingLooks()))
           .catch((e) => {
             if (alive && !isNetworkError(e)) console.warn('Could not fill category looks:', e);
           })
@@ -161,7 +165,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       if (poll) clearInterval(poll);
       if (listenFocus) win.removeEventListener('focus', onFocus);
     };
-  }, [repo, attempt]);
+  }, [repo, attempt, syncOn]);
 
   // Sync: device build only, when signed in to Supabase with a budget.
   const [sync, setSync] = useState<SyncState>(IDLE_SYNC);
@@ -184,6 +188,17 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     const unsub = engine.status$.subscribe((status) =>
       setSync({ enabled: true, status, lastSyncedAt: engine.lastSyncedAt, syncNow }),
     );
+    // Default category looks, once this session's first sync has pulled what other clients wrote.
+    const noRate = (c: CurrencyCode): number => {
+      throw new Error(`No rate for ${c}`);
+    };
+    const offLooks = backfillLooksAfterFirstSync(engine, () =>
+      createServices(repo, noRate)
+        .fillMissingLooks()
+        .catch((e) => {
+          if (alive && !isNetworkError(e)) console.warn('Could not fill category looks:', e);
+        }),
+    );
     engine.start();
 
     // A budget found through budget_members is empty here until the first sync has pulled it:
@@ -205,6 +220,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     return () => {
       alive = false;
       unsub();
+      offLooks();
       unbind();
       engine.stop();
       setSync(IDLE_SYNC);

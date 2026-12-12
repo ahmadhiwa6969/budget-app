@@ -11,7 +11,9 @@ import {
   type RemoteStore,
   type SyncStatus,
 } from '../../src/data/sync/syncEngine';
-import type { Account, Assignment, Budget, Payee } from '../../src/domain/types';
+import { backfillLooksAfterFirstSync } from '../../src/data/sync/lookBackfill';
+import { createServices } from '../../src/data/services';
+import type { Account, Assignment, Budget, Category, Payee } from '../../src/domain/types';
 
 const BUDGET = '01900000-0000-7000-8000-0000000000b1';
 const ALL: TableName[] = [
@@ -621,6 +623,64 @@ function fakeClient(respond: (c: Call) => Reply) {
 }
 const op = (c: Call, name: string) => c.ops.find((o) => o[0] === name);
 const ops = (c: Call, name: string) => c.ops.filter((o) => o[0] === name);
+
+describe('look backfill on a synced device', () => {
+  /** A device whose categories were synced with null looks (built before looks existed). */
+  async function staleDevice() {
+    const remote = new FakeRemote();
+    const first = device(remote);
+    const svc = createServices(first.repo, () => 1000);
+    await svc.seedBudget('Home', ['Groceries', 'Rent']);
+    for (const c of await first.repo.list<Category>('categories'))
+      await first.repo.upsert<Category>('categories', { ...c, icon: null, color: null });
+    expect((await first.engine.syncNow()).status).toBe('idle');
+    // Another client (the web) has since given Groceries its own look.
+    const groc = (await first.repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!;
+    const remoteGroc = { ...groc, icon: 'star', color: '#111111', updatedAt: iso(Date.now() + 60_000) };
+    remote.seed('categories', remoteGroc);
+    // A new app session: a fresh engine on the same database.
+    const engine = createSyncEngine({ db: first.db, repo: first.repo, remote, budgetId: BUDGET, tables: ALL });
+    return { remote, repo: first.repo, svc, engine, remoteGroc };
+  }
+
+  test('waits for the first successful sync, runs once, and leaves a look pulled from another client alone', async () => {
+    const { remote, repo, svc, engine, remoteGroc } = await staleDevice();
+    const fill = jest.fn(() => svc.fillMissingLooks());
+    const off = backfillLooksAfterFirstSync(engine, fill);
+    expect(fill).not.toHaveBeenCalled(); // nothing has synced in this session yet
+
+    remote.offline = true;
+    expect((await engine.syncNow()).status).toBe('offline');
+    expect(fill).not.toHaveBeenCalled(); // a failed run does not count
+
+    remote.offline = false;
+    expect((await engine.syncNow()).status).toBe('idle');
+    expect(fill).toHaveBeenCalledTimes(1);
+    await fill.mock.results[0].value;
+
+    const after = await repo.list<Category>('categories');
+    // The pulled row is not rewritten: same look, same stamp as the other client's edit.
+    expect(after.find((c) => c.id === remoteGroc.id)).toMatchObject({
+      icon: 'star',
+      color: '#111111',
+      updatedAt: remoteGroc.updatedAt,
+    });
+    expect(after.filter((c) => c.id !== remoteGroc.id).every((c) => c.icon && c.color)).toBe(true);
+
+    await engine.syncNow();
+    expect(fill).toHaveBeenCalledTimes(1); // once per app session
+    expect(remote.get('categories', remoteGroc.id)).toMatchObject({ icon: 'star', color: '#111111' });
+    off();
+  });
+
+  test('unsubscribing before the first success means it never runs', async () => {
+    const { engine } = await staleDevice();
+    const fill = jest.fn(async () => 0);
+    backfillLooksAfterFirstSync(engine, fill)();
+    await engine.syncNow();
+    expect(fill).not.toHaveBeenCalled();
+  });
+});
 
 describe('supabaseRemote', () => {
   const local = {

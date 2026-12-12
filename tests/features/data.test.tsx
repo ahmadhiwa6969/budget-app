@@ -1,9 +1,51 @@
 import React from 'react';
 import { AppState, Text } from 'react-native';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
-import { testDeviceDb } from '../support/sessionFakes';
+import { fakeSupabase, testDeviceDb } from '../support/sessionFakes';
 
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
+
+/** A sync engine the test drives: `emit` reports a status (and, for a success, a lastSyncedAt). */
+const mockEngine: {
+  listeners: Set<(s: string) => void>;
+  status: string;
+  lastSyncedAt: string | null;
+  emit(status: string, lastSyncedAt?: string): void;
+} = {
+  listeners: new Set<(s: string) => void>(),
+  status: 'idle',
+  lastSyncedAt: null as string | null,
+  emit(status: string, lastSyncedAt?: string): void {
+    mockEngine.status = status;
+    if (lastSyncedAt !== undefined) mockEngine.lastSyncedAt = lastSyncedAt;
+    for (const cb of [...mockEngine.listeners]) cb(status);
+  },
+};
+jest.mock('../../src/data/sync/syncEngine', () => {
+  const actual = jest.requireActual('../../src/data/sync/syncEngine');
+  return {
+    ...actual,
+    createSyncEngine: () => ({
+      syncNow: async () => ({ status: mockEngine.status, pushed: 0, pulled: 0 }),
+      start: () => {},
+      stop: () => {},
+      status$: {
+        subscribe(cb: (s: string) => void) {
+          mockEngine.listeners.add(cb);
+          cb(mockEngine.status);
+          return () => mockEngine.listeners.delete(cb);
+        },
+      },
+      get status() {
+        return mockEngine.status;
+      },
+      lastError: null,
+      get lastSyncedAt() {
+        return mockEngine.lastSyncedAt;
+      },
+    }),
+  };
+});
 
 import { fetchLiveRates } from '../../src/platform/fx';
 import {
@@ -234,6 +276,60 @@ describe('final review fixes: refresh paths', () => {
     await waitFor(async () => {
       const keys = (await out.repo!.list<Category>('categories')).map((c) => c.systemKey).filter(Boolean).sort();
       expect(keys).toEqual(['bank_fees', 'fx_rate_change', 'rta']);
+    });
+  });
+
+  describe('I1: category look backfill vs sync', () => {
+    /** Device data seeded with every category's look cleared (as synced by a build before looks). */
+    const lookless = async (db: any) => {
+      const repo = createSqliteRepository(db, 'b1');
+      await createServices(repo, () => 1000).seedBudget('Home', ['Groceries']);
+      for (const c of await repo.list<Category>('categories')) await repo.upsert<Category>('categories', { ...c, icon: null, color: null });
+    };
+    const missing = async (repo: Repository) =>
+      (await repo.list<Category>('categories')).filter((c) => !c.icon || !c.color).length;
+    /** Let the load chain (repair, then backfill) settle. */
+    const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
+
+    test('without sync, the backfill runs on load', async () => {
+      const out: Out = {};
+      await render(
+        <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' }, lookless)}>
+          <DataProvider>
+            <Probe out={out} />
+          </DataProvider>
+        </SessionProvider>,
+      );
+      await screen.findByTestId('rta');
+      await waitFor(async () => expect(await missing(out.repo!)).toBe(0));
+    });
+
+    test('a sync-enabled device does not backfill on load, only after the first successful sync', async () => {
+      mockEngine.listeners.clear();
+      mockEngine.status = 'idle';
+      mockEngine.lastSyncedAt = null;
+      const out: Out = {};
+      const client = fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } });
+      await render(
+        <SessionProvider client={client as any} deviceDb={testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, lookless)}>
+          <DataProvider>
+            <Probe out={out} />
+          </DataProvider>
+        </SessionProvider>,
+      );
+      await screen.findByTestId('rta');
+      await settle();
+      const before = await missing(out.repo!);
+      expect(before).toBeGreaterThan(0); // not on load
+
+      await act(async () => mockEngine.emit('syncing'));
+      await act(async () => mockEngine.emit('offline'));
+      await settle();
+      expect(await missing(out.repo!)).toBe(before); // a failed run does not count
+
+      await act(async () => mockEngine.emit('syncing'));
+      await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+      await waitFor(async () => expect(await missing(out.repo!)).toBe(0));
     });
   });
 });

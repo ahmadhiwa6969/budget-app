@@ -314,20 +314,22 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
 
     /**
      * Gives every live category with a null icon or colour its default look, leaving user-chosen
-     * values alone. Returns the number of rows written.
+     * values alone. Rows are read at call time and written in one upsertMany (a single statement on
+     * the web, so no per-row read-then-write window). On a synced device it must run only after a
+     * sync has pulled (see backfillLooksAfterFirstSync). Returns the number of rows written.
      */
     async fillMissingLooks(): Promise<number> {
       return repo.transaction(async (tx) => {
         const groups = await tx.list<CategoryGroup>('category_groups');
         const groupName = new Map(groups.map((g) => [g.id, g.name]));
-        let n = 0;
+        const rows: UpsertInput<Category>[] = [];
         for (const c of await tx.list<Category>('categories')) {
           if (c.icon && c.color) continue;
           const look = defaultLook(c.name, groupName.get(c.groupId) ?? null);
-          await tx.upsert<Category>('categories', { ...editable(c), icon: c.icon ?? look.icon, color: c.color ?? look.color });
-          n++;
+          rows.push({ ...editable(c), icon: c.icon ?? look.icon, color: c.color ?? look.color });
         }
-        return n;
+        if (rows.length) await tx.upsertMany<Category>('categories', rows);
+        return rows.length;
       });
     },
 

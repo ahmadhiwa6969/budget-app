@@ -52,4 +52,25 @@ describe('category looks', () => {
     expect(g.color).toBeTruthy();
     expect(await svc.fillMissingLooks()).toBe(0);
   });
+  it('fillMissingLooks writes every changed row in one upsertMany (one statement on the web)', async () => {
+    const { repo } = await setup();
+    const all = await cats(repo);
+    for (const c of all.slice(0, 3)) await nullOut(repo, c, { icon: null });
+    const calls = { upsert: 0, upsertMany: [] as number[] };
+    const wrap = (r: any): any => ({
+      ...r,
+      upsert: (t: string, row: any) => {
+        if (t === 'categories') calls.upsert++;
+        return r.upsert(t, row);
+      },
+      upsertMany: (t: string, rows: any[]) => {
+        if (t === 'categories') calls.upsertMany.push(rows.length);
+        return r.upsertMany(t, rows);
+      },
+    });
+    const spied = { ...repo, transaction: (fn: any) => repo.transaction((tx: any) => fn(wrap(tx))) };
+    expect(await createServices(spied as any, () => 1000).fillMissingLooks()).toBe(3);
+    expect(calls).toEqual({ upsert: 0, upsertMany: [3] });
+    expect((await cats(repo)).every((c) => c.icon && c.color)).toBe(true);
+  });
 });
