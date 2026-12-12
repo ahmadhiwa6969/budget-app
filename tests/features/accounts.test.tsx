@@ -463,4 +463,52 @@ describe('register', () => {
     expect(screen.queryByTestId('set-balance-sheet')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('register-balance')).toHaveTextContent('70,000'));
   });
+  test('set balance: an overdrawn account starts empty and Save stays disabled until a key is pressed', async () => {
+    const ids: Record<string, string> = {};
+    const { repo } = await mount(
+      async (s) => {
+        ids.cash = (await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 1_000 })).id;
+        await s.addTransaction({ accountId: ids.cash, date: today(), amount: -5_000, name: 'Bread' });
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Set balance' }));
+    const sheet = await screen.findByTestId('set-balance-sheet');
+    expect(within(sheet).getByTestId('set-balance-entry')).toHaveTextContent('IQD 0');
+    const save = () => within(sheet).getByRole('button', { name: 'Save' });
+    expect(save().props.accessibilityState.disabled).toBe(true); // nothing typed yet
+    await fireEvent.press(save());
+    expect((await txs(repo, ids.cash)).some((t) => t.name === 'Balance adjustment')).toBe(false);
+    await fireEvent.press(within(sheet).getByText('5'));
+    expect(save().props.accessibilityState.disabled).toBe(false);
+  });
+
+  test('set balance: a liability in credit starts empty and Save stays disabled until a key is pressed', async () => {
+    const ids: Record<string, string> = {};
+    await mount(
+      async (s) => {
+        ids.loan = (await s.createAccount({ name: 'Loan', type: 'liability', currency: 'IQD', startingBalance: 0 })).id;
+        await s.addTransaction({ accountId: ids.loan, date: today(), amount: 3_000, name: 'Overpaid' });
+      },
+      () => <RegisterScreen id={ids.loan} />,
+    );
+    await fireEvent.press(await screen.findByRole('button', { name: 'Set balance' }));
+    const sheet = await screen.findByTestId('set-balance-sheet');
+    expect(within(sheet).getByTestId('set-balance-entry')).toHaveTextContent('IQD 0');
+    expect(within(sheet).getByRole('button', { name: 'Save' }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(within(sheet).getByText('5'));
+    expect(within(sheet).getByRole('button', { name: 'Save' }).props.accessibilityState.disabled).toBe(false);
+  });
+
+  test("set balance: the category picker shows the most-used row from the budget's transactions", async () => {
+    await cashRegister();
+    await fireEvent.press(screen.getByRole('button', { name: 'Set balance' }));
+    const sheet = await screen.findByTestId('set-balance-sheet');
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Delete digit' })); // 7,500: take it from
+    expect(within(sheet).getByText('Take it from')).toBeTruthy();
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Category' }));
+    const picker = await screen.findByTestId('category-picker');
+    expect(within(picker).getByText('Most used')).toBeTruthy();
+    expect(within(picker).getByRole('button', { name: 'Groceries' })).toBeTruthy();
+  });
 });

@@ -25,10 +25,31 @@ export function rankByUse(
     .map(([id]) => id);
 }
 
-/** The picker's most-used row: expenses in spending categories (no system ones, no deleted/hidden). */
-export function mostUsedCategories(transactions: Transaction[], categories: Category[], now: string, limit = 4): Category[] {
+/**
+ * Inflow ranking: categories used by positive normal transactions in the last 60 days (refunds,
+ * reimbursements, repayments...). Shared by the widget's income chips and the picker in income mode.
+ */
+export function rankInflows(
+  transactions: Transaction[],
+  live: Map<string, Category>,
+  now: string,
+  keep: (c: Category) => boolean = () => true,
+): string[] {
+  return rankByUse(transactions, live, now, (t, c) => t.amount > 0 && keep(c));
+}
+
+/**
+ * The picker's most-used row: live, non-system categories ranked by expenses, or by inflows with
+ * `inflow` (income mode).
+ */
+export function mostUsedCategories(
+  transactions: Transaction[],
+  categories: Category[],
+  now: string,
+  limit = 4,
+  inflow = false,
+): Category[] {
   const live = new Map(categories.filter((c) => !c.deleted && !c.hidden && c.systemKey === null).map((c) => [c.id, c]));
-  return rankByUse(transactions, live, now, (t) => t.amount < 0)
-    .slice(0, limit)
-    .map((id) => live.get(id)!);
+  const ranked = inflow ? rankInflows(transactions, live, now) : rankByUse(transactions, live, now, (t) => t.amount < 0);
+  return ranked.slice(0, limit).map((id) => live.get(id)!);
 }

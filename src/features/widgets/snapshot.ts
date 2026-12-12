@@ -4,7 +4,7 @@ import { defaultLook } from '../../domain/categoryLooks';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import type { Account, Category, CategoryGroup, Transaction } from '../../domain/types';
 import { moneyLabel } from '../accounts/balances';
-import { rankByUse } from '../transactions/mostUsedCategories';
+import { rankByUse, rankInflows } from '../transactions/mostUsedCategories';
 import { categoryName, defaultAccountId, openAccounts } from '../transactions/useQuickAddDefaults';
 import { HIDDEN_AMOUNT, type WidgetSnapshot } from './types';
 
@@ -48,7 +48,7 @@ export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
 
   const rta = live.find((c) => c.systemKey === 'rta');
   // Ready to Assign, then the categories inflows were filed under most (refunds, reimbursements...).
-  const inflowUsed = useCounts((t, c) => t.amount > 0 && spending(c));
+  const inflowUsed = rankInflows(transactions, liveById, input.now, spending);
   const income = [...(rta ? [rta.id] : []), ...inflowUsed].slice(0, MAX_CHIPS);
 
   const open = openAccounts(accounts);

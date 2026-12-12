@@ -20,6 +20,8 @@ export type CategoryListProps = {
   transactions?: Transaction[];
   /** Today (YYYY-MM-DD) for the most-used window. */
   now?: string;
+  /** Rank the most-used row by inflows (income), not expenses. */
+  inflow?: boolean;
   selectedId?: string | null;
   onPick: (id: string) => void;
 };
@@ -32,6 +34,7 @@ export function CategoryList({
   budgetRows,
   transactions,
   now,
+  inflow,
   selectedId,
   onPick,
 }: CategoryListProps) {
@@ -47,7 +50,7 @@ export function CategoryList({
     .filter((s) => s.items.length > 0);
   const groupName = (c: Category) => groups.find((g) => g.id === c.groupId)?.name ?? null;
   const offered = new Set(sections.flatMap((s) => s.items.map((c) => c.id)));
-  const mostUsed = transactions ? mostUsedCategories(transactions, categories, now ?? today(), 100).filter((c) => offered.has(c.id)).slice(0, 4) : [];
+  const mostUsed = transactions ? mostUsedCategories(transactions, categories, now ?? today(), 100, inflow).filter((c) => offered.has(c.id)).slice(0, 4) : [];
 
   const badge = (c: Category, size: 32 | 44) => (
     <CategoryBadge icon={c.icon} color={c.color} size={size} name={c.name} groupName={groupName(c)} />

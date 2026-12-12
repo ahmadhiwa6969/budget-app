@@ -82,6 +82,21 @@ describe('CategoryPicker', () => {
     expect(screen.queryByRole('button', { name: 'Secret' })).toBeNull();
   });
 
+  test('inflow mode ranks categories by inflows (the widget income chips rule), not expenses', async () => {
+    const transactions = [
+      tx('Rent'), tx('Rent'), tx('Rent'), // expenses: ignored in inflow mode
+      tx('Fuel', { amount: 5000, amountIqd: 5000 }),
+      tx('Groceries', { amount: 2000, amountIqd: 2000 }),
+      tx('Groceries', { amount: 2000, amountIqd: 2000 }),
+      tx('Fuel', { amount: 5000, amountIqd: 5000, date: '2026-09-01' }), // outside 60 days
+    ];
+    await mount({ transactions, inflow: true, allowReadyToAssign: true });
+    const tiles = screen.getAllByRole('button').map((b) => b.props.accessibilityLabel);
+    const most = tiles.slice(0, tiles.indexOf('Ready to Assign'));
+    expect(screen.getByText('Most used')).toBeTruthy();
+    expect(most).toEqual(['Groceries', 'Fuel']);
+  });
+
   test('no most-used row when there is no usage', async () => {
     await mount();
     expect(screen.queryByText('Most used')).toBeNull();

@@ -187,6 +187,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         <CategoryPicker
           {...lists}
           allowReadyToAssign={mode === 'income'}
+          inflow={mode === 'income'}
           selectedId={category}
           onPick={(id) => {
             pickCategory(id);

@@ -138,6 +138,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
           balance={totals.balance}
           categories={ledger.categories}
           groups={groups}
+          transactions={ledger.transactions}
           onSave={(actual, categoryId) => rateServices.setBalance(account.id, actual, categoryId, today())}
           onDone={(text) => {
             setNotice(text);

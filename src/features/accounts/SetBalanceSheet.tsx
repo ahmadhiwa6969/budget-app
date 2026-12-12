@@ -22,13 +22,15 @@ function digitsOf(minor: number, decimals: number): string {
  * "Set balance": type the balance the account should have; one adjustment row covers the difference.
  * The keypad starts at the current balance. An "I owe" account is entered as the positive amount owed
  * (like Reconcile) and has no category row. The keypad has no minus key, so a negative balance on an
- * on-budget account cannot be entered; the keypad then starts empty.
+ * on-budget account (or a liability in credit) cannot be entered; the keypad then starts empty and
+ * Save stays disabled until a key is pressed, so one tap cannot write an adjustment nobody typed.
  */
 export function SetBalanceSheet({
   account,
   balance,
   categories,
   groups,
+  transactions,
   onSave,
   onDone,
   onClose,
@@ -38,6 +40,8 @@ export function SetBalanceSheet({
   balance: number;
   categories: Category[];
   groups: CategoryGroup[];
+  /** The budget's transactions, for the picker's most-used row. */
+  transactions: Transaction[];
   /** `categoryId` null = Ready to Assign. */
   onSave: (actualMinor: number, categoryId: string | null) => Promise<Transaction | null>;
   onDone: (notice: string) => void;
@@ -46,6 +50,8 @@ export function SetBalanceSheet({
   const owed = isLiability(account);
   const sign = owed ? -1 : 1;
   const [digits, setDigits] = useState(() => digitsOf(sign * balance, CURRENCIES[account.currency].decimals));
+  const [startedEmpty] = useState(digits === '');
+  const [typed, setTyped] = useState(false);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const { run, busy, error } = useAction();
@@ -80,10 +86,17 @@ export function SetBalanceSheet({
               <Text style={styles.rowValue}>{categoryName(category ?? rta ?? { systemKey: 'rta', name: 'Ready to Assign' } as Category)}</Text>
             </Pressable>
           ) : null}
-          <Keypad value={digits} currency={account.currency} onChange={setDigits} />
+          <Keypad
+            value={digits}
+            currency={account.currency}
+            onChange={(d) => {
+              setDigits(d);
+              setTyped(true);
+            }}
+          />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <View style={styles.actions}>
-            <Button label="Save" disabled={busy || diff === 0} onPress={save} />
+            <Button label="Save" disabled={busy || diff === 0 || (startedEmpty && !typed)} onPress={save} />
           </View>
         </View>
       </Sheet>
@@ -92,6 +105,8 @@ export function SetBalanceSheet({
           categories={categories}
           groups={groups}
           allowReadyToAssign
+          transactions={transactions}
+          inflow={diff > 0}
           selectedId={categoryId ?? rta?.id ?? null}
           onPick={(id) => {
             setCategoryId(id === rta?.id ? null : id);
