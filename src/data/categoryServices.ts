@@ -1,5 +1,6 @@
 import { uuidv7 } from 'uuidv7';
 import type { CurrencyCode } from '../domain/currency';
+import { defaultLook } from '../domain/categoryLooks';
 import { toIqd } from '../domain/money';
 import { ALWAYS_GROUPS, FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP, STARTER_CATEGORIES, SYSTEM_CATEGORIES } from '../domain/starterCategories';
 import { assertInt } from '../domain/transfers';
@@ -120,6 +121,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       }
       names.forEach((n, i) => {
         const sys = syss[i];
+        const look = defaultLook(n, g.group);
         const exists = sys
           ? cats.some((c) => c.systemKey === sys.systemKey)
           : cats.some((c) => c.groupId === groupId && same(c.name, n));
@@ -129,8 +131,8 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
           name: n,
           sort: i,
           hidden: sys?.hidden ?? false,
-          icon: null,
-          color: null,
+          icon: look.icon,
+          color: look.color,
           systemKey: sys?.systemKey ?? null,
           target: null,
         });
@@ -172,15 +174,16 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
     async createCategory(input: CategoryInput): Promise<Category> {
       const name = cleanName(input.name, 'Category');
       return repo.transaction(async (tx) => {
-        await must<CategoryGroup>(tx, 'category_groups', input.groupId, 'Category group');
+        const group = await must<CategoryGroup>(tx, 'category_groups', input.groupId, 'Category group');
         await assertFreeName(tx, input.groupId, name);
+        const look = defaultLook(name, group.name);
         return tx.upsert<Category>('categories', {
           groupId: input.groupId,
           name,
           sort: await nextSort(tx, 'categories', { groupId: input.groupId }),
           hidden: false,
-          icon: input.icon ?? null,
-          color: input.color ?? null,
+          icon: input.icon ?? look.icon,
+          color: input.color ?? look.color,
           systemKey: null,
           target: input.target ?? null,
         });
@@ -306,6 +309,25 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
         const budget = await tx.upsert<Budget>('budgets', { name: name.trim(), baseCurrency: 'IQD' });
         await seedMissing(tx, selected, cats);
         return budget;
+      });
+    },
+
+    /**
+     * Gives every live category with a null icon or colour its default look, leaving user-chosen
+     * values alone. Returns the number of rows written.
+     */
+    async fillMissingLooks(): Promise<number> {
+      return repo.transaction(async (tx) => {
+        const groups = await tx.list<CategoryGroup>('category_groups');
+        const groupName = new Map(groups.map((g) => [g.id, g.name]));
+        let n = 0;
+        for (const c of await tx.list<Category>('categories')) {
+          if (c.icon && c.color) continue;
+          const look = defaultLook(c.name, groupName.get(c.groupId) ?? null);
+          await tx.upsert<Category>('categories', { ...editable(c), icon: c.icon ?? look.icon, color: c.color ?? look.color });
+          n++;
+        }
+        return n;
       });
     },
 

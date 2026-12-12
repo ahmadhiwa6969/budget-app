@@ -143,6 +143,10 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
           .catch((e) => {
             if (alive && !isNetworkError(e)) console.warn('Could not repair system categories:', e);
           })
+          .then(() => services.fillMissingLooks())
+          .catch((e) => {
+            if (alive && !isNetworkError(e)) console.warn('Could not fill category looks:', e);
+          })
           .finally(refresh);
       },
       (e) => {

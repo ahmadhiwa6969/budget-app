@@ -169,10 +169,10 @@ describe('category management', () => {
   test('icon and colour are stored on the category', async () => {
     const { byName } = await mount((ids) => <CategoryEditScreen id={ids.Fuel} />);
     await screen.findByLabelText('Category name');
-    await press('Icon truck');
+    await press('Icon gift');
     await press('Colour #2A6FB0');
     await press('Save category');
-    await waitFor(async () => expect((await byName('Fuel'))!.icon).toBe('truck'));
+    await waitFor(async () => expect((await byName('Fuel'))!.icon).toBe('gift'));
     expect((await byName('Fuel'))!.color).toBe('#2A6FB0');
   });
 

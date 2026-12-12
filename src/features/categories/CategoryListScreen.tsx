@@ -9,7 +9,7 @@ import { theme } from '../../ui/theme';
 import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
-import { CategoryIcon } from './CategoryIcon';
+import { CategoryBadge } from '../../ui/components/CategoryBadge';
 import { NameSheet } from './NameSheet';
 import { ScreenHeader } from './ScreenHeader';
 
@@ -103,7 +103,7 @@ export function CategoryListScreen() {
                     style={styles.rowMain}
                     onPress={() => goto({ pathname: '/category/[id]', params: { id: c.id } })}
                   >
-                    {c.icon ? <CategoryIcon name={c.icon} color={c.color ?? theme.color.ink2} size={20} /> : null}
+                    <CategoryBadge icon={c.icon} color={c.color} size={32} name={c.name} groupName={g.name} />
                     <Text style={styles.rowTitle}>{c.name}</Text>
                   </Pressable>
                   <Tool icon="chevron-up" label={`Move ${c.name} up`} disabled={ci === 0} onPress={() => moveCategory(g, c, -1)} />

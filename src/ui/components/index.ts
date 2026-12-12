@@ -8,3 +8,4 @@ export * from './Pill';
 export * from './Sheet';
 export * from './Tip';
 export * from './TipStore';
+export * from './CategoryBadge';
