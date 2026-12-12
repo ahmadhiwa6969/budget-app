@@ -161,7 +161,9 @@ internal object QuickAddRenderer {
       } else {
         v.setViewVisibility(CHIP_FRAMES[i], View.VISIBLE)
         v.setViewVisibility(DOTS[i], if (chip.dot == null) View.GONE else View.VISIBLE)
-        if (chip.dot != null) v.setInt(DOTS[i], "setColorFilter", chip.dot)
+        // A selected chip is filled with the accent green, which is also a category colour
+        // (Everyday, Goals): invert the dot to white there so it never disappears into the fill.
+        if (chip.dot != null) v.setInt(DOTS[i], "setColorFilter", if (chip.selected) WHITE else chip.dot)
         // Room for the dot before the centred name.
         v.setViewPadding(id, if (chip.dot == null) dp(context, 6) else dp(context, 19), 0, dp(context, 6), 0)
         v.setTextViewText(id, chip.text)
