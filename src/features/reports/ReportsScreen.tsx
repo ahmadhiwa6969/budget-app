@@ -1,15 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { today } from '../../data/serviceUtils';
 import { PERIODS } from '../../domain/reports';
 import { Chip } from '../../ui/components';
 import { theme } from '../../ui/theme';
+import { AgeOfMoneyCard } from './AgeOfMoneyCard';
+import { IncomeSpendingCard } from './IncomeSpendingCard';
+import { NetWorthCard } from './NetWorthCard';
 import { SpendingCard } from './SpendingCard';
+import { WheresMyMoneySheet } from './WheresMyMoneySheet';
 import { useReportInput } from './useReportInput';
 import { useReportPeriod } from './useReportPeriod';
 
 export function ReportsScreen() {
   const input = useReportInput();
   const { period, setPeriod } = useReportPeriod();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const todayIso = today();
+  const currentMonth = todayIso.slice(0, 7);
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <View style={styles.column}>
@@ -21,8 +29,15 @@ export function ReportsScreen() {
             <Chip key={p.key} label={p.label} selected={p.key === period} onPress={() => setPeriod(p.key)} />
           ))}
         </View>
-        {input ? <SpendingCard input={input} period={period} /> : null}
-        {/* Task 4: Income vs spending, Net worth, Age of Money */}
+        {input ? (
+          <>
+            <SpendingCard input={input} period={period} />
+            <IncomeSpendingCard input={input} month={currentMonth} />
+            <NetWorthCard input={input} month={currentMonth} onOpen={() => setSheetOpen(true)} />
+            <AgeOfMoneyCard input={input} today={todayIso} />
+          </>
+        ) : null}
+        {sheetOpen ? <WheresMyMoneySheet month={currentMonth} onClose={() => setSheetOpen(false)} /> : null}
       </View>
     </ScrollView>
   );

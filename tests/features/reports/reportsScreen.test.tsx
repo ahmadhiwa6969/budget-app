@@ -84,6 +84,24 @@ describe('reports screen', () => {
   });
 });
 
+describe('reports cards', () => {
+  test('net worth card shows wallets + people owe you − you owe and opens the sheet', async () => {
+    await mount();
+    expect(await screen.findByTestId('net-worth')).toHaveTextContent('IQD 650,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Net worth, 650,000' }));
+    const sheet = await screen.findByTestId('wheres-my-money');
+    expect(within(sheet).getByTestId('wmm-net-worth')).toHaveTextContent('IQD 650,000');
+  });
+
+  test('income vs spending ignores the period selector and says Overspent', async () => {
+    await mount();
+    await fireEvent.press(await screen.findByRole('button', { name: '3 months' }));
+    expect(screen.getByText('Overspent')).toBeTruthy();
+    expect(screen.getByText('350,000')).toBeTruthy(); // 200,000 income − 550,000 spending, one active month
+    expect(screen.getByText('Not enough history yet')).toBeTruthy();
+  });
+});
+
 describe('BarRow', () => {
   const width = () => StyleSheet.flatten(screen.getByTestId('bar-fill').props.style).width;
   test('renders a non-finite fraction as 0%', async () => {
