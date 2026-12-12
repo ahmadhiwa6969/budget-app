@@ -18,7 +18,13 @@ export function RtaBanner({
   const fg = over ? theme.color.overFg : theme.color.surface;
   return (
     <View style={[styles.banner, { backgroundColor: over ? theme.color.overBg : theme.color.ink }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Where's my money" onPress={onExplain} style={styles.text}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${over ? 'Assigned too much' : 'Ready to Assign'}, ${formatMoney(readyToAssign, 'IQD', { withCode: true })}`}
+        accessibilityHint="Shows where your money is"
+        onPress={onExplain}
+        style={styles.text}
+      >
         <Text style={[styles.label, { color: fg }]}>
           {over ? 'Assigned too much — take some back' : 'Ready to Assign'}
         </Text>
@@ -26,6 +32,7 @@ export function RtaBanner({
         {!over && needed > 0 ? (
           <Text style={[styles.sub, { color: fg }]}>{`Needed this month: ${formatMoney(needed, 'IQD')}`}</Text>
         ) : null}
+        <Text style={[styles.sub, styles.link, { color: fg }]}>{"Where's my money? ›"}</Text>
       </Pressable>
       {readyToAssign > 0 ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Assign" onPress={onAssign} style={styles.button}>
@@ -51,6 +58,7 @@ const styles = StyleSheet.create({
   label: { fontFamily: theme.font.semibold, fontSize: 13 },
   amount: { fontFamily: theme.font.bold, fontSize: 26, marginTop: 2, fontVariant: ['tabular-nums'] },
   sub: { fontFamily: theme.font.regular, fontSize: 12, marginTop: 4, opacity: 0.85, fontVariant: ['tabular-nums'] },
+  link: { textDecorationLine: 'underline', opacity: 1 },
   button: {
     minHeight: 44,
     minWidth: 44,

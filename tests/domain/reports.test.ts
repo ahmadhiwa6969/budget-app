@@ -26,10 +26,13 @@ test('money picture reconciles: lent person, overspent category, USD wallet, I-o
   expect(p.jobGroups.map((g) => [g.name, g.amount, g.categories.map((c) => [c.name, c.amount])])).toEqual([
     ['Bills', 400_000, [['Rent', 400_000]]], // Dec 0 available + 400,000 assigned to 2027-01
     ['Everyday', -20_000, [['Eating out', -20_000]]], // overspent; Groceries 0 omitted
-    ['Money owed', 50_000, [['Lent to Ali', 50_000]]], // repayment sits in the category
   ]);
+  expect(p.inCategories).toBe(380_000);
+  // Money owed is its own line ("Lending in progress"), out of the category groups.
+  expect(p.lending).toEqual({ amount: 50_000, people: [{ categoryId: 'ali', name: 'Ali', amount: 50_000 }] }); // repayment sits in the category
   expect(p.givenAJob).toBe(430_000);
   expect(p.readyToAssign).toBe(681_000);
+  expect(p.walletsTotal - p.inCategories - p.lending.amount).toBe(p.readyToAssign);
   expect(p.walletsTotal - p.givenAJob).toBe(p.readyToAssign);
   expect(p.peopleOweYou).toBe(150_000);
   expect(p.youOwe).toBe(400_000);
@@ -40,6 +43,8 @@ test('reconcile holds in every month', () => {
   for (const m of ['2026-10', '2026-11', '2026-12', '2027-01']) {
     const p = moneyPicture(F, m);
     expect(p.walletsTotal - p.givenAJob).toBe(p.readyToAssign);
+    expect(p.walletsTotal - p.inCategories - p.lending.amount).toBe(p.readyToAssign);
+    expect(p.jobGroups.some((g) => g.name === 'Money owed')).toBe(false);
   }
   expect(moneyPicture(F, '2026-11')).toMatchObject({ walletsTotal: 1_450_000, givenAJob: 650_000, readyToAssign: 800_000 });
 });

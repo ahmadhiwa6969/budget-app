@@ -175,7 +175,7 @@ describe('plan screen', () => {
     expect(screen.queryByRole('button', { name: 'Needs a category' })).toBeNull();
     expect(screen.queryByText('RATE CHANGE')).toBeNull();
     expect(screen.queryByText('SYSTEM')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Ready to Assign/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Inflow: )?Ready to Assign, available/ })).toBeNull();
     expect(screen.getByText('FEES & CHARGES')).toBeTruthy(); // bank fees is shown
     expect(screen.getByRole('button', { name: 'Bank fees, available 0' })).toBeTruthy();
     const [account] = await repo.list<{ id: string }>('accounts');

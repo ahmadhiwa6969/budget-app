@@ -2,5 +2,5 @@
 export const RTA_TIP = {
   id: 'rta',
   title: 'This is your Ready to Assign',
-  body: 'It is the money you have not given a job yet. Give it all to categories until it reaches zero.',
+  body: 'It is the money you have not given a job yet. Give it all to categories until it reaches zero. Tap it to see where your money is.',
 };

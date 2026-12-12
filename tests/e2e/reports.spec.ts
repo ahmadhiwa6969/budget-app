@@ -20,7 +20,8 @@ test('reports: spending two-level, net worth opens the explainer, banner opens i
   await expect(page.getByTestId('rta-amount')).toHaveText('IQD 0');
 
   // Banner explainer reconciles.
-  await page.getByRole('button', { name: "Where's my money" }).click();
+  await page.getByRole('button', { name: 'Ready to Assign, IQD 0' }).click();
+  await expect(page.getByText(/In categories/)).toBeVisible();
   await expect(page.getByTestId('wmm-rta')).toHaveText('0');
   await page.getByLabel('Close sheet').click({ position: { x: 5, y: 5 } });
 

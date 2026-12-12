@@ -8,6 +8,7 @@ import type { Account, Assignment, Category, CategoryGroup } from '../../../src/
 import { DataProvider, useDataReady, useRepo, useServices } from '../../../src/features/data';
 import { SessionProvider } from '../../../src/features/session';
 import { PlanScreen } from '../../../src/features/plan/PlanScreen';
+import { theme } from '../../../src/ui/theme';
 import { testDeviceDb } from '../../support/sessionFakes';
 
 const mockPush = jest.fn();
@@ -72,14 +73,25 @@ async function mount(seed = true) {
 }
 
 
+const BANNER = /^Ready to Assign, IQD /;
+const NET_WORTH_SENTENCE =
+  "Net worth is the money you have plus the money people owe you, minus what you owe. Ready to Assign is only the part of your wallets that doesn't have a job yet.";
+
 describe("where's my money", () => {
-  test('tapping the banner text opens the sheet and it reconciles with the banner', async () => {
+  test('tapping the banner opens the sheet; it reads as a sum that reconciles with the banner', async () => {
     await mount();
     await screen.findByText('IQD 350,000');
-    await fireEvent.press(screen.getByRole('button', { name: "Where's my money" }));
+    const banner = screen.getByRole('button', { name: 'Ready to Assign, IQD 350,000' });
+    expect(banner.props.accessibilityHint).toBe('Shows where your money is');
+    expect(within(banner).getByText("Where's my money? ›")).toBeTruthy();
+    await fireEvent.press(banner);
     const sheet = await screen.findByTestId('wheres-my-money');
-    expect(within(sheet).getByText('822,500')).toBeTruthy(); // In your wallets
-    expect(within(sheet).getByText('−472,500')).toBeTruthy(); // Given a job (182,500 + 300,000 − 10,000)
+    expect(within(sheet).getByRole('button', { name: 'In your wallets, 822,500' })).toBeTruthy();
+    // Same sign as the Plan screen's Available (182,500 + 300,000 − 10,000), with the operator in words.
+    expect(within(sheet).getByTestId('wmm-in-categories')).toHaveTextContent('472,500');
+    expect(within(sheet).getByText(/minus\s*In categories/)).toBeTruthy();
+    expect(within(sheet).getByText(/equals\s*Ready to Assign/)).toBeTruthy();
+    expect(within(sheet).queryByText('Given a job')).toBeNull();
     expect(within(sheet).getByTestId('wmm-rta')).toHaveTextContent('350,000');
     expect(within(sheet).getByTestId('wmm-net-worth')).toHaveTextContent('IQD 822,500');
     expect(
@@ -87,23 +99,90 @@ describe("where's my money", () => {
         "Ready to Assign is the money in your wallets that you haven't given a job yet. Money in categories is still yours — it's waiting for its job.",
       ),
     ).toBeTruthy();
+    expect(within(sheet).getByText(NET_WORTH_SENTENCE)).toBeTruthy();
   });
 
-  test('groups expand to their categories; wallets expand to accounts', async () => {
+  test('groups expand to their categories (overspent says so); wallets expand to accounts', async () => {
     await mount();
-    await fireEvent.press(await screen.findByRole('button', { name: "Where's my money" }));
+    await fireEvent.press(await screen.findByRole('button', { name: BANNER }));
     const sheet = await screen.findByTestId('wheres-my-money');
     expect(within(sheet).queryByText('Groceries')).toBeNull();
     await fireEvent.press(within(sheet).getByRole('button', { name: 'Everyday, 172,500' }));
     expect(within(sheet).getByText('Groceries')).toBeTruthy();
     expect(within(sheet).getByText('−10,000')).toBeTruthy(); // Fuel, red
-    await fireEvent.press(within(sheet).getByRole('button', { name: 'In your wallets' }));
+    expect(within(sheet).getByText('overspent')).toBeTruthy();
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'In your wallets, 822,500' }));
     expect(within(sheet).getByText('Cash')).toBeTruthy();
   });
 
-  test('Assign still opens the auto-assign sheet, not the explainer', async () => {
+  test('overspent-only budget: the In categories line and its group share a sign and say it adds back', async () => {
+    const { services, repo } = await mount(false);
+    await act(async () => {
+      await services.seedBudget('Home', ['Fuel']);
+      const [fuel] = (await repo.list<Category>('categories')).filter((c) => c.name === 'Fuel');
+      const cash = await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+      await services.addTransaction({ accountId: cash.id, date: today(), amount: -12_000, categoryId: fuel.id });
+    });
+    await fireEvent.press(await screen.findByRole('button', { name: BANNER }));
+    const sheet = await screen.findByTestId('wheres-my-money');
+    expect(within(sheet).getByTestId('wmm-in-categories')).toHaveTextContent('−12,000');
+    expect(StyleSheet.flatten(within(sheet).getByTestId('wmm-in-categories').props.style).color).toBe(theme.color.overFg);
+    expect(within(sheet).getByRole('button', { name: 'Everyday, −12,000, overspent' })).toBeTruthy();
+    expect(within(sheet).getByText('You spent more than you put in these categories, so this adds back.')).toBeTruthy();
+    expect(within(sheet).getByTestId('wmm-rta')).toHaveTextContent('0');
+  });
+
+  test('lending is its own line, not "Money owed", and people show without "Lent to"', async () => {
+    const { services, repo } = await mount();
+    await act(async () => {
+      const groups = await repo.list<CategoryGroup>('category_groups');
+      const owed = groups.find((g) => g.name === 'Money owed')!;
+      await services.createCategory({ groupId: owed.id, name: 'Lent to Ali' });
+      const ali = (await repo.list<Category>('categories')).find((c) => c.name === 'Lent to Ali')!;
+      const [cash] = await repo.list<Account>('accounts');
+      await services.addTransaction({ accountId: cash.id, date: today(), amount: -100_000, categoryId: ali.id });
+      await services.addTransaction({ accountId: cash.id, date: today(), amount: 30_000, categoryId: ali.id });
+    });
+    await fireEvent.press(await screen.findByRole('button', { name: BANNER }));
+    const sheet = await screen.findByTestId('wheres-my-money');
+    expect(within(sheet).queryByText(/Money owed/)).toBeNull(); // the Plan group name is not reused here
+    expect(within(sheet).getByText(/^minus [▸▾] Lending in progress$/)).toBeTruthy();
+    expect(within(sheet).getByTestId('wmm-lending')).toHaveTextContent('−70,000');
+    expect(
+      within(sheet).getByText('Money you lend leaves Ready to Assign at the start of next month. A repayment waits here until you assign it.'),
+    ).toBeTruthy();
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Lending in progress, −70,000' }));
+    expect(within(sheet).getByText('Ali')).toBeTruthy();
+    expect(within(sheet).queryByText('Lent to Ali')).toBeNull();
+    // wallets 752,500 − in categories 472,500 − lending (−70,000) = 350,000
+    expect(within(sheet).getByTestId('wmm-rta')).toHaveTextContent('350,000');
+    expect(within(sheet).getByText('People owe you')).toBeTruthy();
+  });
+
+  test('another month: no net worth block, one muted line instead', async () => {
+    await mount();
+    await screen.findByText('IQD 350,000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Previous month' }));
+    await fireEvent.press(await screen.findByRole('button', { name: BANNER }));
+    const sheet = await screen.findByTestId('wheres-my-money');
+    expect(within(sheet).getByText('Net worth is shown for the current month.')).toBeTruthy();
+    expect(within(sheet).queryByTestId('wmm-net-worth')).toBeNull();
+    expect(within(sheet).queryByText('People owe you')).toBeNull();
+    expect(within(sheet).queryByText(NET_WORTH_SENTENCE)).toBeNull();
+  });
+
+  test('Assign opens the auto-assign sheet, not the explainer', async () => {
     await mount();
     await fireEvent.press(await screen.findByRole('button', { name: 'Assign' }));
+    expect(await screen.findByTestId('auto-sheet')).toBeTruthy();
     expect(screen.queryByTestId('wheres-my-money')).toBeNull();
+  });
+
+  test('banner when over-assigned names that in its label', async () => {
+    const { services, ids } = await mount();
+    await act(async () => {
+      await services.assign(ids.Fuel, MONTH, 400_000);
+    });
+    expect(await screen.findByRole('button', { name: 'Assigned too much, IQD −50,000' })).toBeTruthy();
   });
 });

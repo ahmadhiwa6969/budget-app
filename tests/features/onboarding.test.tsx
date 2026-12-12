@@ -194,6 +194,7 @@ describe('RTA_TIP', () => {
     expect(RTA_TIP).toMatchObject({ id: 'rta' });
     expect(RTA_TIP.title.length).toBeGreaterThan(0);
     expect(RTA_TIP.body.length).toBeGreaterThan(0);
+    expect(RTA_TIP.body).toContain('Tap it to see where your money is.');
   });
 });
 

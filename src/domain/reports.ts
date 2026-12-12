@@ -186,24 +186,52 @@ export function youOwe(input: ReportInput): number {
   return total;
 }
 
+export type LendingPerson = { categoryId: string; name: string; amount: number };
+/** The Money owed group's Available (+ later assignments): money lent or repaid that is still on its way. */
+export type Lending = { amount: number; people: LendingPerson[] };
+
 export type MoneyPicture = {
   month: string;
   wallets: WalletLine[];
   walletsTotal: number;
+  /** Category groups with money in them, Money owed left out (it is `lending`). */
   jobGroups: JobGroup[];
+  /** Σ jobGroups: the "In categories" line. */
+  inCategories: number;
+  /** The "Lending in progress" line (Money owed group). */
+  lending: Lending;
+  /** inCategories + lending.amount. */
   givenAJob: number;
   readyToAssign: number;
+  /** Lifetime figures (today's), not as of `month`: the sheet shows net worth only for the current month. */
   peopleOweYou: number;
   youOwe: number;
   netWorth: number;
 };
 
-/** Wallets − given a job = Ready to Assign, exactly; net worth = wallets + people owe you − you owe. */
+const LENT_PREFIX = 'Lent to ';
+
+/**
+ * Wallets − in categories − lending in progress = Ready to Assign, exactly;
+ * net worth = wallets + people owe you − you owe.
+ */
 export function moneyPicture(input: ReportInput, month: string): MoneyPicture {
   const view = computeBudget(input, month);
   const wallets = walletLines(input, month);
   const walletsTotal = wallets.reduce((s, w) => s + w.iqd, 0);
-  const jobGroups = givenAJob(input, view, month);
+  const owedId = moneyOwedGroupId(input);
+  const allGroups = givenAJob(input, view, month);
+  const jobGroups = allGroups.filter((g) => g.groupId !== owedId);
+  const owedGroup = allGroups.find((g) => g.groupId === owedId);
+  const lending: Lending = {
+    amount: owedGroup?.amount ?? 0,
+    people: (owedGroup?.categories ?? []).map((c) => ({
+      categoryId: c.categoryId,
+      name: c.name.startsWith(LENT_PREFIX) ? c.name.slice(LENT_PREFIX.length) : c.name,
+      amount: c.amount,
+    })),
+  };
+  const inCategories = jobGroups.reduce((s, g) => s + g.amount, 0);
   const owedToYou = peopleOweYou(input, view);
   const owing = youOwe(input);
   return {
@@ -211,7 +239,9 @@ export function moneyPicture(input: ReportInput, month: string): MoneyPicture {
     wallets,
     walletsTotal,
     jobGroups,
-    givenAJob: jobGroups.reduce((s, g) => s + g.amount, 0),
+    inCategories,
+    lending,
+    givenAJob: inCategories + lending.amount,
     readyToAssign: view.readyToAssign,
     peopleOweYou: owedToYou,
     youOwe: owing,
