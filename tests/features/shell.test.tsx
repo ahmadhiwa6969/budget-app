@@ -45,6 +45,7 @@ const routes = () => ({
   '(tabs)/accounts/_layout': require('../../app/(tabs)/accounts/_layout').default,
   '(tabs)/accounts/index': require('../../app/(tabs)/accounts/index').default,
   '(tabs)/accounts/[id]': require('../../app/(tabs)/accounts/[id]').default,
+  '(tabs)/reports': require('../../app/(tabs)/reports').default,
   '(tabs)/more': require('../../app/(tabs)/more').default,
 });
 
@@ -56,6 +57,7 @@ describe('tabs layout', () => {
     expect(within(nav).getByRole('tab', { name: 'Plan', selected: true })).toBeTruthy();
     expect(within(nav).getByRole('tab', { name: 'Accounts', selected: false })).toBeTruthy();
     expect(within(nav).getByRole('tab', { name: 'More', selected: false })).toBeTruthy();
+    expect(within(nav).getAllByRole('tab').map((t) => t.props.accessibilityLabel)).toEqual(['Plan', 'Accounts', 'Reports', 'More']);
     // The side navigation replaces the bottom tab bar.
     expect(screen.queryByLabelText(/^Plan, tab/)).toBeNull();
 
@@ -88,6 +90,10 @@ describe('tabs layout', () => {
     expect(screen.queryByTestId('side-nav')).toBeNull();
     expect(screen.queryByTestId('register-pane')).toBeNull();
     expect(screen.getByLabelText(/^Plan, tab/)).toBeTruthy(); // the bottom tab bar
+    expect(screen.getByLabelText(/^Reports, tab/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText(/^Reports, tab/));
+    await waitFor(() => expect(screen).toHavePathname('/reports'));
+    expect(await screen.findByRole('header', { name: 'Reports' })).toBeTruthy();
     await fireEvent.press(screen.getByLabelText(/^Accounts, tab/));
     await waitFor(() => expect(screen).toHavePathname('/accounts'));
     await fireEvent.press(await screen.findByRole('button', { name: /^Qi Card, / }));

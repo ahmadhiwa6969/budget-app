@@ -78,6 +78,7 @@ const routes = () => ({
   '(tabs)/accounts/_layout': require('../../app/(tabs)/accounts/_layout').default,
   '(tabs)/accounts/index': require('../../app/(tabs)/accounts/index').default,
   '(tabs)/accounts/[id]': require('../../app/(tabs)/accounts/[id]').default,
+  '(tabs)/reports': require('../../app/(tabs)/reports').default,
   '(tabs)/more': require('../../app/(tabs)/more').default,
 });
 

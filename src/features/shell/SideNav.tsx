@@ -10,6 +10,7 @@ type Item = { label: string; icon: React.ComponentProps<typeof Feather>['name'];
 const ITEMS: Item[] = [
   { label: 'Plan', icon: 'pie-chart', route: 'plan' },
   { label: 'Accounts', icon: 'credit-card', route: 'accounts' },
+  { label: 'Reports', icon: 'bar-chart-2', route: 'reports' },
   { label: 'More', icon: 'menu', route: 'more' },
 ];
 
