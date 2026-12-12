@@ -2,8 +2,9 @@ import type { CurrencyCode } from '../domain/currency';
 import { effectiveRate } from '../domain/rates';
 import { computeRevaluation } from '../domain/revaluation';
 import { reconcile } from '../domain/reconcile';
+import { balanceAdjustment } from '../domain/setBalance';
 import { assertDate, assertInt, assertRate } from '../domain/transfers';
-import type { Account, RateEntry, Transaction } from '../domain/types';
+import type { Account, Category, RateEntry, Transaction } from '../domain/types';
 import { fetchLiveRates } from '../platform/fx';
 import type { Repository } from './repository';
 import { editable, must, systemCategory, today } from './serviceUtils';
@@ -89,6 +90,33 @@ export function createRateServices(repo: Repository) {
           const t = txs.find((x) => x.id === id)!;
           await tx.upsert<Transaction>('transactions', { ...editable(t), cleared: 'reconciled' });
         }
+        return adjustment ? tx.upsert<Transaction>('transactions', adjustment) : null;
+      });
+    },
+
+    /**
+     * Writes one adjustment that makes the account's balance exactly `actualMinor`. The difference goes to
+     * `categoryId` (null: Ready to Assign); an "I owe" account never has a category. Other rows are untouched.
+     */
+    async setBalance(accountId: string, actualMinor: number, categoryId: string | null, date: string): Promise<Transaction | null> {
+      assertDate(date);
+      assertInt(actualMinor, 'balance');
+      return repo.transaction(async (tx) => {
+        const account = await must<Account>(tx, 'accounts', accountId, 'Account');
+        let target: string | null = null;
+        if (account.type !== 'liability') {
+          if (categoryId === null) target = (await systemCategory(tx, 'rta')).id;
+          else {
+            const c = await tx.get<Category>('categories', categoryId);
+            if (!c || c.deleted) throw new Error('Category not found');
+            target = c.id;
+          }
+        }
+        const rate =
+          account.currency === 'IQD' ? 1000 : effectiveRate(account.currency, await tx.list<RateEntry>('rates'));
+        if (rate === null) throw new Error(`No exchange rate for ${account.currency}`);
+        const txs = await tx.list<Transaction>('transactions', { accountId });
+        const adjustment = balanceAdjustment(account, txs, actualMinor, date, rate, target);
         return adjustment ? tx.upsert<Transaction>('transactions', adjustment) : null;
       });
     },

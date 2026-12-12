@@ -4,14 +4,16 @@ import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ACCOUNT_HAS_TRANSACTIONS, canDeleteAccount, today } from '../../data/serviceUtils';
 import { formatMoney } from '../../domain/money';
-import type { Account } from '../../domain/types';
+import type { Account, CategoryGroup } from '../../domain/types';
 import { Button, Chip, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useRateServices, useServices } from '../data';
 import { NameSheet } from '../categories/NameSheet';
+import { useRows } from '../shared/useRows';
 import { useAction } from '../shared/useAction';
 import { accountTotals, isLiability, matchesSearch, owedLabel, registerItems } from './balances';
 import { ReconcileSheet } from './ReconcileSheet';
+import { SetBalanceSheet } from './SetBalanceSheet';
 import { editHref, useToggleCleared } from './registerActions';
 import { RegisterRow } from './RegisterRow';
 import { useLedger } from './useLedger';
@@ -23,10 +25,11 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
   const router = useRouter();
   const rateServices = useRateServices();
   const ledger = useLedger();
+  const groups = useRows<CategoryGroup>('category_groups');
   const toggle = useToggleCleared();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const [sheet, setSheet] = useState<'reconcile' | 'actions' | null>(null);
+  const [sheet, setSheet] = useState<'reconcile' | 'setBalance' | 'actions' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const account = ledger?.accounts.find((a) => a.id === id);
@@ -70,9 +73,19 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
         ListHeaderComponent={
           <View>
             <View style={styles.summary}>
-              <Text testID="register-balance" style={styles.balance}>
-                {show(totals.balance)}
-              </Text>
+              <View style={styles.balanceRow}>
+                <Text testID="register-balance" style={styles.balance}>
+                  {show(totals.balance)}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Set balance"
+                  style={styles.iconButton}
+                  onPress={() => setSheet('setBalance')}
+                >
+                  <Feather name="edit-2" size={18} color={theme.color.ink2} />
+                </Pressable>
+              </View>
               <Text style={styles.cleared}>
                 {owed ? `Cleared: ${show(totals.cleared).toLowerCase()}` : `Cleared ${show(totals.cleared)}`}
               </Text>
@@ -112,6 +125,20 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
           account={account}
           clearedBalance={totals.cleared}
           onReconcile={(actual) => rateServices.reconcileAccount(account.id, actual, today())}
+          onDone={(text) => {
+            setNotice(text);
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === 'setBalance' && groups ? (
+        <SetBalanceSheet
+          account={account}
+          balance={totals.balance}
+          categories={ledger.categories}
+          groups={groups}
+          onSave={(actual, categoryId) => rateServices.setBalance(account.id, actual, categoryId, today())}
           onDone={(text) => {
             setNotice(text);
             setSheet(null);
@@ -255,6 +282,7 @@ const styles = StyleSheet.create({
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, marginLeft: theme.space(1) },
   summary: { paddingHorizontal: theme.space(5), paddingBottom: theme.space(2) },
+  balanceRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space(1) },
   balance: { fontFamily: theme.font.bold, fontSize: 28, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   cleared: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, marginTop: 2, fontVariant: ['tabular-nums'] },
   notice: { fontFamily: theme.font.medium, fontSize: 13, color: theme.color.fundedFg, marginTop: theme.space(2) },

@@ -890,3 +890,83 @@ describe('caller-supplied ids', () => {
     expect(to.id).not.toBe('tr-fixed');
   });
 });
+
+describe('setBalance', () => {
+  const ownRows = (repo: any, id: string) => repo.list('transactions', { accountId: id }) as Promise<Transaction[]>;
+  const checkInvariant = async (repo: any) => {
+    const month = today().slice(0, 7);
+    const [accounts, categories, transactions, subtransactions, assignments] = await Promise.all([
+      repo.list('accounts'), repo.list('categories'), repo.list('transactions'), repo.list('subtransactions'), repo.list('assignments'),
+    ]);
+    const v = computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month);
+    const on = new Set((accounts as Account[]).filter((a) => a.type !== 'liability').map((a) => a.id));
+    const bal = (transactions as Transaction[]).filter((t) => on.has(t.accountId)).reduce((s, t) => s + t.amountIqd, 0);
+    expect(bal).toBe(v.readyToAssign + Object.values(v.rows).reduce((s, r) => s + r.available, 0));
+    return v;
+  };
+
+  test('lower actual takes it from the chosen category; RTA is unchanged', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+    await svc.assign(byName('Groceries'), today().slice(0, 7), 0);
+    const before = await checkInvariant(repo);
+    const adj = await svc.setBalance(cash.id, 90_000, byName('Groceries'), D);
+    expect(adj).toMatchObject({ amount: -10_000, amountIqd: -10_000, categoryId: byName('Groceries'), name: 'Balance adjustment', kind: 'adjustment', cleared: 'cleared' });
+    const after = await checkInvariant(repo);
+    expect(after.readyToAssign).toBe(before.readyToAssign);
+    expect(await balance(repo, cash.id)).toBe(90_000);
+  });
+
+  test('default category is Ready to Assign; higher actual is positive', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+    const adj = await svc.setBalance(cash.id, 130_000, null, today());
+    expect(adj).toMatchObject({ amount: 30_000, categoryId: byName('Inflow: Ready to Assign') });
+    const v = await checkInvariant(repo);
+    expect(v.readyToAssign).toBe(130_000);
+  });
+
+  test('same amount writes nothing', async () => {
+    const { repo, svc } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+    expect(await svc.setBalance(cash.id, 100_000, null, D)).toBeNull();
+    expect(await ownRows(repo, cash.id)).toHaveLength(1);
+  });
+
+  test('USD uses the effective rate; a missing rate throws', async () => {
+    const { repo, svc } = await seeded();
+    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 10_000 });
+    await expect(svc.setBalance(usd.id, 12_000, null, D)).rejects.toThrow('No exchange rate for USD');
+    await svc.setManualRate('USD', 1_500_000);
+    const adj = await svc.setBalance(usd.id, 12_000, null, D);
+    expect(adj).toMatchObject({ amount: 2_000, rateMilli: 1_500_000, amountIqd: 30_000 });
+    await checkInvariant(repo);
+    await svc.clearManualRate('USD');
+    await expect(svc.setBalance(usd.id, 13_000, null, D)).rejects.toThrow('No exchange rate for USD');
+  });
+
+  test('liability: null category, budget unaffected', async () => {
+    const { repo, svc, byName } = await seeded();
+    await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 50_000 });
+    const loan = await svc.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 });
+    const before = await checkInvariant(repo);
+    const adj = await svc.setBalance(loan.id, -200_000, byName('Groceries'), D);
+    expect(adj).toMatchObject({ amount: 50_000, categoryId: null });
+    const after = await checkInvariant(repo);
+    expect(after.readyToAssign).toBe(before.readyToAssign);
+  });
+
+  test('other rows keep their cleared state; unknown or deleted category is refused', async () => {
+    const { repo, svc, byName } = await seeded();
+    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+    const u = await svc.addTransaction({ accountId: cash.id, date: D, amount: -1000 });
+    await svc.updateTransaction(u.id, { cleared: 'cleared' });
+    const rows0 = await ownRows(repo, cash.id);
+    await svc.setBalance(cash.id, 50_000, null, D);
+    const rows1 = await ownRows(repo, cash.id);
+    for (const r of rows0) expect(rows1.find((x) => x.id === r.id)!.cleared).toBe(r.cleared);
+    await expect(svc.setBalance(cash.id, 1, 'nope', D)).rejects.toThrow('Category not found');
+    await svc.deleteCategory(byName('Fuel'), byName('Rent'));
+    await expect(svc.setBalance(cash.id, 1, byName('Fuel'), D)).rejects.toThrow('Category not found');
+  });
+});

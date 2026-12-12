@@ -437,4 +437,30 @@ describe('register', () => {
     expect(await txs(repo, ids.cash)).toEqual([]);
     expect(mockNavigate).toHaveBeenCalledWith('/accounts');
   });
+
+  test('set balance: Save disabled at zero difference; label follows the sign; saves through the service', async () => {
+    const { repo, ids } = await cashRegister();
+    await fireEvent.press(screen.getByRole('button', { name: 'Set balance' }));
+    const sheet = await screen.findByTestId('set-balance-sheet');
+    expect(within(sheet).getByTestId('set-balance-entry')).toHaveTextContent('IQD 75,000'); // starts at the current balance
+    expect(within(sheet).getByRole('button', { name: 'Save' }).props.accessibilityState.disabled).toBe(true);
+    expect(within(sheet).queryByText('Take it from')).toBeNull();
+    await fireEvent.press(within(sheet).getByText('000')); // 75,000,000
+    expect(within(sheet).getByText('Put it in')).toBeTruthy();
+    expect(within(sheet).getByText('Ready to Assign')).toBeTruthy();
+    for (let i = 0; i < 7; i++) await fireEvent.press(within(sheet).getByRole('button', { name: 'Delete digit' }));
+    await fireEvent.press(within(sheet).getByText('0'));
+    expect(within(sheet).getByTestId('set-balance-entry')).toHaveTextContent('IQD 70');
+    await fireEvent.press(within(sheet).getByText('000'));
+    expect(within(sheet).getByTestId('set-balance-entry')).toHaveTextContent('IQD 70,000');
+    expect(within(sheet).getByText('Take it from')).toBeTruthy();
+    expect(within(sheet).getByTestId('set-balance-diff')).toHaveTextContent('Difference IQD −5,000');
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Balance set to IQD 70,000')).toBeTruthy();
+    const adj = (await txs(repo, ids.cash)).find((t) => t.name === 'Balance adjustment')!;
+    expect(adj).toMatchObject({ amount: -5_000, kind: 'adjustment', cleared: 'cleared' });
+    expect((await repo.list<Category>('categories')).find((c) => c.id === adj.categoryId)!.systemKey).toBe('rta');
+    expect(screen.queryByTestId('set-balance-sheet')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('register-balance')).toHaveTextContent('70,000'));
+  });
 });
