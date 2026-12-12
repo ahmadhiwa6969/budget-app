@@ -1,5 +1,6 @@
 // Config plugin for modules/budget-widgets: registers in the Android manifest the headless save service
-// (and the wake lock HeadlessJsTaskService takes), the quick add and balance widgets' receivers, the quick add picker,
+// (a foreground service of type shortService, so a widget tap may start it; plus the wake lock
+// HeadlessJsTaskService takes and the foreground service permission), the quick add and balance widgets' receivers, the quick add picker,
 // the balance configuration activity and the balance switcher. The widget's layouts, drawables and provider XML ship in the module's own res/.
 const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
 
@@ -12,6 +13,7 @@ const BALANCE_CONFIG = `${PKG}.BalanceConfigActivity`;
 const PICKER_ACTIVITY = `${PKG}.PickerActivity`;
 const BALANCE_SWITCH = `${PKG}.BalanceSwitchActivity`;
 const REFRESH_ACTION = `${PKG}.REFRESH`; // WidgetStore.ACTION_REFRESH
+const PERMISSIONS = ['android.permission.WAKE_LOCK', 'android.permission.FOREGROUND_SERVICE'];
 
 /** Adds (or replaces, by android:name) an entry of the given kind in the main <application>. */
 function upsert(manifest, kind, entry) {
@@ -23,10 +25,15 @@ function upsert(manifest, kind, entry) {
 }
 
 function withBudgetWidgets(config) {
-  config = AndroidConfig.Permissions.withPermissions(config, ['android.permission.WAKE_LOCK']);
+  config = AndroidConfig.Permissions.withPermissions(config, PERMISSIONS);
   return withAndroidManifest(config, (c) => {
     const m = c.modResults;
-    upsert(m, 'service', { $: { 'android:name': SAVE_SERVICE, 'android:exported': 'false' } });
+    // SaveTaskService starts with startForegroundService from the widget's Save tap (a plain background
+    // start is refused once the app has been in the background ~1 min). Android 14+ needs the type;
+    // shortService needs no permission beyond FOREGROUND_SERVICE and runs at most ~3 min.
+    upsert(m, 'service', {
+      $: { 'android:name': SAVE_SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'shortService' },
+    });
     // The provider is exported so the launcher can bind it; taps go to the non-exported action receiver.
     upsert(m, 'receiver', {
       $: { 'android:name': QUICK_ADD_WIDGET, 'android:exported': 'true', 'android:label': '@string/budget_widget_quick_add_label' },
@@ -82,3 +89,5 @@ function withBudgetWidgets(config) {
 }
 
 module.exports = withBudgetWidgets;
+module.exports.SAVE_SERVICE = SAVE_SERVICE;
+module.exports.PERMISSIONS = PERMISSIONS;

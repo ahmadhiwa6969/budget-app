@@ -13,7 +13,11 @@ enum class LoanKind(val kind: String, val label: String) {
   val owesMe: Boolean get() = this == LENT || this == REPAID
 }
 
-enum class Status { IDLE, SAVING, SAVED, FAILED, QUEUED }
+/**
+ * STALLED: the entry is queued but the phone could not run the save in the background (the service was
+ * refused, or the task ended without applying it). Like QUEUED, it waits for the app; the line says so.
+ */
+enum class Status { IDLE, SAVING, SAVED, FAILED, QUEUED, STALLED }
 
 /** Mirrors WidgetEntry in src/features/widgets/entries.ts (field names and kinds). */
 data class WidgetEntry(
@@ -188,6 +192,17 @@ data class WidgetState(
       outstanding = (outstanding - clientId + clientId).takeLast(MAX_OUTSTANDING),
     )
 
+  /**
+   * The background save could not run: a "Saving…" or "Queued" line whose entry [isQueued] (still in the
+   * queue, so nothing is lost) becomes STALLED ("Couldn't start saving — open Budget to finish"). The
+   * digits stay and Save stays blocked for them, as with QUEUED; the entry's later result still shows.
+   */
+  fun stalled(now: Long, isQueued: (String) -> Boolean): WidgetState {
+    val id = pendingClientId ?: return this
+    if (status != Status.SAVING && status != Status.QUEUED) return this
+    return if (isQueued(id)) copy(status = Status.STALLED, since = now) else this
+  }
+
   /** [settle] with the single recorded result for [pendingClientId] (or another outstanding entry). */
   fun settle(result: SaveResult?, now: Long): WidgetState = settle({ id: String -> result?.takeIf { it.clientId == id } }, now)
 
@@ -208,7 +223,7 @@ data class WidgetState(
       s = s.copy(outstanding = outstanding.filter { it !in done }, failed = (newlyFailed + failed).distinct().take(MAX_OUTSTANDING))
       val mine = resolved.firstOrNull { it.clientId == pendingClientId }
       if (mine != null) {
-        val onScreen = status == Status.SAVING || status == Status.QUEUED
+        val onScreen = status == Status.SAVING || status == Status.QUEUED || status == Status.STALLED
         s = if (mine.ok) {
           s.copy(status = Status.SAVED, message = mine.text, digits = if (onScreen) "" else digits, pendingClientId = null, since = now)
         } else {

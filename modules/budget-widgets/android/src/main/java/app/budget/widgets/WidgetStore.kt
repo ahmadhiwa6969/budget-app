@@ -3,6 +3,8 @@ package app.budget.widgets
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import app.budget.widgets.core.SaveEvent
+import app.budget.widgets.core.SaveLog
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,6 +22,7 @@ object WidgetStore {
   private const val KEY_PENDING = "pending"
   private const val KEY_RESULTS = "results"
   private const val KEY_WIDGET_PREFIX = "widget."
+  private const val KEY_SAVE_LOG = "saveLog"
   private const val MAX_RESULTS = 20
 
   private val lock = Any()
@@ -105,6 +108,12 @@ object WidgetStore {
     }
   }
 
+  /** The clientIds still in the queue. */
+  fun pendingIds(context: Context): Set<String> {
+    val pending = synchronized(lock) { array(prefs(context), KEY_PENDING) }
+    return (0 until pending.length()).mapNotNull { clientIdOf(pending.optJSONObject(it)) }.toSet()
+  }
+
   /** The last recorded result for a clientId, or null when it has none (still queued, or unknown). */
   fun resultFor(context: Context, clientId: String): JSONObject? {
     val results = synchronized(lock) { array(prefs(context), KEY_RESULTS) }
@@ -127,6 +136,31 @@ object WidgetStore {
   fun removeWidgetState(context: Context, appWidgetId: Int) {
     synchronized(lock) { prefs(context).edit().remove(KEY_WIDGET_PREFIX + appWidgetId).commit() }
   }
+
+  // Save log (diagnostics the app shows under More → Widgets; kept across sign-out)
+
+  /** Appends a save step ("enqueued …", "service start failed: …", "JS done …") to the capped log. */
+  fun logSave(context: Context, stage: String, at: Long = System.currentTimeMillis()) {
+    try {
+      synchronized(lock) {
+        val p = prefs(context)
+        val log = SaveLog.append(saveEvents(p), SaveEvent(at, stage))
+        val out = JSONArray()
+        log.forEach { out.put(JSONObject().put("at", it.at).put("stage", it.stage)) }
+        p.edit().putString(KEY_SAVE_LOG, out.toString()).commit()
+      }
+    } catch (e: Exception) {
+      // Diagnostics never break a save.
+    }
+  }
+
+  private fun saveEvents(p: SharedPreferences): List<SaveEvent> {
+    val a = array(p, KEY_SAVE_LOG)
+    return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { SaveEvent(it.optLong("at"), it.optString("stage")) } }
+  }
+
+  /** The save log as a JSON array of {at, stage}, oldest first. */
+  fun saveLog(context: Context): String = synchronized(lock) { array(prefs(context), KEY_SAVE_LOG).toString() }
 
   // Sign-out
 

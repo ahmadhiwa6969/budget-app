@@ -19,7 +19,6 @@ import app.budget.widgets.core.Status
 import app.budget.widgets.core.Tab
 import app.budget.widgets.core.Uuid7
 import app.budget.widgets.core.WidgetState
-import com.facebook.react.HeadlessJsTaskService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -151,7 +150,8 @@ internal object QuickAdd {
 
   /**
    * Save: queue the entry (idempotent by its UUIDv7 clientId), show "Saving…" and start the headless save
-   * task. Ignored while this widget's last entry is still saving, or while the entry is incomplete.
+   * task. Ignored while this widget's last entry is still saving, or while the entry is incomplete. If
+   * Android refuses to start the task, the entry stays queued and the line says to open Budget.
    */
   fun save(context: Context, id: Int) {
     val snap = snapshotOrNull(context) ?: return redraw(context, id)
@@ -161,25 +161,34 @@ internal object QuickAdd {
     val clientId = Uuid7.generate()
     val entry = s.toEntry(clientId, budgetId, today()) ?: return
     WidgetStore.enqueue(context, QuickAddJson.entry(entry))
+    WidgetStore.logSave(context, "enqueued ${shortId(clientId)} (widget $id)")
     val saving = s.saving(clientId, System.currentTimeMillis())
     store(context, id, saving)
     draw(context, id, saving, snap)
-    startSaveTask(context)
+    if (!SaveTaskStarter.start(context)) markStalled(context)
   }
 
   private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+  /** The clientId's last 8 characters, enough to match log lines to one entry. */
+  fun shortId(clientId: String): String = clientId.takeLast(8)
+
   /**
-   * Starts SaveTaskService from the user's tap on the widget (which lets it start from the background).
-   * If the system refuses, the entry stays queued: the app applies it on its next start, and the widget
-   * shows "Queued — saves when Budget opens" after the timeout.
+   * The background save could not run (start refused, or the task ended with entries still queued):
+   * every widget whose "Saving…" / "Queued" entry is still queued shows "Couldn't start saving — open
+   * Budget to finish". Nothing leaves the queue; the app applies it when opened.
    */
-  private fun startSaveTask(context: Context) {
-    try {
-      context.startService(Intent(context, SaveTaskService::class.java))
-      HeadlessJsTaskService.acquireWakeLockNow(context)
-    } catch (e: Exception) {
-      Log.w(TAG, "Could not start the save task; the entry stays queued", e)
+  fun markStalled(context: Context) {
+    val snap = snapshotOrNull(context) ?: return
+    val queued = WidgetStore.pendingIds(context)
+    val now = System.currentTimeMillis()
+    widgetIds(context).forEach { id ->
+      val before = current(context, id, snap)
+      val after = before.stalled(now) { it in queued }
+      if (after != before) {
+        store(context, id, after)
+        draw(context, id, after, snap)
+      }
     }
   }
 

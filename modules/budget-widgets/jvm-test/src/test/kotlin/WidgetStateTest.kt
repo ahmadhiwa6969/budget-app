@@ -258,6 +258,37 @@ class WidgetStateTest {
   }
 
   @Test
+  fun `stalled - a save the phone could not start keeps the digits and the entry, and a later result still shows`() {
+    val saving = state(Tab.EXPENSE) { withCategory("food").type("9") }.saving("c1", now = 0)
+    val stalled = saving.stalled(now = 50) { it == "c1" }
+    assertEquals(Status.STALLED, stalled.status)
+    assertEquals(Status.STALLED, stalled.shownStatus)
+    assertEquals("9", stalled.digits)
+    assertEquals("c1", stalled.pendingClientId)
+    assertFalse(stalled.canSave) // the same entry is still queued
+    assertEquals(stalled, stalled.settle(null, now = 60_000)) // no timeout turns it back into "Saving…" or "Queued"
+    // Queued entries stall too (the task ended without applying them).
+    val queued = saving.settle(null, now = 10_000)
+    assertEquals(Status.STALLED, queued.stalled(now = 10_001) { true }.status)
+    // Opening the app applies the queue: the result replaces the stalled line.
+    val saved = stalled.settle(SaveResult("c1", true, "IQD 9 · Food"), now = 70_000)
+    assertEquals(Status.SAVED, saved.status)
+    assertEquals("", saved.digits)
+    // A key starts a new entry, as with Queued.
+    assertEquals(Status.IDLE, stalled.withKey(Keypad.CLEAR).status)
+  }
+
+  @Test
+  fun `stalled - only a save whose entry is still queued stalls`() {
+    val saving = state(Tab.EXPENSE) { type("5") }.saving("c1", now = 0)
+    assertEquals(saving, saving.stalled(now = 1) { false }) // already applied: its result is on the way
+    val idle = state(Tab.EXPENSE) { type("5") }
+    assertEquals(idle, idle.stalled(now = 1) { true })
+    val saved = saving.settle(SaveResult("c1", true, "IQD 5"), now = 1)
+    assertEquals(saved, saved.stalled(now = 2) { true })
+  }
+
+  @Test
   fun `a result for another clientId is ignored`() {
     val saving = state(Tab.EXPENSE) { type("5") }.saving("c1", now = 0)
     assertEquals(saving, saving.settle(SaveResult("other", true, "x"), now = 10))

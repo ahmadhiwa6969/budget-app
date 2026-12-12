@@ -21,6 +21,7 @@ internal object QuickAddRenderer {
   const val SAVING = "Saving…"
   const val FAILED = "Couldn't save — tap to open"
   const val QUEUED = "Queued — saves when Budget opens"
+  const val STALLED = "Couldn't start saving — open Budget to finish"
 
   private const val INK = 0xFF15171A.toInt()
   private const val MUTED = 0xFF5D6470.toInt()
@@ -201,6 +202,7 @@ internal object QuickAddRenderer {
       Status.SAVED -> WidgetState.savedText(state.message ?: "", snap.showAmounts)
       Status.FAILED -> FAILED
       Status.QUEUED -> QUEUED
+      Status.STALLED -> STALLED
     }
     v.setViewVisibility(R.id.qa_status, if (status == null) View.GONE else View.VISIBLE)
     if (status != null) {
@@ -209,7 +211,8 @@ internal object QuickAddRenderer {
         R.id.qa_status,
         when (state.shownStatus) {
           Status.FAILED -> openApp(context, widgetId, SLOT_STATUS, addLink(state))
-          Status.QUEUED -> openApp(context, widgetId, SLOT_STATUS, null) // opening Budget applies the queue
+          // Opening Budget applies the queue.
+          Status.QUEUED, Status.STALLED -> openApp(context, widgetId, SLOT_STATUS, null)
           else -> action(context, widgetId, SLOT_STATUS, QuickAddActionReceiver.ACTION_DISMISS)
         },
       )
