@@ -1,5 +1,6 @@
 import { CURRENCIES } from '../../domain/currency';
 import { formatMoney } from '../../domain/money';
+import { defaultLook } from '../../domain/categoryLooks';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import type { Account, Category, CategoryGroup, Transaction } from '../../domain/types';
 import { moneyLabel } from '../accounts/balances';
@@ -82,7 +83,14 @@ export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
       type: a.type,
       balanceText: amount(moneyLabel(balances[a.id] ?? 0, a.currency)),
     })),
-    categories: live.map((c) => ({ id: c.id, name: categoryName(c), group: groupName(c), systemKey: c.systemKey })),
+    categories: live.map((c) => ({
+      id: c.id,
+      name: categoryName(c),
+      group: groupName(c),
+      systemKey: c.systemKey,
+      icon: c.icon,
+      color: c.color ?? defaultLook(c.name, groupName(c)).color,
+    })),
     chips: { expense, income },
     people: {
       lent: live

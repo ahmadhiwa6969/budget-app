@@ -1,5 +1,6 @@
 import type { Account, Category, CategoryGroup, Transaction } from '../../../src/domain/types';
 import { buildSnapshot, type SnapshotInput } from '../../../src/features/widgets/snapshot';
+import { defaultLook } from '../../../src/domain/categoryLooks';
 import { EMPTY_SNAPSHOT } from '../../../src/features/widgets/types';
 
 const NOW = '2026-12-11';
@@ -110,7 +111,15 @@ describe('buildSnapshot', () => {
     const del = cat('del', 'gA', 9, { deleted: true });
     const s = buildSnapshot(input({ categories: [rta, hidden, del, c[0]] }));
     expect(s.categories.map((x) => x.id)).toEqual(['rta', 'c1']);
-    expect(s.categories[1]).toEqual({ id: 'c1', name: 'c1', group: 'Everyday', systemKey: null });
+    expect(s.categories[1]).toEqual({ id: 'c1', name: 'c1', group: 'Everyday', systemKey: null, icon: null, color: defaultLook('c1', 'Everyday').color });
+  });
+
+  test('snapshot categories carry icon and resolved colour', () => {
+    const own = cat('own', 'gA', 8, { icon: 'coffee', color: '#112233' });
+    const none = cat('none', 'gA', 9);
+    const s = buildSnapshot(input({ categories: [own, none] }));
+    expect(s.categories[0]).toMatchObject({ id: 'own', icon: 'coffee', color: '#112233' });
+    expect(s.categories[1]).toMatchObject({ id: 'none', icon: null, color: defaultLook('none', 'Everyday').color });
   });
 
   test('lastCategoryByLiability maps each liability to the category of its latest paid-back transfer', () => {

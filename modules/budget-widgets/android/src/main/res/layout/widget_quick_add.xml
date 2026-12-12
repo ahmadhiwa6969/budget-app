@@ -30,10 +30,22 @@
       android:layout_width="match_parent"
       android:layout_height="match_parent"
       android:orientation="horizontal">
-      <TextView android:id="@+id/qa_chip_0" style="@style/BudgetWidgetChip" android:text="Food" />
-      <TextView android:id="@+id/qa_chip_1" style="@style/BudgetWidgetChip" android:text="Taxi" />
-      <TextView android:id="@+id/qa_chip_2" style="@style/BudgetWidgetChip" android:text="Bills" />
-      <TextView android:id="@+id/qa_chip_3" style="@style/BudgetWidgetChip" android:text="Rent" />
+      <FrameLayout android:id="@+id/qa_chipf_0" style="@style/BudgetWidgetChipFrame">
+        <TextView android:id="@+id/qa_chip_0" style="@style/BudgetWidgetChip" android:text="Food" />
+        <ImageView android:id="@+id/qa_dot_0" style="@style/BudgetWidgetChipDot" />
+      </FrameLayout>
+      <FrameLayout android:id="@+id/qa_chipf_1" style="@style/BudgetWidgetChipFrame">
+        <TextView android:id="@+id/qa_chip_1" style="@style/BudgetWidgetChip" android:text="Taxi" />
+        <ImageView android:id="@+id/qa_dot_1" style="@style/BudgetWidgetChipDot" />
+      </FrameLayout>
+      <FrameLayout android:id="@+id/qa_chipf_2" style="@style/BudgetWidgetChipFrame">
+        <TextView android:id="@+id/qa_chip_2" style="@style/BudgetWidgetChip" android:text="Bills" />
+        <ImageView android:id="@+id/qa_dot_2" style="@style/BudgetWidgetChipDot" />
+      </FrameLayout>
+      <FrameLayout android:id="@+id/qa_chipf_3" style="@style/BudgetWidgetChipFrame">
+        <TextView android:id="@+id/qa_chip_3" style="@style/BudgetWidgetChip" android:text="Rent" />
+        <ImageView android:id="@+id/qa_dot_3" style="@style/BudgetWidgetChipDot" />
+      </FrameLayout>
       <TextView
         android:id="@+id/qa_chip_more"
         android:layout_width="30dp"

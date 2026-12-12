@@ -43,7 +43,7 @@ internal object QuickAddJson {
         },
         categories = o.optJSONArray("categories").map { c ->
           val id = c.str("id") ?: return@map null
-          SnapCategory(id, c.optString("name"), c.optString("group"), c.str("systemKey"))
+          SnapCategory(id, c.optString("name"), c.optString("group"), c.str("systemKey"), c.str("icon"), c.str("color"))
         },
         expenseChips = chips?.optJSONArray("expense").strings(),
         incomeChips = chips?.optJSONArray("income").strings(),

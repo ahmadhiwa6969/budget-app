@@ -6,7 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.CheckedTextView
+import android.widget.ImageView
 import android.widget.ListView
 import app.budget.widgets.core.Tab
 
@@ -16,7 +20,7 @@ import app.budget.widgets.core.Tab
  * "+ New person", which opens the app where people are created).
  */
 class PickerActivity : Activity() {
-  private class Option(val id: String?, val label: String, val link: String? = null)
+  private class Option(val id: String?, val label: String, val link: String? = null, val color: Int? = null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -41,7 +45,7 @@ class PickerActivity : Activity() {
       }
       FIELD_CATEGORY -> {
         setTitle("Category")
-        options = state.categoryChoices(snap).map { Option(it.id, it.name) }
+        options = state.categoryChoices(snap).map { Option(it.id, it.name, null, CategoryDot.color(it.color)) }
         selected = state.categoryId
       }
       FIELD_PERSON -> {
@@ -56,7 +60,22 @@ class PickerActivity : Activity() {
 
     val list = ListView(this)
     list.choiceMode = ListView.CHOICE_MODE_SINGLE
-    list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_single_choice, options.map { it.label })
+    list.adapter = if (field == FIELD_CATEGORY) {
+      object : ArrayAdapter<Option>(this, R.layout.picker_category_row, R.id.picker_text, options) {
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+          val row = super.getView(position, convertView, parent)
+          val o = options[position]
+          row.findViewById<CheckedTextView>(R.id.picker_text).text = o.label
+          row.findViewById<ImageView>(R.id.picker_dot).apply {
+            visibility = if (o.color == null) View.INVISIBLE else View.VISIBLE
+            if (o.color != null) setColorFilter(o.color)
+          }
+          return row
+        }
+      }
+    } else {
+      ArrayAdapter(this, android.R.layout.simple_list_item_single_choice, options.map { it.label })
+    }
     options.indexOfFirst { it.id != null && it.id == selected }.takeIf { it >= 0 }?.let { list.setItemChecked(it, true) }
     list.setOnItemClickListener { _, _, position, _ ->
       val o = options[position]

@@ -8,7 +8,7 @@ data class SnapAccount(val id: String, val name: String, val currency: String, v
   val isLiability: Boolean get() = type == "liability"
 }
 
-data class SnapCategory(val id: String, val name: String, val group: String, val systemKey: String?) {
+data class SnapCategory(val id: String, val name: String, val group: String, val systemKey: String?, val icon: String? = null, val color: String? = null) {
   val isRta: Boolean get() = systemKey == "rta"
 }
 

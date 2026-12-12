@@ -13,7 +13,7 @@ export type WidgetSnapshot = {
   showAmounts: boolean;
   rtaText: string; // formatMoney(rta,'IQD',{withCode:true}) or '•••••'
   accounts: { id: string; name: string; currency: CurrencyCode; decimals: number; type: Account['type']; balanceText: string }[];
-  categories: { id: string; name: string; group: string; systemKey: string | null }[];
+  categories: { id: string; name: string; group: string; systemKey: string | null; icon: string | null; color: string }[];
   chips: { expense: string[]; income: string[] }; // category ids, at most 4 each
   people: {
     lent: { categoryId: string; name: string }[]; // "Lent to X" -> name "X"

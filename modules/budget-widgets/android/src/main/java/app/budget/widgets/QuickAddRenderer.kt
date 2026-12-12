@@ -27,6 +27,8 @@ internal object QuickAddRenderer {
   private const val WHITE = 0xFFFFFFFF.toInt()
 
   private val TABS = intArrayOf(R.id.qa_tab_0, R.id.qa_tab_1, R.id.qa_tab_2, R.id.qa_tab_3)
+  private val CHIP_FRAMES = intArrayOf(R.id.qa_chipf_0, R.id.qa_chipf_1, R.id.qa_chipf_2, R.id.qa_chipf_3)
+  private val DOTS = intArrayOf(R.id.qa_dot_0, R.id.qa_dot_1, R.id.qa_dot_2, R.id.qa_dot_3)
   private val CHIPS = intArrayOf(R.id.qa_chip_0, R.id.qa_chip_1, R.id.qa_chip_2, R.id.qa_chip_3)
   private val PICKS = intArrayOf(R.id.qa_pick_0, R.id.qa_pick_1, R.id.qa_pick_2)
   private val KEYS = listOf(
@@ -45,6 +47,8 @@ internal object QuickAddRenderer {
   private const val SLOT_STATUS = 31
   private const val SLOT_OPEN = 32
   private const val SLOTS = 40
+
+  private fun dp(context: Context, v: Int) = (v * context.resources.displayMetrics.density).toInt()
 
   private fun code(widgetId: Int, slot: Int) = widgetId * SLOTS + slot
 
@@ -95,7 +99,7 @@ internal object QuickAddRenderer {
       setBoolean(R.id.qa_save, "setEnabled", state.canSave)
     }
 
-  private class Chip(val text: String, val selected: Boolean, val click: PendingIntent)
+  private class Chip(val text: String, val selected: Boolean, val click: PendingIntent, val dot: Int? = null)
 
   fun full(context: Context, widgetId: Int, state: WidgetState, snap: Snapshot, options: Bundle?): RemoteViews {
     val v = RemoteViews(context.packageName, R.layout.widget_quick_add)
@@ -125,7 +129,7 @@ internal object QuickAddRenderer {
         val picked = state.categoryId
         val shown = if (picked != null && picked !in ids) listOf(picked) + ids else ids
         shown.take(4).forEachIndexed { i, id ->
-          chips += Chip(name(id) ?: "", id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id))
+          chips += Chip(name(id) ?: "", id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id), CategoryDot.color(snap.category(id)?.color))
         }
         more = true
         picks += accountChip to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
@@ -153,9 +157,13 @@ internal object QuickAddRenderer {
     CHIPS.forEachIndexed { i, id ->
       val chip = chips.getOrNull(i)
       if (chip == null || (narrow && i == 3)) {
-        v.setViewVisibility(id, View.GONE)
+        v.setViewVisibility(CHIP_FRAMES[i], View.GONE)
       } else {
-        v.setViewVisibility(id, View.VISIBLE)
+        v.setViewVisibility(CHIP_FRAMES[i], View.VISIBLE)
+        v.setViewVisibility(DOTS[i], if (chip.dot == null) View.GONE else View.VISIBLE)
+        if (chip.dot != null) v.setInt(DOTS[i], "setColorFilter", chip.dot)
+        // Room for the dot before the centred name.
+        v.setViewPadding(id, if (chip.dot == null) dp(context, 6) else dp(context, 19), 0, dp(context, 6), 0)
         v.setTextViewText(id, chip.text)
         v.setInt(id, "setBackgroundResource", if (chip.selected) R.drawable.qa_chip_selected else R.drawable.qa_chip)
         v.setTextColor(id, if (chip.selected) WHITE else INK)
