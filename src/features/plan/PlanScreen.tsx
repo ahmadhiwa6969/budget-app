@@ -21,6 +21,7 @@ import { MoveMoneySheet } from './MoveMoneySheet';
 import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
+import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
 import { useRows } from '../shared/useRows';
 
 type Filter = 'all' | 'under' | 'over';
@@ -49,6 +50,7 @@ export function PlanScreen() {
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [explain, setExplain] = useState(false);
   const { folded, toggle } = useFoldedGroups();
 
   const view = useBudget(month);
@@ -184,7 +186,12 @@ export function PlanScreen() {
               </Pressable>
             ) : null}
             {view ? (
-              <RtaBanner readyToAssign={view.readyToAssign} needed={needed} onAssign={() => setSheet({ kind: 'auto' })} />
+              <RtaBanner
+                readyToAssign={view.readyToAssign}
+                needed={needed}
+                onAssign={() => setSheet({ kind: 'auto' })}
+                onExplain={() => setExplain(true)}
+              />
             ) : null}
             <View style={styles.tip}>
               <Tip {...RTA_TIP} />
@@ -248,6 +255,7 @@ export function PlanScreen() {
         <Feather name="plus" size={28} color={theme.color.surface} />
       </Pressable>
 
+      {explain ? <WheresMyMoneySheet month={month} onClose={() => setExplain(false)} /> : null}
       {view && sheet?.kind === 'auto' ? (
         <AutoSheet
           view={view}

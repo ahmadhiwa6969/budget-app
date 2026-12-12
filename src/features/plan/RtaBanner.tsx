@@ -7,16 +7,18 @@ export function RtaBanner({
   readyToAssign,
   needed,
   onAssign,
+  onExplain,
 }: {
   readyToAssign: number;
   needed: number;
   onAssign: () => void;
+  onExplain: () => void;
 }) {
   const over = readyToAssign < 0;
   const fg = over ? theme.color.overFg : theme.color.surface;
   return (
     <View style={[styles.banner, { backgroundColor: over ? theme.color.overBg : theme.color.ink }]}>
-      <View style={styles.text}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Where's my money" onPress={onExplain} style={styles.text}>
         <Text style={[styles.label, { color: fg }]}>
           {over ? 'Assigned too much — take some back' : 'Ready to Assign'}
         </Text>
@@ -24,7 +26,7 @@ export function RtaBanner({
         {!over && needed > 0 ? (
           <Text style={[styles.sub, { color: fg }]}>{`Needed this month: ${formatMoney(needed, 'IQD')}`}</Text>
         ) : null}
-      </View>
+      </Pressable>
       {readyToAssign > 0 ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Assign" onPress={onAssign} style={styles.button}>
           <Text style={styles.buttonText}>Assign</Text>
