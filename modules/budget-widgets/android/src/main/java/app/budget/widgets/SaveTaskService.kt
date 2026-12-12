@@ -71,31 +71,53 @@ internal object SaveTaskStarter {
  */
 class SaveTaskService : HeadlessJsTaskService() {
   private val main = Handler(Looper.getMainLooper())
-  private var taskStarted = false
+
+  /**
+   * The latest start command. Every stop is stopSelf(lastStartId): a Save tapped while this run is ending
+   * has a newer startId, so the stop is ignored and that start's own task stops the service later. A
+   * no-arg stopSelf() would destroy the service before the new start's startForeground and Android
+   * would then crash the app ("startForegroundService() did not then call startForeground()").
+   */
+  private var lastStartId = 0
+
+  /** JS tasks running in this service (ids from HeadlessJsTaskContext), tracked here, not by the base class. */
+  private val runningTasks = HashSet<Int>()
+
+  /** Set when a JS task actually starts in React, so the safety stop can tell "React did not start" apart. */
+  private var anyTaskStarted = false
+
   private val safetyStop = Runnable {
-    WidgetStore.logSave(this, if (taskStarted) "service stopped: JS task still running after ${SAFETY_MS / 1000}s" else "service stopped: JS task never started (React did not start)")
-    stopSelf()
+    WidgetStore.logSave(
+      this,
+      if (anyTaskStarted) "service stopped: JS task too slow (still running after ${SAFETY_MS / 1000}s)"
+      else "service stopped: React did not start (JS task never began within ${SAFETY_MS / 1000}s)",
+    )
+    stopSelf(lastStartId)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true) enterForeground()
+    lastStartId = startId
     WidgetStore.logSave(this, "service running")
     main.removeCallbacks(safetyStop)
     main.postDelayed(safetyStop, SAFETY_MS)
     try {
       startTask(getTaskConfig(intent))
-      taskStarted = true
       WidgetStore.logSave(this, "JS task requested")
     } catch (e: Exception) {
       Log.w(TAG, "Could not start the JS save task", e)
       WidgetStore.logSave(this, SaveLog.failure("JS task start failed", e))
-      stopSelf()
+      stopSelf(startId)
     }
     // Not redelivered: the queue is in SharedPreferences and the app applies it when opened.
     return START_NOT_STICKY
   }
 
-  /** Must run within seconds of startForegroundService, or Android stops the app. */
+  /**
+   * Must run within seconds of startForegroundService, or Android crashes the app. The catch only logs:
+   * a failure here (e.g. the manifest's shortService type missing — tests/platform/widgetsPlugin.test.ts
+   * guards it) still ends in that crash, so it must not happen.
+   */
   private fun enterForeground() {
     try {
       val notification = notification()
@@ -143,15 +165,22 @@ class SaveTaskService : HeadlessJsTaskService() {
       true, // allowed while the app is in the foreground
     )
 
+  override fun onHeadlessJsTaskStart(taskId: Int) {
+    runningTasks.add(taskId)
+    anyTaskStarted = true
+  }
+
+  /** Replaces the base class's version, whose no-arg stopSelf() can race a newer start (see [lastStartId]). */
   override fun onHeadlessJsTaskFinish(taskId: Int) {
     WidgetStore.logSave(this, "JS task finished")
-    super.onHeadlessJsTaskFinish(taskId)
+    runningTasks.remove(taskId)
+    if (runningTasks.isEmpty()) stopSelf(lastStartId)
   }
 
   /** Android 14+: a shortService gets about 3 minutes; stop rather than be stopped. */
   override fun onTimeout(startId: Int) {
     WidgetStore.logSave(this, "service timed out (shortService)")
-    stopSelf()
+    stopSelf(lastStartId)
   }
 
   override fun onDestroy() {

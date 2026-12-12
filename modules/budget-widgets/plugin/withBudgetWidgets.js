@@ -24,66 +24,71 @@ function upsert(manifest, kind, entry) {
   return manifest;
 }
 
+/** Adds this module's components to the manifest (exported for tests). */
+function addComponents(m) {
+  // SaveTaskService starts with startForegroundService from the widget's Save tap (a plain background
+  // start is refused once the app has been in the background ~1 min). Android 14+ needs the type;
+  // shortService needs no permission beyond FOREGROUND_SERVICE and runs at most ~3 min.
+  upsert(m, 'service', {
+    $: { 'android:name': SAVE_SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'shortService' },
+  });
+  // The provider is exported so the launcher can bind it; taps go to the non-exported action receiver.
+  upsert(m, 'receiver', {
+    $: { 'android:name': QUICK_ADD_WIDGET, 'android:exported': 'true', 'android:label': '@string/budget_widget_quick_add_label' },
+    'intent-filter': [
+      {
+        action: [
+          { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+          { $: { 'android:name': REFRESH_ACTION } },
+        ],
+      },
+    ],
+    'meta-data': [{ $: { 'android:name': 'android.appwidget.provider', 'android:resource': '@xml/quick_add_widget_info' } }],
+  });
+  upsert(m, 'receiver', { $: { 'android:name': QUICK_ADD_ACTIONS, 'android:exported': 'false' } });
+  upsert(m, 'receiver', {
+    $: { 'android:name': BALANCE_WIDGET, 'android:exported': 'true', 'android:label': '@string/budget_widget_balance_label' },
+    'intent-filter': [
+      {
+        action: [
+          { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+          { $: { 'android:name': REFRESH_ACTION } },
+        ],
+      },
+    ],
+    'meta-data': [{ $: { 'android:name': 'android.appwidget.provider', 'android:resource': '@xml/balance_widget_info' } }],
+  });
+  // The launcher starts the configuration activity when a balance widget is placed.
+  upsert(m, 'activity', {
+    $: { 'android:name': BALANCE_CONFIG, 'android:exported': 'true', 'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog' },
+    'intent-filter': [{ action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_CONFIGURE' } }] }],
+  });
+  upsert(m, 'activity', {
+    $: {
+      'android:name': PICKER_ACTIVITY,
+      'android:exported': 'false',
+      'android:excludeFromRecents': 'true',
+      'android:taskAffinity': '',
+      'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
+    },
+  });
+  // The balance widget's ▾ switcher (a dialog like the picker; never the app's task).
+  upsert(m, 'activity', {
+    $: {
+      'android:name': BALANCE_SWITCH,
+      'android:exported': 'false',
+      'android:excludeFromRecents': 'true',
+      'android:taskAffinity': '',
+      'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
+    },
+  });
+  return m;
+}
+
 function withBudgetWidgets(config) {
   config = AndroidConfig.Permissions.withPermissions(config, PERMISSIONS);
   return withAndroidManifest(config, (c) => {
-    const m = c.modResults;
-    // SaveTaskService starts with startForegroundService from the widget's Save tap (a plain background
-    // start is refused once the app has been in the background ~1 min). Android 14+ needs the type;
-    // shortService needs no permission beyond FOREGROUND_SERVICE and runs at most ~3 min.
-    upsert(m, 'service', {
-      $: { 'android:name': SAVE_SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'shortService' },
-    });
-    // The provider is exported so the launcher can bind it; taps go to the non-exported action receiver.
-    upsert(m, 'receiver', {
-      $: { 'android:name': QUICK_ADD_WIDGET, 'android:exported': 'true', 'android:label': '@string/budget_widget_quick_add_label' },
-      'intent-filter': [
-        {
-          action: [
-            { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
-            { $: { 'android:name': REFRESH_ACTION } },
-          ],
-        },
-      ],
-      'meta-data': [{ $: { 'android:name': 'android.appwidget.provider', 'android:resource': '@xml/quick_add_widget_info' } }],
-    });
-    upsert(m, 'receiver', { $: { 'android:name': QUICK_ADD_ACTIONS, 'android:exported': 'false' } });
-    upsert(m, 'receiver', {
-      $: { 'android:name': BALANCE_WIDGET, 'android:exported': 'true', 'android:label': '@string/budget_widget_balance_label' },
-      'intent-filter': [
-        {
-          action: [
-            { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
-            { $: { 'android:name': REFRESH_ACTION } },
-          ],
-        },
-      ],
-      'meta-data': [{ $: { 'android:name': 'android.appwidget.provider', 'android:resource': '@xml/balance_widget_info' } }],
-    });
-    // The launcher starts the configuration activity when a balance widget is placed.
-    upsert(m, 'activity', {
-      $: { 'android:name': BALANCE_CONFIG, 'android:exported': 'true', 'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog' },
-      'intent-filter': [{ action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_CONFIGURE' } }] }],
-    });
-    upsert(m, 'activity', {
-      $: {
-        'android:name': PICKER_ACTIVITY,
-        'android:exported': 'false',
-        'android:excludeFromRecents': 'true',
-        'android:taskAffinity': '',
-        'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
-      },
-    });
-    // The balance widget's ▾ switcher (a dialog like the picker; never the app's task).
-    upsert(m, 'activity', {
-      $: {
-        'android:name': BALANCE_SWITCH,
-        'android:exported': 'false',
-        'android:excludeFromRecents': 'true',
-        'android:taskAffinity': '',
-        'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
-      },
-    });
+    addComponents(c.modResults);
     return c;
   });
 }
@@ -91,3 +96,4 @@ function withBudgetWidgets(config) {
 module.exports = withBudgetWidgets;
 module.exports.SAVE_SERVICE = SAVE_SERVICE;
 module.exports.PERMISSIONS = PERMISSIONS;
+module.exports.addComponents = addComponents;

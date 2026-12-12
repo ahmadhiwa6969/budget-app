@@ -43,7 +43,6 @@ class BudgetWidgetsModule : Module() {
       QuickAdd.markStalled(context)
     }.runOnQueue(Queues.MAIN) // widget state is read and written on the main thread
 
-
     AsyncFunction("clearAll") {
       WidgetStore.clearAll(context)
       WidgetStore.broadcastRefresh(context)
