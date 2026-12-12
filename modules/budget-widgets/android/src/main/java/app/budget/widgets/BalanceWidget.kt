@@ -1,13 +1,18 @@
 package app.budget.widgets
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import app.budget.widgets.core.BalanceAccount
+import app.budget.widgets.core.BalanceChoice
+import app.budget.widgets.core.BalanceSwitch
 import app.budget.widgets.core.Stale
 import org.json.JSONObject
 
@@ -30,19 +35,15 @@ class BalanceWidget : AppWidgetProvider() {
   }
 }
 
-/** What a balance widget shows: Ready to Assign, or one account. */
-internal class BalanceChoice(val accountId: String?) // null = Ready to Assign
-
 /** The parts of the snapshot the balance widget reads. */
-internal class BalanceSnapshot(val showAmounts: Boolean, val rtaText: String, val writtenAt: String?, val accounts: List<Account>) {
-  class Account(val id: String, val name: String, val balanceText: String)
-}
+internal class BalanceSnapshot(val showAmounts: Boolean, val rtaText: String, val writtenAt: String?, val accounts: List<BalanceAccount>)
 
 internal object Balance {
-  private const val RTA_NAME = "Ready to Assign"
+  private const val RTA_NAME = BalanceSwitch.RTA_NAME
   // PendingIntent slots, after QuickAddRenderer's; request codes are widgetId * 40 + slot (ids are unique across providers).
   private const val SLOT_BODY = 33
   private const val SLOT_ADD = 34
+  private const val SLOT_SWITCH = 35
 
   /** The snapshot when the app is signed in and set up; null shows "Open Budget to get started". */
   fun snapshot(context: Context): BalanceSnapshot? {
@@ -51,11 +52,11 @@ internal object Balance {
       val o = JSONObject(json)
       if (!o.optBoolean("ready", false) || o.isNull("budgetId")) return null
       val arr = o.optJSONArray("accounts")
-      val accounts = ArrayList<BalanceSnapshot.Account>()
+      val accounts = ArrayList<BalanceAccount>()
       if (arr != null) for (i in 0 until arr.length()) {
         val a = arr.optJSONObject(i) ?: continue
         val id = a.optString("id").takeIf { it.isNotEmpty() } ?: continue
-        accounts.add(BalanceSnapshot.Account(id, a.optString("name"), a.optString("balanceText", "•••••")))
+        accounts.add(BalanceAccount(id, a.optString("name"), a.optString("balanceText", "•••••")))
       }
       BalanceSnapshot(o.optBoolean("showAmounts", true), o.optString("rtaText", "•••••"), o.optString("writtenAt").takeIf { it.isNotEmpty() }, accounts)
     } catch (e: Exception) {
@@ -114,6 +115,16 @@ internal object Balance {
     val add = if (account != null) "budgetapp://add?accountId=${account.id}" else "budgetapp://add"
     v.setOnClickPendingIntent(R.id.bal_root, QuickAddRenderer.openApp(context, id, SLOT_BODY, body))
     v.setOnClickPendingIntent(R.id.bal_add, QuickAddRenderer.openApp(context, id, SLOT_ADD, add))
+    v.setOnClickPendingIntent(R.id.bal_switch, switcher(context, id))
     return v
+  }
+
+  /** The name + ▾ tap: the "Show on widget" chooser over the home screen (never the app). */
+  private fun switcher(context: Context, id: Int): PendingIntent {
+    val intent = Intent(context, BalanceSwitchActivity::class.java)
+      .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+      .setData(Uri.parse("budgetwidget://balance/$id/$SLOT_SWITCH"))
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return PendingIntent.getActivity(context, id * 40 + SLOT_SWITCH, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   }
 }

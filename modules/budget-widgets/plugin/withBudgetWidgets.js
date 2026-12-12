@@ -1,6 +1,6 @@
 // Config plugin for modules/budget-widgets: registers in the Android manifest the headless save service
-// (and the wake lock HeadlessJsTaskService takes), the quick add and balance widgets' receivers, the quick add picker and
-// the balance configuration activity. The widget's layouts, drawables and provider XML ship in the module's own res/.
+// (and the wake lock HeadlessJsTaskService takes), the quick add and balance widgets' receivers, the quick add picker,
+// the balance configuration activity and the balance switcher. The widget's layouts, drawables and provider XML ship in the module's own res/.
 const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
 
 const PKG = 'app.budget.widgets';
@@ -10,6 +10,7 @@ const QUICK_ADD_ACTIONS = `${PKG}.QuickAddActionReceiver`;
 const BALANCE_WIDGET = `${PKG}.BalanceWidget`;
 const BALANCE_CONFIG = `${PKG}.BalanceConfigActivity`;
 const PICKER_ACTIVITY = `${PKG}.PickerActivity`;
+const BALANCE_SWITCH = `${PKG}.BalanceSwitchActivity`;
 const REFRESH_ACTION = `${PKG}.REFRESH`; // WidgetStore.ACTION_REFRESH
 
 /** Adds (or replaces, by android:name) an entry of the given kind in the main <application>. */
@@ -60,6 +61,16 @@ function withBudgetWidgets(config) {
     upsert(m, 'activity', {
       $: {
         'android:name': PICKER_ACTIVITY,
+        'android:exported': 'false',
+        'android:excludeFromRecents': 'true',
+        'android:taskAffinity': '',
+        'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
+      },
+    });
+    // The balance widget's ▾ switcher (a dialog like the picker; never the app's task).
+    upsert(m, 'activity', {
+      $: {
+        'android:name': BALANCE_SWITCH,
         'android:exported': 'false',
         'android:excludeFromRecents': 'true',
         'android:taskAffinity': '',
