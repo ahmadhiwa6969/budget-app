@@ -320,6 +320,43 @@ describe('plan screen', () => {
       expect(within(folded).getByText('−27,500')).toHaveStyle({ color: '#A3261F' });
     });
 
+    test('a folded Money owed group with a negative total (you owe them) is never red', async () => {
+      const { services, repo } = await mount();
+      await act(async () => {
+        const owed = (await repo.list<CategoryGroup>('category_groups')).find((g) => g.name === 'Money owed')!;
+        const karwan = await services.createCategory({ groupId: owed.id, name: 'Lent to Karwan' });
+        const [cash] = await repo.list<Account>('accounts');
+        await services.addTransaction({ accountId: cash.id, date: today(), amount: 50_000, categoryId: karwan.id });
+      });
+      await fireEvent.press(await screen.findByRole('button', { name: 'Fold Money owed' }));
+      const folded = screen.getByRole('button', { name: 'Unfold Money owed' });
+      expect(within(folded).getByText('−50,000')).toHaveStyle({ color: '#3A404A' }); // neutral ink-2, not overspent red
+    });
+
+    test('tapping a group heading while a search is active does nothing (no hidden fold)', async () => {
+      const { repo, ids } = await mount();
+      await screen.findByRole('button', { name: 'Groceries, available 182,500' });
+      const group = await groupOf(repo, ids, 'Groceries');
+      await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+      await fireEvent.changeText(screen.getByLabelText('Search categories'), 'groc');
+      await fireEvent.press(screen.getByRole('button', { name: `Fold ${group}` }));
+      expect(screen.getByRole('button', { name: 'Groceries, available 182,500' })).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Search' })); // closing clears the search
+      expect(screen.getByRole('button', { name: `Fold ${group}` })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Groceries, available 182,500' })).toBeTruthy();
+    });
+
+    test('tapping a group heading while a filter is active does nothing (no hidden fold)', async () => {
+      const { repo, ids } = await mount();
+      await screen.findByRole('button', { name: /^Fuel/ });
+      const group = await groupOf(repo, ids, 'Fuel');
+      await fireEvent.press(screen.getByRole('button', { name: 'Overspent 1' }));
+      await fireEvent.press(screen.getByRole('button', { name: `Fold ${group}` }));
+      await fireEvent.press(screen.getByRole('button', { name: 'All' }));
+      expect(screen.getByRole('button', { name: `Fold ${group}` })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Groceries, available 182,500' })).toBeTruthy();
+    });
+
     test('folded state survives remount', async () => {
       const { repo, ids, setShow } = await mount();
       await screen.findByRole('button', { name: 'Groceries, available 182,500' });

@@ -203,8 +203,12 @@ export function PlanScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${section.folded ? 'Unfold' : 'Fold'} ${section.title}`}
-            accessibilityState={{ expanded: !section.folded }}
-            onPress={() => toggle(section.id)}
+            accessibilityState={{ expanded: !section.folded, disabled: narrowed }}
+            disabled={narrowed}
+            // Folding is ignored while narrowed, so a tap then must not save a fold the user can't see.
+            onPress={() => {
+              if (!narrowed) toggle(section.id);
+            }}
             style={styles.groupHeader}
           >
             <View style={styles.groupLeft}>
@@ -215,7 +219,8 @@ export function PlanScreen() {
               <Text
                 style={[
                   styles.groupTotal,
-                  section.total < 0 ? { color: theme.color.overFg } : section.owedGroup ? { color: theme.color.ink2 } : null,
+                  // Money owed is never overspent: a negative total there means "you owe them".
+                  section.owedGroup ? { color: theme.color.ink2 } : section.total < 0 ? { color: theme.color.overFg } : null,
                 ]}
               >
                 {formatMoney(section.total, 'IQD')}
