@@ -1,25 +1,8 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { offline, onboard } from './helpers';
 
 // Runs against the static web export built with EXPO_PUBLIC_FAKE_REPO=1 (playwright.config.ts):
 // local-only session, in-memory repository, a fresh empty budget on every page load.
-
-/** Offline apart from the app itself: no Supabase, no live-rate APIs. */
-async function offline(page: Page, baseURL: string) {
-  await page.route((url) => !url.href.startsWith(baseURL), (route) => route.abort());
-}
-
-async function onboard(page: Page) {
-  const next = (label = 'Continue') => page.getByRole('button', { name: label, exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible();
-  await next();
-  await page.getByLabel('Budget name').fill('Home');
-  await next();
-  await next(); // accounts: the suggested ones
-  await next(); // categories: the starter set
-  await next('Finish'); // no USD balance, so no rate is needed
-  await next('Start budgeting');
-  await expect(page).toHaveURL(/\/plan$/);
-}
 
 test('add an expense: Ready to Assign changes and the register shows the row', async ({ page, baseURL }, info) => {
   const errors: string[] = [];
