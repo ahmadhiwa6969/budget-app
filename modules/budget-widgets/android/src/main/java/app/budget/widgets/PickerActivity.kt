@@ -65,7 +65,11 @@ class PickerActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
           val row = super.getView(position, convertView, parent)
           val o = options[position]
-          row.findViewById<CheckedTextView>(R.id.picker_text).text = o.label
+          row.findViewById<CheckedTextView>(R.id.picker_text).apply {
+            text = o.label
+            // The row is not Checkable, so ListView will not tick it for us.
+            isChecked = (parent as ListView).isItemChecked(position)
+          }
           row.findViewById<ImageView>(R.id.picker_dot).apply {
             visibility = if (o.color == null) View.INVISIBLE else View.VISIBLE
             if (o.color != null) setColorFilter(o.color)
