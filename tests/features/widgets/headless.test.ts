@@ -17,7 +17,11 @@ jest.mock('../../../src/platform/widgets', () => ({
   completeEntries: jest.fn(async (r: any[]) => void mockCompleted.push(...r)),
   setSnapshot: jest.fn(async (s: any) => void mockSnapshots.push(s)),
   clearAll: jest.fn(async () => {}),
+  logSaveEvent: jest.fn(async (stage: string) => void mockLog.push(stage)),
+  markStalled: jest.fn(async () => void mockStalled.push(true)),
 }));
+const mockLog: string[] = [];
+const mockStalled: boolean[] = [];
 const mockDriver: { current: any } = { current: null };
 jest.mock('../../../src/data/deviceDb', () => ({
   get deviceDbDriver() {
@@ -25,7 +29,7 @@ jest.mock('../../../src/data/deviceDb', () => ({
   },
 }));
 
-import { bootstrapTarget, runWidgetSave } from '../../../src/features/widgets/headless';
+import { bootstrapTarget, runWidgetSave, widgetSaveTask } from '../../../src/features/widgets/headless';
 import { registerLiveTarget } from '../../../src/features/widgets/liveTarget';
 
 const DATE = '2026-12-11';
@@ -46,6 +50,8 @@ beforeEach(() => {
   mockQueue = [];
   mockCompleted.length = 0;
   mockSnapshots.length = 0;
+  mockLog.length = 0;
+  mockStalled.length = 0;
   registerLiveTarget(null);
   mockDriver.current = null;
 });
@@ -158,6 +164,44 @@ describe('runWidgetSave', () => {
     ]);
     expect(mockSnapshots).toHaveLength(0);
     expect(closeAsync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('widgetSaveTask (the headless task)', () => {
+  test('logs entry and success to the widget save log', async () => {
+    const repo = createMemoryRepository('b1');
+    const { services, acc, food } = await seed(repo);
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: null });
+    mockQueue = [entry('b1', acc.id, food, 'x1')];
+    await widgetSaveTask({});
+    expect(mockLog).toEqual(['JS task entered', 'JS done']);
+    expect(mockCompleted).toEqual([expect.objectContaining({ clientId: 'x1', ok: true })]);
+    expect(mockStalled).toEqual([]);
+  });
+
+  test('logs entries it could not save with the first error', async () => {
+    const repo = createMemoryRepository('b1');
+    const { services, acc } = await seed(repo);
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: null });
+    mockQueue = [entry('b1', acc.id, 'gone', 'x1')];
+    await widgetSaveTask({});
+    expect(mockLog).toEqual(['JS task entered', 'JS done: 1 not saved (Category not found)']);
+  });
+
+  test('an error resolves the task, logs it, marks the widgets stalled and leaves the entries queued', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockDriver.current = {
+      open: jest.fn(async () => {
+        throw new Error('disk I/O error');
+      }),
+      destroy: jest.fn(),
+    };
+    mockQueue = [entry('b1', 'a', 'c', 'x1')];
+    await expect(widgetSaveTask({})).resolves.toBeUndefined();
+    expect(mockLog).toEqual(['JS task entered', 'JS error: Error: disk I/O error']);
+    expect(mockStalled).toEqual([true]);
+    expect(mockCompleted).toEqual([]); // nothing recorded, so nothing leaves the queue
+    warn.mockRestore();
   });
 });
 

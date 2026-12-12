@@ -7,7 +7,7 @@ import { deviceDbDriver, type DeviceDbDriver } from '../../data/deviceDb';
 import { createSqliteRepository, getSetting } from '../../data/sqliteRepository';
 import { rateGetter } from '../../domain/rates';
 import type { Account, RateEntry } from '../../domain/types';
-import { completeEntries, takePending } from '../../platform/widgets';
+import { completeEntries, logSaveEvent, markStalled, takePending } from '../../platform/widgets';
 import { moneyLabel } from '../accounts/balances';
 import { processPending, type EntryResult, type WidgetEntry } from './entries';
 import { getLiveTarget, type WidgetTarget } from './liveTarget';
@@ -122,6 +122,24 @@ export function runWidgetSave(): Promise<FailedWidgetEntry[]> {
   return inFlight;
 }
 
+function message(e: unknown): string {
+  return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+}
+
+/**
+ * The headless task SaveTaskService runs. Logs each step to the widget save log. An error leaves the
+ * entries queued (the app applies them when opened; clientIds keep that idempotent) and turns the
+ * widgets' "Saving…" into "Couldn't start saving — open Budget to finish". It resolves either way, so
+ * the service stops at once instead of waiting for the task timeout.
+ */
 export async function widgetSaveTask(_data: unknown): Promise<void> {
-  await runWidgetSave();
+  await logSaveEvent('JS task entered');
+  try {
+    const failed = await runWidgetSave();
+    await logSaveEvent(failed.length ? `JS done: ${failed.length} not saved (${failed[0].error})` : 'JS done');
+  } catch (e) {
+    console.warn('Widgets: the save task failed:', e);
+    await logSaveEvent(`JS error: ${message(e)}`);
+    await markStalled();
+  }
 }

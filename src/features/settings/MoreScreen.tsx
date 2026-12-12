@@ -117,6 +117,16 @@ export function MoreScreen() {
           />
         </Group>
       ) : null}
+      {Platform.OS === "android" ? (
+        <Group title="Widgets">
+          <ListRow
+            title="Widgets"
+            subtitle="Widget save log"
+            right={icon("grid")}
+            onPress={() => goto("/settings/widgets")}
+          />
+        </Group>
+      ) : null}
       <Group title="Data">
         <ListRow
           title="Export"

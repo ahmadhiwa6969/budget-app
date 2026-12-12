@@ -91,4 +91,37 @@ describe('platform/widgets bridge', () => {
     native.takePending.mockResolvedValueOnce('{"a":1}');
     await expect(bridge.takePending()).resolves.toEqual([]);
   });
+
+  test('getSaveLog parses the native save log and drops malformed events', async () => {
+    const log = [
+      { at: 1, stage: 'enqueued 00000001 (widget 7)' },
+      { at: 2, stage: 'service start failed: IllegalStateException: Not allowed to start service' },
+    ];
+    const native = { getDiagnostics: jest.fn(async () => JSON.stringify([...log, { at: 'x' }, null])) };
+    const { bridge } = loadBridge(native);
+    await expect(bridge.getSaveLog()).resolves.toEqual(log);
+    native.getDiagnostics.mockResolvedValueOnce('not json');
+    await expect(bridge.getSaveLog()).resolves.toEqual([]);
+    native.getDiagnostics.mockResolvedValueOnce('');
+    await expect(bridge.getSaveLog()).resolves.toEqual([]);
+  });
+
+  test('logSaveEvent and markStalled call the module and never throw', async () => {
+    const native = {
+      logSaveEvent: jest.fn(async (_s: string) => {}),
+      markStalled: jest.fn(async () => {
+        throw new Error('React context lost');
+      }),
+    };
+    const { bridge } = loadBridge(native);
+    await bridge.logSaveEvent('JS task entered');
+    expect(native.logSaveEvent).toHaveBeenCalledWith('JS task entered');
+    await expect(bridge.markStalled()).resolves.toBeUndefined();
+    expect(native.markStalled).toHaveBeenCalledTimes(1);
+    // An older native build without these functions: no-ops.
+    const old = loadBridge({}).bridge;
+    await expect(old.getSaveLog()).resolves.toEqual([]);
+    await expect(old.logSaveEvent('x')).resolves.toBeUndefined();
+    await expect(old.markStalled()).resolves.toBeUndefined();
+  });
 });

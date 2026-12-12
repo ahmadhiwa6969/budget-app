@@ -12,7 +12,13 @@ type BudgetWidgetsModule = {
   takePending(): Promise<string>;
   completeEntries(json: string): Promise<void>;
   clearAll(): Promise<void>;
+  getDiagnostics?(): Promise<string>;
+  logSaveEvent?(stage: string): Promise<void>;
+  markStalled?(): Promise<void>;
 };
+
+/** One step of a widget save, as the native module recorded it (newest last). */
+export type SaveLogEvent = { at: number; stage: string };
 
 const native = requireOptionalNativeModule<BudgetWidgetsModule>('BudgetWidgets');
 
@@ -43,4 +49,36 @@ export async function completeEntries(results: EntryResult[]): Promise<void> {
 /** Sign-out: empty snapshot, drop the queue and the recorded results. */
 export async function clearAll(): Promise<void> {
   await native?.clearAll();
+}
+
+/** The widget save log (enqueued, service start ok / failed, JS task entered / done / error), oldest first. */
+export async function getSaveLog(): Promise<SaveLogEvent[]> {
+  if (!native?.getDiagnostics) return [];
+  try {
+    const parsed: unknown = JSON.parse((await native.getDiagnostics()) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e): e is SaveLogEvent => !!e && typeof e.at === 'number' && typeof e.stage === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Adds a step to the save log. Never throws: diagnostics must not break a save. */
+export async function logSaveEvent(stage: string): Promise<void> {
+  try {
+    await native?.logSaveEvent?.(stage);
+  } catch {
+    // ignore
+  }
+}
+
+/** The queue could not be applied: widgets whose entry is still queued say to open Budget. Never throws. */
+export async function markStalled(): Promise<void> {
+  try {
+    await native?.markStalled?.();
+  } catch {
+    // ignore
+  }
 }
