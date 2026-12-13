@@ -1,4 +1,4 @@
-import { formatMoney, fromIqd, parseAmount, toIqd, parseRate } from '../../src/domain/money';
+import { divRoundHalfAway, formatMoney, fromIqd, parseAmount, toIqd, parseRate } from '../../src/domain/money';
 
 test('formats IQD and USD', () => {
   expect(formatMoney(350000,'IQD')).toBe('350,000');
@@ -37,4 +37,12 @@ describe('fromIqd', () => {
     expect(fromIqd(-7, 'USD', 1_310_000)).toBe(-1);
     expect(fromIqd(0, 'USD', 1_310_000)).toBe(0);
   });
+});
+
+test('divRoundHalfAway rounds halves away from zero', () => {
+  expect(divRoundHalfAway(5, 2)).toBe(3);
+  expect(divRoundHalfAway(-5, 2)).toBe(-3);
+  expect(divRoundHalfAway(7, 3)).toBe(2);
+  expect(divRoundHalfAway(-7, 3)).toBe(-2);
+  expect(divRoundHalfAway(-1, 3)).toBe(0); // not -0
 });

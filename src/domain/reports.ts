@@ -73,7 +73,7 @@ function groupInfo(input: ReportInput) {
 }
 
 /** The first month computeBudget has anything in: a budget line or an assignment to a row category. */
-function firstBudgetMonth(input: ReportInput): string | null {
+export function firstBudgetMonth(input: ReportInput): string | null {
   let first: string | null = null;
   const touch = (m: string) => {
     if (first === null || m < first) first = m;

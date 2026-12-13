@@ -68,6 +68,36 @@ export const F: ReportInput = {
   rates: [rate('USD', 1_310_000)],
 };
 
+// ---- Forecast fixture P (current month 2026-12) ----
+// income avg 3,300,000/3 = 1,100,000; spending Sep 400,000 / Oct 500,000 / Nov 390,000 ⇒ 430,000;
+// net +670,000; wallets now 1,960,000; owed 910,000; payment 90,000/3 = 30,000.
+export const P: ReportInput = {
+  accounts: [acct('cash', 'cash', 'IQD', { name: 'Cash', sort: 1 }), acct('loan', 'liability', 'IQD', { name: 'Ali loan', sort: 2 })],
+  groups: [grp('gBills', 'Bills', 1), grp('gEveryday', 'Everyday', 2), grp('gSystem', 'System', 9)],
+  categories: [
+    cat('rta', 'gSystem', 0, { systemKey: 'rta', name: 'Ready to Assign' }),
+    cat('fx', 'gSystem', 1, { systemKey: 'fx_rate_change', name: 'FX rate change' }),
+    cat('rent', 'gBills', 1, { name: 'Rent' }),
+    cat('loanPay', 'gBills', 2, { name: 'Loan payments' }),
+    cat('groceries', 'gEveryday', 1, { name: 'Groceries' }),
+  ],
+  transactions: [
+    // Not a budget line ("I owe" account): the first budget month is 2026-09.
+    tx({ account: 'loan', cat: null, date: '2026-08-01', iqd: -1_000_000, kind: 'adjustment' }),
+    tx({ account: 'cash', cat: 'rta', date: '2026-09-01', iqd: 1_000_000 }),
+    tx({ account: 'cash', cat: 'groceries', date: '2026-09-05', iqd: -400_000 }),
+    tx({ account: 'cash', cat: 'rta', date: '2026-10-01', iqd: 1_000_000 }),
+    tx({ account: 'cash', cat: 'groceries', date: '2026-10-05', iqd: -500_000 }),
+    tx({ account: 'cash', cat: 'rta', date: '2026-11-01', iqd: 1_300_000 }),
+    tx({ account: 'cash', cat: 'groceries', date: '2026-11-05', iqd: -300_000 }),
+    ...transfer({ from: 'cash', to: 'loan', date: '2026-11-15', iqd: 90_000, cat: 'loanPay' }),
+    tx({ account: 'cash', cat: 'groceries', date: '2026-12-03', iqd: -50_000 }),
+  ],
+  subtransactions: [],
+  assignments: [],
+  rates: [],
+};
+
 // ---- Age of Money ----
 export const aomBase = (transactions: Transaction[]): ReportInput => ({
   accounts: [acct('cash', 'cash', 'IQD', { sort: 1 }), acct('card', 'card', 'IQD', { sort: 2 }), acct('usd', 'wallet', 'USD', { sort: 3 })],

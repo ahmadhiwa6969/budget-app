@@ -35,6 +35,20 @@ export function neededThisMonth(target: Target, row: TargetRow, month: string): 
   }
 }
 
+/** What the target asks for in a whole month, before anything is assigned (assigned/available never subtracted). */
+export function monthlyNeed(target: Target, month: string, carried: number): number {
+  switch (target.type) {
+    case 'monthly':
+    case 'refill':
+    case 'spending_limit':
+      return target.amount;
+    case 'weekly':
+      return target.amount * weekdaysInMonth(month, target.weekday);
+    case 'by_date':
+      return Math.ceil(Math.max(target.amount - carried, 0) / monthsLeft(month, target.date));
+  }
+}
+
 const clamp01 = (n: number) => Math.min(Math.max(n, 0), 1);
 
 /** Progress 0..1 for progress bars. */

@@ -1,4 +1,4 @@
-import { neededThisMonth, targetProgress, totalNeeded } from '../../src/domain/targets';
+import { monthlyNeed, neededThisMonth, targetProgress, totalNeeded } from '../../src/domain/targets';
 import type { Category } from '../../src/domain/types';
 import type { MonthView } from '../../src/domain/budget';
 
@@ -63,5 +63,21 @@ describe('totalNeeded', () => {
       cat('e', { systemKey: 'bank_fees', target: { type: 'monthly', amount: 999 } }),
     ];
     expect(totalNeeded(view, cats, '2026-12')).toBe(250);
+  });
+});
+
+describe('monthlyNeed', () => {
+  it('monthly', () => {
+    expect(monthlyNeed({ type: 'monthly', amount: 500_000 }, '2026-12', 0)).toBe(500_000);
+  });
+  it('weekly counts that weekday in the month', () => {
+    expect(monthlyNeed({ type: 'weekly', amount: 25_000, weekday: 4 }, '2026-12', 0)).toBe(125_000);
+  });
+  it('by_date spreads what is left over the months left', () => {
+    expect(monthlyNeed({ type: 'by_date', amount: 6_000_000, date: '2027-06' }, '2026-12', 2_400_000)).toBe(514_286);
+  });
+  it('refill and spending_limit count at their amount (assigned/available never subtracted)', () => {
+    expect(monthlyNeed({ type: 'refill', amount: 150_000 }, '2026-12', 0)).toBe(150_000);
+    expect(monthlyNeed({ type: 'spending_limit', amount: 150_000 }, '2026-12', 0)).toBe(150_000);
   });
 });

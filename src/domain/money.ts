@@ -3,13 +3,21 @@ import { CURRENCIES, CurrencyCode } from './currency';
 const MINUS = '−';
 
 /** Map Arabic-Indic / Persian digits and separators to ASCII; strip whitespace. */
-function normalise(text: string): string {
+export function normalise(text: string): string {
   return text
     .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
     .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
     .replace(/٫/g, '.') // ٫ decimal
     .replace(/[٬,]/g, '') // ٬ and , thousands
     .replace(/[\s ]/g, '');
+}
+
+/** Integer `num / den` (den > 0), rounded half away from zero; never returns -0. */
+export function divRoundHalfAway(num: number, den: number): number {
+  const abs = Math.abs(num);
+  let q = Math.floor(abs / den);
+  if (2 * (abs - q * den) >= den) q++;
+  return num < 0 && q !== 0 ? -q : q;
 }
 
 function groupThousands(intPart: string): string {
