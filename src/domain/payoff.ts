@@ -35,12 +35,18 @@ export function boostedPayment(payment: number): number {
   return divRoundHalfAway(payment * 5, 4);
 }
 
-/** "% a year" text → tenths of a percent (0…1000); '' is 0; null when not 0–100 with at most one decimal. */
+/**
+ * "% a year" text → tenths of a percent (0…1000); '' is 0; null when not 0–100 with at most one decimal.
+ * A comma is a decimal point here (some keyboards' decimal key), and a dot alone or at either end
+ * ("5." / ".5" / ".") is accepted so the field never flashes an error mid-typing.
+ */
 export function parseInterest(text: string): number | null {
-  const s = normalise(text);
+  const commas = (text.match(/[,٬]/g) ?? []).length;
+  if (commas > 1) return null;
+  const s = normalise(text.replace(/[,٬]/, '.'));
   if (s === '') return 0;
-  const m = /^(\d{1,3})(?:\.(\d))?$/.exec(s);
+  const m = /^(\d{0,3})(?:\.(\d?))?$/.exec(s);
   if (!m) return null;
-  const tenths = Number(m[1]) * 10 + Number(m[2] ?? '0');
+  const tenths = Number(m[1] || '0') * 10 + Number(m[2] || '0');
   return tenths > 1000 ? null : tenths;
 }

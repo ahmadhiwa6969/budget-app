@@ -101,7 +101,21 @@ test('ForecastCard: 6 months from the last 3 months', async () => {
   expect(screen.getByTestId('forecast-debts')).toHaveTextContent('Debts paid off by July 2029');
   expect(screen.queryByTestId('forecast-runout')).toBeNull();
   expect(screen.getByText("A simple projection from your recent months. It doesn't know about one-off costs yet.")).toBeTruthy();
-  expect(screen.getByLabelText('Wallets by month, from 2,630,000 in January 2027 to 5,980,000 in June 2027')).toBeTruthy();
+  // Each bar is labelled for screen readers, with a short month name under it.
+  expect(screen.getByLabelText('January 2027: IQD 2,630,000')).toBeTruthy();
+  expect(screen.getByLabelText('June 2027: IQD 5,980,000')).toBeTruthy();
+  expect(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].map((m) => screen.getAllByText(m).length)).toEqual([1, 1, 1, 1, 1, 1]);
+});
+
+test('ForecastCard: 12 months label every other month; a negative bar says minus', async () => {
+  await render(<ForecastCard input={withTarget(P, 'rent', { type: 'monthly', amount: 1_500_000 })} month="2026-12" horizon={12} onHorizon={jest.fn()} />);
+  expect(screen.getByText('Jan')).toBeTruthy();
+  expect(screen.queryByText('Feb')).toBeNull();
+  expect(screen.getByText('Mar')).toBeTruthy();
+  expect(screen.getByText('Nov')).toBeTruthy();
+  expect(screen.queryByText('Dec')).toBeNull();
+  expect(screen.getByLabelText('May 2027: IQD −40,000')).toBeTruthy();
+  expect(screen.getByLabelText('December 2027: IQD −2,840,000')).toBeTruthy();
 });
 
 test('ForecastCard: targets above history, red bars and the run-out month', async () => {

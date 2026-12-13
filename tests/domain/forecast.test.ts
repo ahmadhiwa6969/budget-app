@@ -10,7 +10,7 @@ import {
 } from '../../src/domain/forecast';
 import type { ReportInput } from '../../src/domain/reports';
 import type { Target } from '../../src/domain/types';
-import { acct, cat, F, P, rate, transfer, tx } from '../support/reportFixtures';
+import { acct, base, cat, F, P, rate, transfer, tx } from '../support/reportFixtures';
 
 const withTarget = (x: ReportInput, categoryId: string, target: Target): ReportInput => ({
   ...x,
@@ -22,6 +22,27 @@ test('pace months: the last 3 complete months, fewer for a young budget, none wi
   const young = { ...P, transactions: P.transactions.filter((t) => t.date >= '2026-11' || t.accountId === 'loan') };
   expect(paceMonths(young, '2026-12')).toEqual(['2026-11']);
   expect(paceMonths({ ...P, transactions: P.transactions.filter((t) => t.date >= '2026-12') }, '2026-12')).toEqual([]);
+});
+
+test('pace months: a first month that starts after the 3rd is partial and left out', () => {
+  const late = (day: string): ReportInput => ({
+    ...P,
+    transactions: [
+      ...P.transactions.filter((t) => t.date >= '2026-12' || t.accountId === 'loan'),
+      tx({ account: 'cash', cat: 'rta', date: `2026-10-${day}`, iqd: 100_000, kind: 'adjustment' }),
+      tx({ account: 'cash', cat: 'groceries', date: '2026-11-05', iqd: -300_000 }),
+    ],
+  });
+  expect(paceMonths(late('24'), '2026-12')).toEqual(['2026-11']);
+  expect(paceMonths(late('03'), '2026-12')).toEqual(['2026-10', '2026-11']);
+  expect(paceMonths(late('04'), '2026-12')).toEqual(['2026-11']);
+  // Started on 24 November: no complete month yet.
+  const nov24: ReportInput = { ...P, transactions: [...P.transactions.filter((t) => t.date >= '2026-12' || t.accountId === 'loan'), tx({ account: 'cash', cat: 'groceries', date: '2026-11-24', iqd: -10_000 })] };
+  expect(paceMonths(nov24, '2026-12')).toEqual([]);
+  expect(forecast(nov24, '2026-12', 6)).toEqual({ kind: 'needsHistory' });
+  // A month with only assignments (no dated rows) is partial.
+  const asgOnly: ReportInput = { ...P, transactions: P.transactions.filter((t) => t.date >= '2026-11' || t.accountId === 'loan'), assignments: [{ ...base, id: 'aX', categoryId: 'rent', month: '2026-10', amountIqd: 1 }] };
+  expect(paceMonths(asgOnly, '2026-12')).toEqual(['2026-11']);
 });
 
 test('forecast from history: 6 months, net worth with the debt paid down', () => {

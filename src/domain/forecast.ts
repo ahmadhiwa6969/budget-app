@@ -24,10 +24,30 @@ const isLiability = (a: Account) => a.type === 'liability';
 const byOrder = (a: { sort: number; id: string }, b: { sort: number; id: string }) =>
   a.sort - b.sort || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-/** The complete months the pace comes from: max(first budget month, current − 3) … current − 1, oldest first. */
+/** The last day of the month a budget's first month may start on and still count as a complete month. */
+const FULL_MONTH_START_DAY = 3;
+
+/**
+ * True when the budget's first month started early enough to count as complete: its earliest live row in a
+ * wallet (any kind, starting balances included) is on day 1–3. A month with only assignments is partial.
+ */
+function firstMonthIsComplete(input: ReportInput, first: string): boolean {
+  const wallets = new Set(input.accounts.filter((a) => !isLiability(a)).map((a) => a.id));
+  let earliest: string | null = null;
+  for (const t of input.transactions)
+    if (!t.deleted && wallets.has(t.accountId) && monthOf(t.date) === first && (earliest === null || t.date < earliest)) earliest = t.date;
+  return earliest !== null && Number(earliest.slice(8, 10)) <= FULL_MONTH_START_DAY;
+}
+
+/**
+ * The complete months the pace comes from: max(first complete budget month, current − 3) … current − 1,
+ * oldest first. The first budget month counts only when it started on day 1–3; otherwise the pace starts
+ * the month after.
+ */
 export function paceMonths(input: ReportInput, currentMonth: string): string[] {
-  const first = firstBudgetMonth(input);
+  let first = firstBudgetMonth(input);
   if (first === null) return [];
+  if (!firstMonthIsComplete(input, first)) first = addMonths(first, 1);
   const earliest = addMonths(currentMonth, -3);
   const out: string[] = [];
   for (let m = first > earliest ? first : earliest; m < currentMonth; m = addMonths(m, 1)) out.push(m);

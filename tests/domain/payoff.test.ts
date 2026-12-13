@@ -33,4 +33,7 @@ test('boostedPayment is +25% half away', () => {
 test('parseInterest', () => {
   expect(['', '0', '12', '12.5', '100', '١٢٫٥'].map(parseInterest)).toEqual([0, 0, 120, 125, 1000, 125]);
   expect(['12.55', '100.1', '101', 'abc', '-1'].map(parseInterest)).toEqual([null, null, null, null, null]);
+  // A comma is the decimal key on some keyboards; a dot alone or at either end is fine while typing.
+  expect(['5,5', '12,0', '5.', '.5', '.', '١٢٫'].map(parseInterest)).toEqual([55, 120, 50, 5, 0, 120]);
+  expect(['5,5,5', '1,000', '5..', '..5', '5,55'].map(parseInterest)).toEqual([null, null, null, null, null]);
 });

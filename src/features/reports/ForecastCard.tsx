@@ -7,6 +7,7 @@ import { Chip } from '../../ui/components';
 import { theme } from '../../ui/theme';
 
 const BAR_MAX = 64;
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** `month` must be the current month: the pace comes from the months before it. */
 export function ForecastCard({
@@ -50,7 +51,6 @@ export function ForecastCard({
 
 function ForecastBody({ f, horizon }: { f: Extract<ReturnType<typeof forecast>, { kind: 'ready' }>; horizon: Horizon }) {
   const { points } = f;
-  const first = points[0];
   const last = points[points.length - 1];
   const max = Math.max(0, ...points.map((p) => Math.abs(p.wallets)));
   const basis = f.basis === 'targets' ? 'based on your targets' : `based on your last ${f.monthsUsed === 1 ? 'month' : `${f.monthsUsed} months`}`;
@@ -60,23 +60,31 @@ function ForecastBody({ f, horizon }: { f: Extract<ReturnType<typeof forecast>, 
       <Text testID="forecast-end" style={styles.figure}>
         {`In ${horizon} months: ${formatMoney(last.wallets, 'IQD', { withCode: true })}`}
       </Text>
-      <View
-        accessible
-        accessibilityLabel={`Wallets by month, from ${formatMoney(first.wallets, 'IQD')} in ${monthLabel(first.month)} to ${formatMoney(last.wallets, 'IQD')} in ${monthLabel(last.month)}`}
-        style={styles.chart}
-      >
-        {points.map((p) => (
+      <View style={styles.chart}>
+        {points.map((p, i) => (
           <View
             key={p.month}
-            testID={`fc-bar-${p.month}`}
-            style={[
-              styles.bar,
-              {
-                height: max === 0 ? 0 : Math.round((Math.abs(p.wallets) / max) * BAR_MAX),
-                backgroundColor: p.wallets >= 0 ? theme.color.accent : theme.color.overFg,
-              },
-            ]}
-          />
+            accessible
+            accessibilityLabel={`${monthLabel(p.month)}: ${formatMoney(p.wallets, 'IQD', { withCode: true })}`}
+            style={styles.col}
+          >
+            <View style={styles.barArea}>
+              <View
+                testID={`fc-bar-${p.month}`}
+                style={[
+                  styles.bar,
+                  {
+                    height: max === 0 ? 0 : Math.round((Math.abs(p.wallets) / max) * BAR_MAX),
+                    backgroundColor: p.wallets >= 0 ? theme.color.accent : theme.color.overFg,
+                  },
+                ]}
+              />
+            </View>
+            {/* 12 bars are too narrow for every name: label every other month. */}
+            <Text style={styles.barLabel} numberOfLines={1}>
+              {points.length > 6 && i % 2 === 1 ? '' : SHORT_MONTHS[Number(p.month.slice(5, 7)) - 1]}
+            </Text>
+          </View>
         ))}
       </View>
       <Row label="Income" value={formatMoney(f.income, 'IQD')} />
@@ -123,8 +131,11 @@ const styles = StyleSheet.create({
   title: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.ink2 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space(2) },
   figure: { fontFamily: theme.font.bold, fontSize: 24, color: theme.color.ink },
-  chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: BAR_MAX },
-  bar: { flex: 1, borderRadius: 3 },
+  chart: { flexDirection: 'row', gap: 4 },
+  col: { flex: 1, gap: theme.space(1) },
+  barArea: { height: BAR_MAX, justifyContent: 'flex-end' },
+  bar: { borderRadius: 3 },
+  barLabel: { fontFamily: theme.font.regular, fontSize: 11, color: theme.color.muted, textAlign: 'center', minHeight: 14 },
   row: { flexDirection: 'row', justifyContent: 'space-between', minHeight: 28, alignItems: 'center' },
   rowLabel: { fontFamily: theme.font.regular, fontSize: 15, color: theme.color.ink2 },
   rowValue: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.ink },

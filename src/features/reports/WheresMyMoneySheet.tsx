@@ -174,10 +174,15 @@ export function WheresMyMoneySheet({ month, onClose }: { month: string; onClose:
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`You owe, ${formatMoney(picture.youOwe, 'IQD')}`}
+                    accessibilityHint="Opens the payoff planner"
                     onPress={() => setPlanning(debts.length === 1 ? debts[0].accountId : 'choose')}
                     style={styles.row}
                   >
-                    {youOweRow}
+                    <View style={styles.youOwe}>
+                      <Text style={styles.label}>You owe</Text>
+                      <Text style={styles.cue}>Plan payoff ›</Text>
+                    </View>
+                    <Text style={styles.amount}>{formatMoney(picture.youOwe, 'IQD')}</Text>
                   </Pressable>
                 ) : (
                   <View style={styles.row}>{youOweRow}</View>
@@ -246,6 +251,8 @@ const styles = StyleSheet.create({
   title: { fontFamily: theme.font.bold, fontSize: 20, color: theme.color.ink, marginBottom: theme.space(2) },
   notice: { fontFamily: theme.font.medium, fontSize: 13, color: theme.color.fundedFg, marginBottom: theme.space(2) },
   scroll: { maxHeight: 520 },
+  youOwe: { flexShrink: 1 },
+  cue: { fontFamily: theme.font.medium, fontSize: 13, color: theme.color.accent, marginTop: 2 },
   content: { paddingBottom: theme.space(2) },
   row: {
     minHeight: 48,

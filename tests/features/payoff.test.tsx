@@ -21,7 +21,8 @@ jest.mock('expo-router', () => ({
 }));
 
 const M = today().slice(0, 7);
-const ago = (n: number) => `${addMonths(M, -n)}-10`;
+// Day 2: the first budget month counts toward the pace only when it starts by the 3rd.
+const ago = (n: number) => `${addMonths(M, -n)}-02`;
 const when = (n: number) => monthLabel(addMonths(M, n));
 
 type Out = { services?: Services; repo?: Repository };
@@ -122,6 +123,23 @@ describe('payoff planner', () => {
     expect(sheet.queryByTestId('payoff-interest')).toBeNull();
     expect(sheet.getByTestId('payoff-faster')).toHaveTextContent(`+25% (IQD 37,500): 7 months — ${when(7)}`);
     expect(sheet.getByRole('button', { name: 'Pay from category, Loan payments' })).toBeTruthy();
+    // I3: the interest field has a visible label and a hint; results are announced.
+    expect(sheet.getByText('Interest (optional)')).toBeTruthy();
+    expect(sheet.getByText('Most personal debts have none.')).toBeTruthy();
+    expect(sheet.getByTestId('payoff-results').props.accessibilityLiveRegion).toBe('polite');
+    // I5: everything above the keypad scrolls.
+    expect(sheet.getByTestId('payoff-scroll')).toBeTruthy();
+    // No existing target on Loan payments: nothing is replaced.
+    expect(sheet.queryByTestId('payoff-replaces')).toBeNull();
+  });
+
+  test('register: Payoff plan is a labelled chip next to Reconcile', async () => {
+    const ids: Ids = {};
+    await mount((s, repo) => seedLoan(s, repo, ids), () => <RegisterScreen id={ids.ali} />);
+    await screen.findByRole('header', { name: 'Ali loan' });
+    expect(screen.getAllByRole('button', { name: 'Payoff plan' })).toHaveLength(1);
+    expect(screen.getByText('Payoff plan')).toBeTruthy();
+    expect(screen.getByText('Reconcile')).toBeTruthy();
   });
 
   test('results update as you type: payment, interest, junk interest, payment that does not cover', async () => {
@@ -193,6 +211,7 @@ describe('payoff planner', () => {
     expect(sheet.getByTestId('payoff-entry')).toHaveTextContent('IQD 0');
     expect(disabled(planButton(sheet))).toBe(true);
     expect(sheet.getByRole('button', { name: 'Pay from category, Choose' })).toBeTruthy();
+    expect(sheet.queryByTestId('payoff-replaces')).toBeNull();
 
     await press(sheet, '2', '5', '000');
     expect(sheet.getByTestId('payoff-result')).toHaveTextContent(`Paid off in 4 months — ${when(4)}`);
@@ -200,8 +219,62 @@ describe('payoff planner', () => {
     const picker = within(await screen.findByTestId('category-picker'));
     await fireEvent.press(picker.getByRole('button', { name: 'Bills' }));
     await fireEvent.press(picker.getByRole('button', { name: 'Rent' }));
-    expect(await screen.findByText('Plan saved: IQD 25,000 every month for Sara')).toBeTruthy();
+    expect(await screen.findByText('Plan saved: IQD 25,000 every month for Sara (replaced Refill up to IQD 5,000)')).toBeTruthy();
     expect((await category(repo, 'Rent')).target).toEqual({ type: 'monthly', amount: 25_000 });
+  });
+
+  test('a category with a different target says it will be replaced, and the notice says what was replaced', async () => {
+    const ids: Ids = {};
+    const { repo } = await mount(
+      async (s, repo) => {
+        await seedLoan(s, repo, ids);
+        await s.updateCategory(ids.loanPayments, { target: { type: 'monthly', amount: 400_000 } });
+      },
+      () => <RegisterScreen id={ids.ali} />,
+    );
+    const sheet = await openPlanner();
+    expect(sheet.getByTestId('payoff-replaces')).toHaveTextContent('Replaces its target: IQD 400,000 every month');
+    // A payment equal to the target replaces nothing.
+    await deleteDigits(sheet, 5);
+    await press(sheet, '4', '0', '0', '000');
+    expect(sheet.queryByTestId('payoff-replaces')).toBeNull();
+    await deleteDigits(sheet, 6);
+    await press(sheet, '3', '0', '000');
+    await fireEvent.press(planButton(sheet));
+    expect(await screen.findByText('Plan saved: IQD 30,000 every month for Ali loan (replaced IQD 400,000 every month)')).toBeTruthy();
+    expect((await category(repo, 'Loan payments')).target).toEqual({ type: 'monthly', amount: 30_000 });
+  });
+
+  test('USD debt with no rate says why it cannot be a plan', async () => {
+    const ids: Ids = {};
+    await mount(
+      async (s, repo) => {
+        await manualRate(s, repo, 1_310_000);
+        ids.usd = (await s.createAccount({ name: 'Dollar loan', type: 'liability', currency: 'USD', startingBalance: 42_000 })).id;
+        for (const r of await repo.list<{ id: string }>('rates')) await repo.softDelete('rates', r.id);
+        await repo.list('rates');
+      },
+      () => <RegisterScreen id={ids.usd} />,
+    );
+    const sheet = await openPlanner();
+    expect(sheet.queryByTestId('payoff-owed-iqd')).toBeNull(); // no rate: no IQD value
+    expect(sheet.queryByText('Add a USD rate to make it a plan.')).toBeNull();
+    await press(sheet, '1', '0', '0');
+    expect(sheet.getByTestId('payoff-result')).toHaveTextContent(`Paid off in 5 months — ${when(5)}`);
+    expect(sheet.getByText('Add a USD rate to make it a plan.')).toBeTruthy();
+    expect(disabled(planButton(sheet))).toBe(true);
+  });
+
+  test('interest: comma decimal and a dot while typing', async () => {
+    const ids: Ids = {};
+    await mount((s, repo) => seedLoan(s, repo, ids), () => <RegisterScreen id={ids.ali} />);
+    const sheet = await openPlanner();
+    await fireEvent.changeText(sheet.getByLabelText('Interest, % a year'), '12.');
+    expect(sheet.queryByTestId('payoff-interest-error')).toBeNull();
+    expect(sheet.getByTestId('payoff-result')).toBeTruthy();
+    await fireEvent.changeText(sheet.getByLabelText('Interest, % a year'), '12,0');
+    expect(sheet.queryByTestId('payoff-interest-error')).toBeNull();
+    expect(sheet.getByTestId('payoff-interest')).toBeTruthy();
   });
 
   test('a debt at zero says Nothing owed', async () => {
@@ -244,7 +317,10 @@ describe('payoff planner', () => {
   test("Where's my money: You owe opens the planner for the one debt and shows the notice", async () => {
     const ids: Ids = {};
     await mount((s, repo) => seedLoan(s, repo, ids), () => <WheresMyMoneySheet month={M} onClose={jest.fn()} />);
-    await fireEvent.press(await screen.findByRole('button', { name: 'You owe, 240,000' }));
+    const youOwe = await screen.findByRole('button', { name: 'You owe, 240,000' });
+    expect(youOwe.props.accessibilityHint).toBe('Opens the payoff planner');
+    expect(within(youOwe).getByText('Plan payoff ›')).toBeTruthy();
+    await fireEvent.press(youOwe);
     const sheet = within(await screen.findByTestId('payoff-sheet'));
     expect(sheet.getByRole('header', { name: 'Pay off Ali loan' })).toBeTruthy();
     await fireEvent.press(planButton(sheet));
@@ -279,5 +355,6 @@ describe('payoff planner', () => {
     );
     expect(await screen.findByText('You owe')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^You owe/ })).toBeNull();
+    expect(screen.queryByText('Plan payoff ›')).toBeNull();
   });
 });

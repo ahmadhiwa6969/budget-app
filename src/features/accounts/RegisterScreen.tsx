@@ -64,7 +64,6 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
       <Header
         title={account.name}
         onBack={onBack}
-        onPayoff={owed ? () => setSheet('payoff') : undefined}
         onActions={() => setSheet('actions')}
       />
       <FlatList
@@ -95,6 +94,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
               {notice ? <Text style={styles.notice}>{notice}</Text> : null}
               <View style={styles.reconcile}>
                 <Button variant="chip" label="Reconcile" onPress={() => setSheet('reconcile')} />
+                {owed ? <Button variant="chip" label="Payoff plan" onPress={() => setSheet('payoff')} /> : null}
               </View>
             </View>
             <TextInput
@@ -267,13 +267,10 @@ function AccountActionsSheet({
 function Header({
   title,
   onBack,
-  onPayoff,
   onActions,
 }: {
   title: string;
   onBack?: () => void;
-  /** Only for "I owe" accounts: opens the payoff planner. */
-  onPayoff?: () => void;
   onActions?: () => void;
 }) {
   return (
@@ -286,11 +283,6 @@ function Header({
       <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
         {title}
       </Text>
-      {onPayoff ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Payoff plan" style={styles.iconButton} onPress={onPayoff}>
-          <Feather name="trending-down" size={22} color={theme.color.ink2} />
-        </Pressable>
-      ) : null}
       {onActions ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Account actions" style={styles.iconButton} onPress={onActions}>
           <Feather name="more-horizontal" size={22} color={theme.color.ink2} />
@@ -316,7 +308,7 @@ const styles = StyleSheet.create({
   balance: { fontFamily: theme.font.bold, fontSize: 28, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   cleared: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, marginTop: 2, fontVariant: ['tabular-nums'] },
   notice: { fontFamily: theme.font.medium, fontSize: 13, color: theme.color.fundedFg, marginTop: theme.space(2) },
-  reconcile: { flexDirection: 'row', marginTop: theme.space(3) },
+  reconcile: { flexDirection: 'row', gap: theme.space(2), marginTop: theme.space(3) },
   search: {
     minHeight: 44,
     marginHorizontal: theme.space(4),
