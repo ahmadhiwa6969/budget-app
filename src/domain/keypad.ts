@@ -39,3 +39,12 @@ export function applyKey(digits: string, key: KeypadKey, currency: CurrencyCode)
 export function keypadToMinor(digits: string, currency: CurrencyCode): number {
   return parseAmount(digits, currency) ?? 0;
 }
+
+/** Keypad digits for a non-negative minor amount ("1250" IQD, "12.50" USD); '' for 0 or less. */
+export function digitsOf(minor: number, currency: CurrencyCode): string {
+  if (minor <= 0) return '';
+  const { decimals } = CURRENCIES[currency];
+  if (decimals === 0) return String(minor);
+  const s = String(minor).padStart(decimals + 1, '0');
+  return `${s.slice(0, -decimals)}.${s.slice(-decimals)}`;
+}

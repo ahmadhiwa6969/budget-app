@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { CURRENCIES } from '../../domain/currency';
-import { keypadToMinor } from '../../domain/keypad';
+import { digitsOf, keypadToMinor } from '../../domain/keypad';
 import type { Account, Category, CategoryGroup, Transaction } from '../../domain/types';
 import { Button, Keypad, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
@@ -9,14 +8,6 @@ import { useAction } from '../shared/useAction';
 import { CategoryPicker } from '../transactions/CategoryPicker';
 import { categoryName } from '../transactions/useQuickAddDefaults';
 import { isLiability, moneyLabel } from './balances';
-
-/** Keypad digits for a non-negative minor amount ("1250" IQD, "12.50" USD). */
-function digitsOf(minor: number, decimals: number): string {
-  if (minor <= 0) return '';
-  if (decimals === 0) return String(minor);
-  const s = String(minor).padStart(decimals + 1, '0');
-  return `${s.slice(0, -decimals)}.${s.slice(-decimals)}`;
-}
 
 /**
  * "Set balance": type the balance the account should have; one adjustment row covers the difference.
@@ -49,7 +40,7 @@ export function SetBalanceSheet({
 }) {
   const owed = isLiability(account);
   const sign = owed ? -1 : 1;
-  const [digits, setDigits] = useState(() => digitsOf(sign * balance, CURRENCIES[account.currency].decimals));
+  const [digits, setDigits] = useState(() => digitsOf(sign * balance, account.currency));
   const [startedEmpty] = useState(digits === '');
   const [typed, setTyped] = useState(false);
   const [categoryId, setCategoryId] = useState<string | null>(null);

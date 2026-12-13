@@ -12,6 +12,7 @@ import { NameSheet } from '../categories/NameSheet';
 import { useRows } from '../shared/useRows';
 import { useAction } from '../shared/useAction';
 import { accountTotals, isLiability, matchesSearch, owedLabel, registerItems } from './balances';
+import { PayoffSheet } from './PayoffSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { SetBalanceSheet } from './SetBalanceSheet';
 import { editHref, useToggleCleared } from './registerActions';
@@ -29,7 +30,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
   const toggle = useToggleCleared();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const [sheet, setSheet] = useState<'reconcile' | 'setBalance' | 'actions' | null>(null);
+  const [sheet, setSheet] = useState<'reconcile' | 'setBalance' | 'actions' | 'payoff' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const account = ledger?.accounts.find((a) => a.id === id);
@@ -63,6 +64,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
       <Header
         title={account.name}
         onBack={onBack}
+        onPayoff={owed ? () => setSheet('payoff') : undefined}
         onActions={() => setSheet('actions')}
       />
       <FlatList
@@ -140,6 +142,17 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
           groups={groups}
           transactions={ledger.transactions}
           onSave={(actual, categoryId) => rateServices.setBalance(account.id, actual, categoryId, today())}
+          onDone={(text) => {
+            setNotice(text);
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === 'payoff' ? (
+        <PayoffSheet
+          accountId={account.id}
+          currentMonth={today().slice(0, 7)}
           onDone={(text) => {
             setNotice(text);
             setSheet(null);
@@ -251,7 +264,18 @@ function AccountActionsSheet({
   );
 }
 
-function Header({ title, onBack, onActions }: { title: string; onBack?: () => void; onActions?: () => void }) {
+function Header({
+  title,
+  onBack,
+  onPayoff,
+  onActions,
+}: {
+  title: string;
+  onBack?: () => void;
+  /** Only for "I owe" accounts: opens the payoff planner. */
+  onPayoff?: () => void;
+  onActions?: () => void;
+}) {
   return (
     <View style={styles.header}>
       {onBack ? (
@@ -262,6 +286,11 @@ function Header({ title, onBack, onActions }: { title: string; onBack?: () => vo
       <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
         {title}
       </Text>
+      {onPayoff ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Payoff plan" style={styles.iconButton} onPress={onPayoff}>
+          <Feather name="trending-down" size={22} color={theme.color.ink2} />
+        </Pressable>
+      ) : null}
       {onActions ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Account actions" style={styles.iconButton} onPress={onActions}>
           <Feather name="more-horizontal" size={22} color={theme.color.ink2} />
