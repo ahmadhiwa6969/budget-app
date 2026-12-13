@@ -128,6 +128,13 @@ test('ForecastCard: horizon chips call back; a young budget says last month; no 
   expect(screen.queryByTestId('forecast-end')).toBeNull();
 });
 
+test('ForecastCard: a debt with no payments gets the no-payments line', async () => {
+  const unpaid = { ...P, transactions: P.transactions.filter((t) => t.kind !== 'transfer') };
+  await render(<ForecastCard input={unpaid} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByTestId('forecast-pace').props.children).toMatch(/^\+/);
+  expect(screen.getByTestId('forecast-debts')).toHaveTextContent('Some debts have no payments yet.');
+});
+
 describe('useForecastHorizon', () => {
   const setup = async (get: TipStore['get']) => {
     const store: TipStore = { get, set: jest.fn(async () => {}) };

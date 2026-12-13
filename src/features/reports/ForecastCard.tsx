@@ -95,7 +95,7 @@ function ForecastBody({ f, horizon }: { f: Extract<ReturnType<typeof forecast>, 
       ) : null}
       {f.debts ? (
         <Text testID="forecast-debts" style={styles.note}>
-          {f.debts.kind === 'paidOffBy' ? `Debts paid off by ${monthLabel(f.debts.month)}` : "Some debts aren't being paid down yet."}
+          {f.debts.kind === 'paidOffBy' ? `Debts paid off by ${monthLabel(f.debts.month)}` : "Some debts have no payments yet."}
         </Text>
       ) : null}
     </>
