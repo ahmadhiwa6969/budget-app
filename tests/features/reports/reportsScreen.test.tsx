@@ -100,6 +100,17 @@ describe('reports cards', () => {
     expect(screen.getByText('350,000')).toBeTruthy(); // 200,000 income − 550,000 spending, one active month
     expect(screen.getByText('Not enough history yet')).toBeTruthy();
   });
+
+  test('forecast chips do not clash with the period chips and are remembered', async () => {
+    const { setShow } = await mount();
+    expect(await screen.findByText('Forecast needs one full month of history.')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '3 months' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Forecast 6 months', selected: true })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Forecast 12 months' }));
+    await act(async () => setShow(false));
+    await act(async () => setShow(true));
+    expect(await screen.findByRole('button', { name: 'Forecast 12 months', selected: true })).toBeTruthy();
+  });
 });
 
 describe('BarRow', () => {

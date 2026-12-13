@@ -1,14 +1,18 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import { AgeOfMoneyCard } from '../../../src/features/reports/AgeOfMoneyCard';
 import { IncomeSpendingCard } from '../../../src/features/reports/IncomeSpendingCard';
+import { ForecastCard } from '../../../src/features/reports/ForecastCard';
 import { NetWorthCard } from '../../../src/features/reports/NetWorthCard';
 import { SpendingCard } from '../../../src/features/reports/SpendingCard';
+import { FORECAST_HORIZON_KEY, useForecastHorizon } from '../../../src/features/reports/useForecastHorizon';
 import { REPORTS_PERIOD_KEY, useReportPeriod } from '../../../src/features/reports/useReportPeriod';
 import { TipStoreProvider, type TipStore } from '../../../src/ui/components/TipStore';
 import { theme } from '../../../src/ui/theme';
-import { A, F, tx } from '../../support/reportFixtures';
+import type { ReportInput } from '../../../src/domain/reports';
+import type { Target } from '../../../src/domain/types';
+import { A, F, P, tx } from '../../support/reportFixtures';
 
 const style = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style);
 
@@ -77,4 +81,78 @@ test('a period tapped before the store loads is not overwritten by the stored on
   await act(async () => resolve('12m'));
   expect(result.current.period).toBe('3m');
   expect(store.set).toHaveBeenCalledWith(REPORTS_PERIOD_KEY, '3m');
+});
+
+const withTarget = (x: ReportInput, categoryId: string, target: Target): ReportInput => ({
+  ...x,
+  categories: x.categories.map((c) => (c.id === categoryId ? { ...c, target } : c)),
+});
+
+test('ForecastCard: 6 months from the last 3 months', async () => {
+  await render(<ForecastCard input={P} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByTestId('forecast-end')).toHaveTextContent('In 6 months: IQD 5,980,000');
+  expect(style('fc-bar-2027-01')).toMatchObject({ height: 28, backgroundColor: theme.color.accent }); // 2,630,000/5,980,000×64 = 28.1
+  expect(style('fc-bar-2027-06').height).toBe(64);
+  expect(screen.getByText('1,100,000')).toBeTruthy();
+  expect(screen.getByText('430,000')).toBeTruthy();
+  expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your last 3 months');
+  expect(screen.getByTestId('forecast-pace')).toHaveTextContent('+670,000 a month');
+  expect(screen.getByTestId('forecast-net-worth')).toHaveTextContent('5,250,000');
+  expect(screen.getByTestId('forecast-debts')).toHaveTextContent('Debts paid off by July 2029');
+  expect(screen.queryByTestId('forecast-runout')).toBeNull();
+  expect(screen.getByText("A simple projection from your recent months. It doesn't know about one-off costs yet.")).toBeTruthy();
+  expect(screen.getByLabelText('Wallets by month, from 2,630,000 in January 2027 to 5,980,000 in June 2027')).toBeTruthy();
+});
+
+test('ForecastCard: targets above history, red bars and the run-out month', async () => {
+  await render(<ForecastCard input={withTarget(P, 'rent', { type: 'monthly', amount: 1_500_000 })} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your targets');
+  expect(screen.getByTestId('forecast-pace')).toHaveTextContent('−400,000 a month');
+  expect(screen.getByTestId('forecast-runout')).toHaveTextContent('At this pace your wallets run out in May 2027.');
+  expect(style('fc-bar-2027-05')).toMatchObject({ height: 2, backgroundColor: theme.color.overFg }); // 40,000/1,560,000×64 = 1.6
+  expect(screen.queryByTestId('forecast-debts')).toBeNull();
+});
+
+test('ForecastCard: horizon chips call back; a young budget says last month; no history says so', async () => {
+  const onHorizon = jest.fn();
+  await render(<ForecastCard input={P} month="2026-12" horizon={3} onHorizon={onHorizon} />);
+  expect(screen.getByTestId('forecast-end')).toHaveTextContent('In 3 months: IQD 3,970,000');
+  expect(screen.getByRole('button', { name: 'Forecast 3 months', selected: true })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Forecast 12 months' }));
+  expect(onHorizon).toHaveBeenCalledWith(12);
+  const young = { ...P, transactions: P.transactions.filter((t) => t.date >= '2026-11' || t.accountId === 'loan') };
+  await render(<ForecastCard input={young} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your last month');
+  await render(<ForecastCard input={{ ...P, transactions: [] }} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByText('Forecast needs one full month of history.')).toBeTruthy();
+  expect(screen.queryByTestId('forecast-end')).toBeNull();
+});
+
+describe('useForecastHorizon', () => {
+  const setup = async (get: TipStore['get']) => {
+    const store: TipStore = { get, set: jest.fn(async () => {}) };
+    const hook = await renderHook(() => useForecastHorizon(), {
+      wrapper: ({ children }) => <TipStoreProvider store={store}>{children}</TipStoreProvider>,
+    });
+    return { store, ...hook };
+  };
+
+  test('key, default 6, stored 12 wins, junk falls back', async () => {
+    expect(FORECAST_HORIZON_KEY).toBe('reports.forecastHorizon');
+    const a = await setup(async () => null);
+    expect(a.result.current.horizon).toBe(6);
+    const b = await setup(async () => '12');
+    expect(await waitFor(() => expect(b.result.current.horizon).toBe(12))).toBeUndefined();
+    const c = await setup(async () => 'x');
+    expect(c.result.current.horizon).toBe(6);
+  });
+
+  test('a tap before load is kept', async () => {
+    let resolve: (v: string | null) => void = () => {};
+    const { result, store } = await setup(() => new Promise((r) => (resolve = r)));
+    await act(async () => result.current.setHorizon(3));
+    await act(async () => resolve('12'));
+    expect(result.current.horizon).toBe(3);
+    expect(store.set).toHaveBeenCalledWith(FORECAST_HORIZON_KEY, '3');
+  });
 });

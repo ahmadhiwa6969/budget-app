@@ -5,16 +5,19 @@ import { PERIODS } from '../../domain/reports';
 import { Chip } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { AgeOfMoneyCard } from './AgeOfMoneyCard';
+import { ForecastCard } from './ForecastCard';
 import { IncomeSpendingCard } from './IncomeSpendingCard';
 import { NetWorthCard } from './NetWorthCard';
 import { SpendingCard } from './SpendingCard';
 import { WheresMyMoneySheet } from './WheresMyMoneySheet';
+import { useForecastHorizon } from './useForecastHorizon';
 import { useReportInput } from './useReportInput';
 import { useReportPeriod } from './useReportPeriod';
 
 export function ReportsScreen() {
   const input = useReportInput();
   const { period, setPeriod } = useReportPeriod();
+  const { horizon, setHorizon } = useForecastHorizon();
   const [sheetOpen, setSheetOpen] = useState(false);
   const todayIso = today();
   const currentMonth = todayIso.slice(0, 7);
@@ -34,6 +37,7 @@ export function ReportsScreen() {
             <SpendingCard input={input} period={period} />
             <IncomeSpendingCard input={input} month={currentMonth} />
             <NetWorthCard input={input} month={currentMonth} onOpen={() => setSheetOpen(true)} />
+            <ForecastCard input={input} month={currentMonth} horizon={horizon} onHorizon={setHorizon} />
             <AgeOfMoneyCard input={input} today={todayIso} />
           </>
         ) : null}
