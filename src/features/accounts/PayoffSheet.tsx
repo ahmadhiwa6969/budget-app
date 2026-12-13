@@ -15,13 +15,14 @@ import { iqdValue, moneyLabel } from './balances';
 
 const GROWS = "This payment doesn't cover the interest — the debt would grow.";
 const TOO_LONG = 'More than 50 years';
+const STILL_GROWS = "still doesn't cover the interest";
 const INTEREST_ERROR = 'Enter a rate from 0 to 100.';
 
 const monthsText = (n: number) => (n === 1 ? '1 month' : `${n} months`);
 
 /**
  * Loan payoff planner for an "I owe" account: type a monthly payment (and an optional yearly interest
- * rate) and see when the debt is paid off. Its only write is "Make it a plan": a monthly target equal to
+ * rate) and see when the debt is paid off. A payment that doesn't cover the interest can't be made a plan. Its only write is "Make it a plan": a monthly target equal to
  * the payment (in IQD) on the category used for this debt's payments, or one chosen in the picker.
  * Renders nothing until the report input has loaded.
  */
@@ -150,7 +151,7 @@ function Planner({
                 </>
               ) : null}
               <Text testID="payoff-faster" style={styles.muted}>
-                {`+25% (${moneyLabel(boosted, currency)}): ${outcome(faster)}`}
+                {`+25% (${moneyLabel(boosted, currency)}): ${faster.kind === 'grows' ? STILL_GROWS : outcome(faster)}`}
               </Text>
             </View>
           ) : null}
@@ -170,7 +171,7 @@ function Planner({
           <View style={styles.actions}>
             <Button
               label="Make it a plan"
-              disabled={!showResults || busy || paymentIqd === null}
+              disabled={!showResults || result?.kind === 'grows' || busy || paymentIqd === null}
               onPress={makePlan}
             />
           </View>

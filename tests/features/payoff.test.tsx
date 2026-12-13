@@ -158,6 +158,16 @@ describe('payoff planner', () => {
       "This payment doesn't cover the interest — the debt would grow.",
     );
     expect(sheet.queryByTestId('payoff-total')).toBeNull();
+    expect(sheet.getByTestId('payoff-faster')).toHaveTextContent(`+25% (IQD 25,000): 21 months — ${when(21)}`);
+    expect(disabled(planButton(sheet))).toBe(true); // a plan that never pays off can't be saved
+
+    await deleteDigits(sheet, 5);
+    await press(sheet, '1', '0', '000');
+    expect(sheet.getByTestId('payoff-result')).toHaveTextContent(
+      "This payment doesn't cover the interest — the debt would grow.",
+    );
+    expect(sheet.getByTestId('payoff-faster')).toHaveTextContent("+25% (IQD 12,500): still doesn't cover the interest");
+    expect(disabled(planButton(sheet))).toBe(true);
   });
 
   test('Make it a plan writes a monthly target on the last payment category and says so', async () => {
