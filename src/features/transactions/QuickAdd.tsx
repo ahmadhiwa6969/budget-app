@@ -84,7 +84,12 @@ function Editor({
     <View testID="quick-add" style={styles.root}>
       <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
       <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
-      {edit ? <FlagToggle tx={edit} /> : null}
+      {edit ? (
+        <View style={styles.flagRow}>
+          <FlagToggle tx={edit} />
+          {!edit.approved ? <ApproveChip tx={edit} /> : null}
+        </View>
+      ) : null}
       <View style={styles.body}>
         {mode === 'transfer' ? <TransferForm common={common} /> : <EntryForm mode={mode} common={common} />}
       </View>
@@ -105,10 +110,18 @@ function FlagToggle({ tx }: { tx: Transaction }) {
       console.warn('Could not change the flag:', e);
     });
   };
+  return <Chip label="Flag" selected={flagged} onPress={toggle} />;
+}
+
+/** Approves a row entered by a schedule (and its transfer peer) without closing the editor. */
+function ApproveChip({ tx }: { tx: Transaction }) {
+  const services = useServices();
+  const { run, error } = useAction();
   return (
-    <View style={styles.flagRow}>
-      <Chip label="Flag" selected={flagged} onPress={toggle} />
-    </View>
+    <>
+      <Chip label="Approve" onPress={() => run(() => services.approveTransaction(tx.id))} />
+      {error ? <Text style={[styles.error, styles.approveError]}>{error}</Text> : null}
+    </>
   );
 }
 
@@ -216,7 +229,8 @@ const styles = StyleSheet.create({
   readOnly: { padding: theme.space(5), gap: theme.space(2) },
   amount: { fontFamily: theme.font.bold, fontSize: 32, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   confirm: { gap: theme.space(2) },
-  flagRow: { flexDirection: 'row', paddingHorizontal: theme.space(4), marginTop: theme.space(2) },
+  flagRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space(2), paddingHorizontal: theme.space(4), marginTop: theme.space(2) },
+  approveError: { flexShrink: 1 },
   confirmTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
   body2: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },
   error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },

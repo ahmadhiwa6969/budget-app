@@ -30,6 +30,8 @@ export function RegisterRow({
   const amount = formatMoney(tx.amount, currency);
   const detail = item.running !== null ? `balance ${formatMoney(item.running, currency)}` : item.accountName;
   const subtitle = item.label !== item.title ? item.label : null;
+  /** Entered by a schedule and not yet looked at (approved by opening and saving it, or Approve). */
+  const pending = !!tx.scheduleId && !tx.approved;
   return (
     <View testID={`tx-${tx.id}`} style={styles.row}>
       <Pressable
@@ -50,7 +52,7 @@ export function RegisterRow({
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${amount}, ${detail}`}
+        accessibilityLabel={`${item.title}, ${amount}, ${detail}${pending ? ', Scheduled' : ''}`}
         onPress={onPress}
         style={styles.body}
       >
@@ -58,9 +60,16 @@ export function RegisterRow({
           <CategoryBadge icon={item.category.icon} color={item.category.color} size={32} name={item.category.name} />
         ) : null}
         <View style={styles.left}>
-          <Text style={styles.title} numberOfLines={1}>
-            {item.title}
-          </Text>
+          <View style={styles.titleRow}>
+            <Text style={styles.title} numberOfLines={1}>
+              {item.title}
+            </Text>
+            {pending ? (
+              <Text testID="scheduled-tag" style={styles.tag}>
+                Scheduled
+              </Text>
+            ) : null}
+          </View>
           {subtitle ? (
             <Text style={[styles.subtitle, item.needsCategory && styles.needs]} numberOfLines={1}>
               {subtitle}
@@ -116,7 +125,18 @@ const styles = StyleSheet.create({
   },
   left: { flex: 1 },
   right: { alignItems: 'flex-end' },
-  title: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space(1.5) },
+  title: { flexShrink: 1, fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink },
+  tag: {
+    fontFamily: theme.font.semibold,
+    fontSize: 11,
+    color: theme.color.underFg,
+    backgroundColor: theme.color.underBg,
+    borderRadius: 99,
+    overflow: 'hidden',
+    paddingHorizontal: theme.space(1.5),
+    paddingVertical: 1,
+  },
   subtitle: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
   needs: { color: theme.color.underFg, fontFamily: theme.font.medium },
   running: { fontFamily: theme.font.regular, marginTop: 2 },

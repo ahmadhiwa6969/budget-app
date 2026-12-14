@@ -9,6 +9,7 @@ import { rateGetter } from '../../domain/rates';
 import type { Account, RateEntry } from '../../domain/types';
 import { completeEntries, logSaveEvent, markStalled, takePending } from '../../platform/widgets';
 import { moneyLabel } from '../accounts/balances';
+import { autoEnterSafely } from '../schedules/autoEnter';
 import { processPending, type EntryResult, type WidgetEntry } from './entries';
 import { getLiveTarget, type WidgetTarget } from './liveTarget';
 import { publishSnapshot } from './publish';
@@ -86,6 +87,8 @@ async function drainOnce(): Promise<FailedWidgetEntry[]> {
     }
     // Signed out / switched while this ran: the snapshot was cleared, do not bring it back.
     if (live && getLiveTarget() !== live) return failed;
+    // The task may run while the app is closed: enter what is due so the snapshot includes it.
+    await autoEnterSafely(target.services);
     await publishSnapshot(target.repo, target.budgetId, target.db);
     return failed;
   } finally {

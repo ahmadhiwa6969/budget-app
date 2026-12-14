@@ -984,3 +984,63 @@ describe('quick add: repeat', () => {
     expect(mockPush).toHaveBeenCalledWith(`/schedule/${scheduleId}`);
   });
 });
+
+describe('quick add: approving scheduled rows', () => {
+  /** A Gym schedule and one of its rows entered unapproved (as auto-enter does). */
+  async function unapproved(s: Services, repo: Repository, transfer = false) {
+    const c = await cash(s);
+    if (transfer) {
+      const bank = await s.createAccount({ name: 'Bank', type: 'card', currency: 'IQD', startingBalance: 0 });
+      const sch = await s.createSchedule({
+        accountId: c.id, transferAccountId: bank.id, amount: -50_000, rule: { freq: 'month', every: 1 },
+        startDate: addDays(today(), 5), remind: false,
+      });
+      const [from] = await s.addTransfer({
+        fromAccountId: c.id, toAccountId: bank.id, amount: 50_000, fee: 0, date: today(), approved: false, scheduleId: sch.id,
+      });
+      return { id: from.id };
+    }
+    const sch = await s.createSchedule({
+      accountId: c.id, amount: -5_000, name: 'Gym', rule: { freq: 'week', every: 1 }, startDate: addDays(today(), 5), remind: false,
+    });
+    const row = await s.addTransaction({ accountId: c.id, date: today(), amount: -5_000, name: 'Gym', approved: false, scheduleId: sch.id });
+    return { id: row.id };
+  }
+
+  test('Approve on an unapproved row approves it and its transfer peer', async () => {
+    const { repo } = await mount((s, repo) => unapproved(s, repo, true));
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => !r.approved)).toBe(true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(async () => expect((await userTxs(repo)).every((r) => r.approved)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull());
+    expect(mockBack).not.toHaveBeenCalled(); // approving does not close the editor
+  });
+
+  test('an approved row has no Approve button', async () => {
+    await mount(async (s) => {
+      const c = await cash(s);
+      return { id: (await s.addTransaction({ accountId: c.id, date: today(), amount: -5_000 })).id };
+    });
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  test('saving an edit approves the row', async () => {
+    const { repo } = await mount((s, repo) => unapproved(s, repo));
+    await type('back', '6');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [row] = (await userTxs(repo)).filter((t) => t.name === 'Gym');
+    expect(row).toMatchObject({ amount: -5_006, approved: true });
+  });
+
+  test('saving an edited transfer approves both sides', async () => {
+    const { repo } = await mount((s, repo) => unapproved(s, repo, true));
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.approved)).toBe(true);
+  });
+});

@@ -15,6 +15,7 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
+import { autoEnterSafely, runAfterFirstSyncRun } from './schedules/autoEnter';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
@@ -75,6 +76,10 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   // Same condition as the sync effect below: this device syncs its SQLite copy with Supabase.
   const syncOn = !!repo && native && !!db && !!client && !!budgetId;
+  // Auto-entering due scheduled rows: the loaded services (set by the load effect) and, on a synced
+  // device, the repo whose first sync run of this session has ended (set by the sync effect).
+  const autoEnterServices = useRef<{ repo: Repository; services: Services } | null>(null);
+  const firstSyncEnded = useRef<Repository | null>(null);
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
@@ -93,6 +98,12 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     // Revaluation needs the seeded system categories, so a brand-new budget waits for onboarding.
     let seeded = false;
     let running: Promise<void> | null = null;
+    let loadedServices: Services | null = null;
+    // Due scheduled rows: on load (web, unsynced device) or once the first sync run ended (synced
+    // device), and again on every return to the foreground. autoEnterSafely shares a run in flight.
+    const autoEnter = () => {
+      if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo)) void autoEnterSafely(loadedServices);
+    };
     const refreshRates = async () => {
       if (!seeded) {
         const fx = await repo.list<Category>('categories', { systemKey: 'fx_rate_change' });
@@ -119,6 +130,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     const appState = AppState.addEventListener('change', (s) => {
       if (s !== 'active') return;
       refresh();
+      autoEnter();
       repo.refresh?.(); // web: pick up what other devices wrote while the tab was hidden
     });
     const hourly = setInterval(refresh, RATE_REFRESH_MS);
@@ -140,6 +152,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         const getRate = rateGetter(rates);
         const services = createServices(repo, getRate);
         setLoaded({ repo, services, rateServices, getRate });
+        loadedServices = services;
+        autoEnterServices.current = { repo, services };
+        autoEnter();
         // A budget seeded only part-way (web seeding is not atomic) gets its system categories back.
         services
           .repairSystemCategories()
@@ -159,6 +174,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     );
     return () => {
       alive = false;
+      if (autoEnterServices.current?.repo === repo) autoEnterServices.current = null;
       unsub();
       appState?.remove();
       clearInterval(hourly);
@@ -199,6 +215,13 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
           if (alive && !isNetworkError(e)) console.warn('Could not fill category looks:', e);
         }),
     );
+    // Due scheduled rows wait for this session's first sync run to end (see autoEnter in the load effect).
+    const offAutoEnter = runAfterFirstSyncRun(engine, () => {
+      if (!alive) return;
+      firstSyncEnded.current = repo;
+      const loaded = autoEnterServices.current;
+      if (loaded?.repo === repo) void autoEnterSafely(loaded.services);
+    });
     engine.start();
 
     // A budget found through budget_members is empty here until the first sync has pulled it:
@@ -221,6 +244,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       alive = false;
       unsub();
       offLooks();
+      offAutoEnter();
+      if (firstSyncEnded.current === repo) firstSyncEnded.current = null;
       unbind();
       engine.stop();
       setSync(IDLE_SYNC);

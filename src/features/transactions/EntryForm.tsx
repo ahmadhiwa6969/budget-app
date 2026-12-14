@@ -177,6 +177,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
           });
         }
         if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
+        // Saving an auto-entered row confirms it.
+        if (!edit.approved) await services.approveTransaction(edit.id);
       }
       common.onDone();
     });

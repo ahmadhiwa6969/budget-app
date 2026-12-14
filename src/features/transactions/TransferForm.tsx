@@ -126,6 +126,8 @@ export function TransferForm({ common }: { common: FormCommon }) {
         const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
         await services.updateTransfer(edit.id, { ...input, force });
         if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
+        // Saving an auto-entered transfer confirms both sides.
+        if (!edit.approved || (peer && !peer.approved)) await services.approveTransaction(edit.id);
       } else {
         if (!added.current) {
           // A schedule enters this first occurrence itself.
