@@ -293,6 +293,42 @@ describe('schedule edits', () => {
     expect(await scheduled(repo, s.id)).toHaveLength(2);
   });
 
+  test('updateSchedule from the full form re-anchors on a rule change without back-filling', async () => {
+    const { repo, svc, base } = await seeded();
+    const s = await svc.createSchedule({ ...base, startDate: '2026-11-14', maxCount: 6 }, TODAY);
+    expect(s).toMatchObject({ enteredCount: 2, nextDate: '2027-01-14' });
+    // Every field as the edit form sends it; only the rule differs from the stored schedule.
+    const u = await svc.updateSchedule(
+      s.id,
+      {
+        accountId: s.accountId,
+        transferAccountId: null,
+        categoryId: s.categoryId,
+        payeeName: 'Landlord',
+        name: 'Rent',
+        amount: s.amount,
+        rule: { freq: 'week', every: 2 },
+        startDate: '2026-11-14',
+        endDate: null,
+        maxCount: 6,
+        remind: true,
+      },
+      TODAY,
+    );
+    expect(u).toMatchObject({ startDate: '2027-01-14', enteredCount: 0, maxCount: 4, nextDate: '2027-01-14' });
+    const rows = await scheduled(repo, s.id);
+    expect(rows.map((t) => t.date)).toEqual(['2026-11-14', '2026-12-14']);
+  });
+
+  test('updateSchedule from the full form with nothing changed keeps the schedule as is', async () => {
+    const { repo, svc, base } = await seeded();
+    const s = await svc.createSchedule({ ...base, startDate: '2026-11-14', maxCount: 6 }, TODAY);
+    const { firstTransactionId: _f, ...form } = { ...base, startDate: '2026-11-14', maxCount: 6, endDate: null };
+    const u = await svc.updateSchedule(s.id, form, TODAY);
+    expect(u).toMatchObject({ startDate: '2026-11-14', enteredCount: 2, maxCount: 6, nextDate: '2027-01-14' });
+    expect(await scheduled(repo, s.id)).toHaveLength(2);
+  });
+
   test('updateSchedule of name/amount keeps counting', async () => {
     const { repo, svc, base } = await seeded();
     const s = await svc.createSchedule({ ...base, startDate: '2026-11-14' }, TODAY);

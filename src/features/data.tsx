@@ -351,7 +351,14 @@ export function useSyncStatus(): SyncState {
   return useContext(SyncCtx);
 }
 
-const BUDGET_TABLES: TableName[] = ['accounts', 'categories', 'transactions', 'subtransactions', 'assignments'];
+export const BUDGET_TABLES: TableName[] = [
+  'accounts',
+  'categories',
+  'scheduled_transactions',
+  'transactions',
+  'subtransactions',
+  'assignments',
+];
 
 /**
  * The month's budget view; null while loading. Recomputes after writes (bursts coalesced).

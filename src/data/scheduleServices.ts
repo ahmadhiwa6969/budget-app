@@ -199,16 +199,20 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     async updateSchedule(id: string, patch: SchedulePatch, today: string = localToday()): Promise<ScheduledTransaction> {
       return repo.transaction(async (tx) => {
         const s = await must<ScheduledTransaction>(tx, 'scheduled_transactions', id, 'Schedule');
-        const given = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as SchedulePatch;
-        const { payeeName, ...changes } = given;
+        const { payeeName, ...rest } = patch;
+        // A full edit form sends every field: only values that differ from the stored ones are edits
+        // (an unchanged startDate or maxCount must not pin a re-anchor to the old start and count).
+        const stored = s as unknown as Record<string, unknown>;
+        const changes = Object.fromEntries(
+          Object.entries(rest).filter(([k, v]) =>
+            v === undefined ? false : k === 'rule' ? !sameRule(v as ScheduleRule, s.rule) : v !== stored[k],
+          ),
+        ) as Omit<SchedulePatch, 'payeeName'>;
         const { id: _id, anchorDay: _a, enteredCount: _e, nextDate: _n, ...current } = editable(s);
         const fields: ScheduleFields = { ...current, ...changes };
 
         let enteredCount = s.enteredCount;
-        const reanchor =
-          (changes.rule !== undefined && !sameRule(changes.rule, s.rule)) ||
-          (changes.startDate !== undefined && changes.startDate !== s.startDate);
-        if (reanchor) {
+        if (changes.rule !== undefined || changes.startDate !== undefined) {
           fields.startDate = changes.startDate ?? s.nextDate ?? today;
           if (changes.maxCount === undefined && s.maxCount !== null)
             fields.maxCount = Math.max(s.maxCount - s.enteredCount, 1);

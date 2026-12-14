@@ -49,6 +49,7 @@ jest.mock('../../src/data/sync/syncEngine', () => {
 
 import { fetchLiveRates } from '../../src/platform/fx';
 import {
+  BUDGET_TABLES,
   DataProvider,
   defaultRepoFactory,
   type RepoFactory,
@@ -133,6 +134,49 @@ describe('data providers', () => {
       await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 350_000 });
     });
     await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('350000'));
+  });
+
+  test('useBudget reloads after a schedule write', async () => {
+    const reads = { accounts: 0 };
+    const counting: RepoFactory = (ctx) => {
+      const repo = defaultRepoFactory(ctx);
+      return {
+        ...repo,
+        async list(table: any, where?: any) {
+          if (table === 'accounts') reads.accounts++;
+          return repo.list(table, where);
+        },
+      } as Repository;
+    };
+    const out: Out = {};
+    await render(
+      <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+        <DataProvider repoFactory={counting}>
+          <Probe out={out} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('0'));
+    let accountId = '';
+    await act(async () => {
+      await out.services!.seedBudget('Home', []);
+      accountId = (await out.services!.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 })).id;
+    });
+    await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('0'));
+    // Let any reload queued by the writes above settle before counting.
+    await act(async () => {
+      await out.repo!.list('rates');
+    });
+    const before = reads.accounts;
+    await act(async () => {
+      await out.repo!.upsert('scheduled_transactions', {
+        accountId, transferAccountId: null, categoryId: null, payeeId: null, name: 'Rent', amount: -1,
+        rule: { freq: 'month', every: 1 }, anchorDay: 1, startDate: '2027-01-01', endDate: null, maxCount: null,
+        enteredCount: 0, nextDate: '2027-01-01', remind: false,
+      } as any);
+    });
+    await waitFor(() => expect(reads.accounts).toBeGreaterThan(before));
+    expect(BUDGET_TABLES).toContain('scheduled_transactions');
   });
 
   /** Wraps the real repository so a test can make list() fail for one table. */
