@@ -12,7 +12,7 @@ const config: ExpoConfig = {
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'budgetapp',
-  userInterfaceStyle: 'light',
+  userInterfaceStyle: 'automatic',
   android: {
     package: 'app.budget.personal',
     // The cloud is the backup. A restored device DB would come back without the SecureStore keys it needs.
@@ -31,7 +31,13 @@ const config: ExpoConfig = {
     'expo-router',
     [
       'expo-splash-screen',
-      { backgroundColor: '#F6F5F1', image: './assets/images/splash-icon.png', imageWidth: 76 },
+      {
+        backgroundColor: '#F6F5F1',
+        image: './assets/images/splash-icon.png',
+        imageWidth: 76,
+        // The app's own choice is unknown before JS runs, so the splash follows the phone.
+        dark: { backgroundColor: '#111214', image: './assets/images/splash-icon.png' },
+      },
     ],
     './modules/budget-widgets/plugin/withBudgetWidgets',
   ],

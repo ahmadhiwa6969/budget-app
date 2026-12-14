@@ -5,7 +5,7 @@ import { theme } from '../theme';
 export type ButtonVariant = 'primary' | 'dark' | 'chip' | 'ghost';
 
 const VARIANTS: Record<ButtonVariant, { bg: string; fg: string }> = {
-  primary: { bg: theme.color.accent, fg: theme.color.surface },
+  primary: { bg: theme.color.accent, fg: theme.color.onAccent },
   dark: { bg: theme.color.ink, fg: theme.color.surface },
   chip: { bg: theme.color.chip, fg: theme.color.ink },
   ghost: { bg: 'transparent', fg: theme.color.accent },

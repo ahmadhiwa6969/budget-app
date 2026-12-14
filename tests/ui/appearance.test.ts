@@ -12,7 +12,7 @@ jest.mock('expo-sqlite/kv-store', () => ({
   },
 }));
 
-import { activeScheme, applyAppearance, resolveScheme } from '../../src/ui/appearance';
+import { activeScheme, applyAppearance, needsReload, resolveScheme, shouldReloadForSystem } from '../../src/ui/appearance';
 import { readAppearanceChoice, writeAppearanceChoice } from '../../src/ui/appearanceStore';
 import { darkPalette, lightPalette, theme } from '../../src/ui/theme';
 
@@ -70,6 +70,30 @@ describe('stored choice', () => {
     jest.spyOn(Appearance, 'getColorScheme').mockReturnValue('light');
     expect(readAppearanceChoice()).toBe('system');
     expect(() => applyAppearance()).not.toThrow();
+  });
+});
+
+describe('needsReload', () => {
+  test.each([
+    ['light', 'light', 'light', false],
+    ['system', 'light', 'light', false],
+    ['dark', 'light', 'light', true],
+    ['system', 'dark', 'dark', false],
+    ['light', 'dark', 'dark', true],
+  ] as const)('next %s, active %s, system %s -> %s', (next, active, system, expected) => {
+    expect(needsReload(next, active, system)).toBe(expected);
+  });
+});
+
+describe('shouldReloadForSystem', () => {
+  test.each([
+    ['system', 'light', 'dark', true],
+    ['system', 'dark', 'dark', false],
+    ['light', 'light', 'dark', false],
+    ['dark', 'dark', 'light', false],
+    ['system', 'light', null, false],
+  ] as const)('choice %s, active %s, system %s -> %s', (choice, active, system, expected) => {
+    expect(shouldReloadForSystem(choice, active, system)).toBe(expected);
   });
 });
 

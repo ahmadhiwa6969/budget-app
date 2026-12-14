@@ -252,7 +252,7 @@ export function PlanScreen() {
         style={styles.fab}
         onPress={() => goto('/add')}
       >
-        <Feather name="plus" size={28} color={theme.color.surface} />
+        <Feather name="plus" size={28} color={theme.color.onAccent} />
       </Pressable>
 
       {explain ? <WheresMyMoneySheet month={month} onClose={() => setExplain(false)} /> : null}

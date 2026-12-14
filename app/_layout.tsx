@@ -25,7 +25,9 @@ import {
 import { StatusScreen } from '../src/features/StatusScreen';
 import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useAppLock } from '../src/platform/appLock';
+import { activeScheme } from '../src/ui/appearance';
 import { SheetsHidden } from '../src/ui/components';
+import { useSystemChrome } from '../src/ui/systemChrome';
 import { theme } from '../src/ui/theme';
 
 SplashScreen.preventAutoHideAsync();
@@ -38,11 +40,13 @@ export default function RootLayout() {
     Inter_700Bold,
   });
 
+  useSystemChrome();
+
   if (!loaded && !error) return null;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.bg }}>
-      <StatusBar style="dark" />
+      <StatusBar style={activeScheme() === 'dark' ? 'light' : 'dark'} />
       <TestBuildBanner />
       <SessionProvider>
         <DataProvider>

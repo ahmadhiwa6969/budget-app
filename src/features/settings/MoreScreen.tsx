@@ -3,9 +3,11 @@ import { type Href, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Button, ListRow, Sheet, useTipStore } from "../../ui/components";
+import { readAppearanceChoice } from "../../ui/appearanceStore";
 import { theme } from "../../ui/theme";
 import { useSyncStatus } from "../data";
 import { UnsyncedChangesError, useSession } from "../session";
+import { APPEARANCE_LABELS } from "./AppearanceScreen";
 
 function syncLine(
   sync: ReturnType<typeof useSyncStatus>,
@@ -105,6 +107,14 @@ export function MoreScreen() {
           title="Rates"
           right={icon("trending-up")}
           onPress={() => goto("/settings/rates")}
+        />
+      </Group>
+      <Group title="Appearance">
+        <ListRow
+          title="Appearance"
+          subtitle={APPEARANCE_LABELS[readAppearanceChoice()]}
+          right={icon("moon")}
+          onPress={() => goto("/settings/appearance")}
         />
       </Group>
       {Platform.OS !== "web" ? (

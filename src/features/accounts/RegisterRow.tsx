@@ -44,7 +44,7 @@ export function RegisterRow({
           <Feather name="lock" size={14} color={theme.color.muted} />
         ) : (
           <View style={[styles.dot, tx.cleared === 'cleared' && styles.dotCleared]}>
-            {tx.cleared === 'cleared' ? <Feather name="check" size={11} color={theme.color.surface} /> : null}
+            {tx.cleared === 'cleared' ? <Feather name="check" size={11} color={theme.color.onAccent} /> : null}
           </View>
         )}
       </Pressable>

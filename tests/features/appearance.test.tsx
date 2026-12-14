@@ -1,0 +1,102 @@
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Appearance } from 'react-native';
+
+const mockMap = new Map<string, string>();
+const mockSet = jest.fn((k: string, v: string) => void mockMap.set(k, v));
+jest.mock('expo-sqlite/kv-store', () => ({
+  __esModule: true,
+  default: {
+    getItemSync: (k: string) => mockMap.get(k) ?? null,
+    setItemSync: (k: string, v: string) => mockSet(k, v),
+  },
+}));
+
+jest.mock('../../src/platform/reload', () => ({ reloadApp: jest.fn(async () => undefined) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockPush, back: jest.fn(), navigate: jest.fn(), replace: jest.fn() }),
+}));
+
+import { SessionProvider } from '../../src/features/session';
+import { DataProvider } from '../../src/features/data';
+import { AppearanceScreen } from '../../src/features/settings/AppearanceScreen';
+import { MoreScreen } from '../../src/features/settings/MoreScreen';
+import { reloadApp } from '../../src/platform/reload';
+import { applyAppearance } from '../../src/ui/appearance';
+import { lightPalette, theme } from '../../src/ui/theme';
+import { testDeviceDb } from '../support/sessionFakes';
+
+const reload = reloadApp as jest.Mock;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockMap.clear();
+  Object.assign(theme.color, lightPalette);
+  jest.spyOn(Appearance, 'getColorScheme').mockReturnValue('light');
+  applyAppearance();
+});
+afterEach(() => jest.restoreAllMocks());
+
+const radio = (name: string) => screen.getByRole('radio', { name });
+
+describe('appearance screen', () => {
+  test('shows the stored choice checked', async () => {
+    mockMap.set('appearance', 'dark');
+    jest.spyOn(Appearance, 'getColorScheme').mockReturnValue('dark');
+    applyAppearance();
+    await render(<AppearanceScreen />);
+    expect(radio('Dark').props.accessibilityState.checked).toBe(true);
+    expect(radio('System').props.accessibilityState.checked).toBe(false);
+    expect(radio('Light').props.accessibilityState.checked).toBe(false);
+  });
+
+  test('choosing Dark stores it and reloads', async () => {
+    await render(<AppearanceScreen />);
+    await fireEvent.press(radio('Dark'));
+    expect(mockMap.get('appearance')).toBe('dark');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test('choosing Light while showing light stores without reloading', async () => {
+    mockMap.set('appearance', 'system');
+    await render(<AppearanceScreen />);
+    await fireEvent.press(radio('Light'));
+    expect(mockMap.get('appearance')).toBe('light');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  test('choosing the current option does nothing', async () => {
+    await render(<AppearanceScreen />);
+    await fireEvent.press(radio('System'));
+    expect(mockSet).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  test('reload failure asks for a restart', async () => {
+    reload.mockRejectedValueOnce(new Error('no reload'));
+    await render(<AppearanceScreen />);
+    await fireEvent.press(radio('Dark'));
+    expect(await screen.findByText('Restart Budget to apply')).toBeTruthy();
+    expect(mockMap.get('appearance')).toBe('dark');
+  });
+});
+
+test('More links to Appearance with the current choice', async () => {
+  await render(
+    <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+      <DataProvider>
+        <MoreScreen />
+      </DataProvider>
+    </SessionProvider>,
+  );
+  const row = await screen.findByRole('button', { name: /^Appearance/ });
+  expect(screen.getAllByText('System').length).toBeGreaterThan(0);
+  await act(async () => {
+    await fireEvent.press(row);
+  });
+  expect(mockPush).toHaveBeenCalledWith('/settings/appearance');
+});
