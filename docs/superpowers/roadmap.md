@@ -34,3 +34,10 @@ reviews → APK → merge to main after tests pass.
 - Payoff sheet: system keyboard can cover the keypad while the interest field is focused.
 - Reports: ~13 passes over data per change; fine at a few thousand rows — memoize if slow.
 - Uncategorised spending is excluded from Reports/Forecast.
+
+## Blocker (2026-12-14)
+EAS Free plan Android build quota for December is used up (resets 2027-01-01). Options put to the
+user: (a) upgrade the Expo plan, (b) let a GitHub Actions workflow run `eas build --local` with an
+Expo token stored as a GitHub secret, (c) allow dl.google.com in a new cloud environment so APKs
+build inside the session (Expo/Supabase keys must then be re-saved there). Until then: web updates
+continue via GitHub Pages; APK-only changes (widgets) wait.
