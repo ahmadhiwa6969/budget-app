@@ -38,7 +38,7 @@ export function Sheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(21,23,26,0.4)' },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.color.scrim },
   sheet: {
     backgroundColor: theme.color.surface,
     borderTopLeftRadius: 28,

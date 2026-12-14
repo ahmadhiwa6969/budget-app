@@ -1,20 +1,70 @@
+export type ColorToken =
+  | 'bg'
+  | 'surface'
+  | 'ink'
+  | 'ink2'
+  | 'muted'
+  | 'line'
+  | 'chip'
+  | 'accent'
+  | 'fundedBg'
+  | 'fundedFg'
+  | 'underBg'
+  | 'underFg'
+  | 'overBg'
+  | 'overFg'
+  | 'onAccent'
+  | 'onSwatch'
+  | 'scrim';
+
+export type Palette = Record<ColorToken, string>;
+
+export const lightPalette: Readonly<Palette> = {
+  bg: '#F6F5F1',
+  surface: '#FFFFFF',
+  ink: '#15171A',
+  ink2: '#3A404A',
+  muted: '#5D6470',
+  line: '#ECEAE4',
+  chip: '#F0EEE8',
+  accent: '#1F7A4D',
+  fundedBg: '#DDF3E6',
+  fundedFg: '#13603A',
+  underBg: '#FBEFC9',
+  underFg: '#6B4F00',
+  overBg: '#FBE0DE',
+  overFg: '#A3261F',
+  onAccent: '#FFFFFF',
+  onSwatch: '#FFFFFF',
+  scrim: 'rgba(21,23,26,0.4)',
+};
+
+export const darkPalette: Readonly<Palette> = {
+  bg: '#111214',
+  surface: '#1B1D20',
+  ink: '#ECEDEF',
+  ink2: '#C7CBD1',
+  muted: '#9BA2AC',
+  line: '#2B2E33',
+  chip: '#25282C',
+  accent: '#3DB57A',
+  fundedBg: '#163A2A',
+  fundedFg: '#86DDAE',
+  underBg: '#3A3014',
+  underFg: '#F1CD6E',
+  overBg: '#41201D',
+  overFg: '#FF8F85',
+  onAccent: '#111214',
+  onSwatch: '#FFFFFF',
+  scrim: 'rgba(0,0,0,0.6)',
+};
+
+/**
+ * `color` is mutated in place by `applyAppearance` (before any screen module evaluates its
+ * StyleSheet), so every `theme.color.x` read sees the active palette.
+ */
 export const theme = {
-  color: {
-    bg: '#F6F5F1',
-    surface: '#FFFFFF',
-    ink: '#15171A',
-    ink2: '#3A404A',
-    muted: '#5D6470',
-    line: '#ECEAE4',
-    chip: '#F0EEE8',
-    accent: '#1F7A4D',
-    fundedBg: '#DDF3E6',
-    fundedFg: '#13603A',
-    underBg: '#FBEFC9',
-    underFg: '#6B4F00',
-    overBg: '#FBE0DE',
-    overFg: '#A3261F',
-  },
+  color: { ...lightPalette } as Palette,
   /** Swatches offered for a category's colour; each reads as a dot or icon tint on white. */
   categoryColors: [
     '#1F7A4D',

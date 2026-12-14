@@ -1,6 +1,7 @@
 import React from 'react';
 import { View } from 'react-native';
 import { defaultLook } from '../../domain/categoryLooks';
+import { theme } from '../theme';
 import { CategoryIcon } from '../../features/categories/CategoryIcon';
 
 /** A filled circle in the category colour with a white icon. Null icon/colour fall back to the default look. */
@@ -31,7 +32,7 @@ export function CategoryBadge({
         justifyContent: 'center',
       }}
     >
-      <CategoryIcon name={icon ?? look.icon} color="#FFFFFF" size={Math.round(size * 0.5)} />
+      <CategoryIcon name={icon ?? look.icon} color={theme.color.onSwatch} size={Math.round(size * 0.5)} />
     </View>
   );
 }
