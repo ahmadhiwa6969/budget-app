@@ -1,5 +1,5 @@
 import type { Repository } from '../../src/data/repository';
-import type { Account, Assignment, Budget, Category, Transaction } from '../../src/domain/types';
+import type { Account, Assignment, Budget, Category, ScheduledTransaction, Transaction } from '../../src/domain/types';
 
 export const CONTRACT_BUDGET = 'b1';
 const editableOf = ({ updatedAt: _u, deleted: _d, budgetId: _b, ...rest }: Account) => rest;
@@ -65,6 +65,45 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       await repo.softDelete('accounts', a.id);
       expect(await repo.list<Account>('accounts')).toEqual([]);
       expect(await repo.get<Account>('accounts', a.id)).toBeNull();
+    });
+
+    test('getIncludingDeleted returns soft-deleted rows; get does not', async () => {
+      const repo = make();
+      const a = await repo.upsert<Account>('accounts', { ...acct });
+      expect(await repo.getIncludingDeleted<Account>('accounts', a.id)).toEqual(a);
+      await repo.softDelete('accounts', a.id);
+      expect(await repo.get<Account>('accounts', a.id)).toBeNull();
+      expect(await repo.getIncludingDeleted<Account>('accounts', a.id)).toMatchObject({ id: a.id, name: 'Cash', deleted: true });
+      expect(await repo.getIncludingDeleted<Account>('accounts', 'missing')).toBeNull();
+      // Inside a transaction it sees the transaction's own writes.
+      await repo.transaction(async (tx) => {
+        const b = await tx.upsert<Account>('accounts', { ...acct, name: 'B' });
+        await tx.softDelete('accounts', b.id);
+        expect(await tx.getIncludingDeleted<Account>('accounts', b.id)).toMatchObject({ deleted: true });
+      });
+    });
+
+    test('scheduled_transactions round-trips rule JSON, remind and nullable columns', async () => {
+      const repo = make();
+      const s = await repo.upsert<ScheduledTransaction>('scheduled_transactions', {
+        accountId: 'a', transferAccountId: null, categoryId: null, payeeId: null, name: 'Rent', amount: -400_000,
+        rule: { freq: 'month', every: 1 }, anchorDay: 31, startDate: '2027-01-31', endDate: null, maxCount: null,
+        enteredCount: 0, nextDate: '2027-01-31', remind: true,
+      });
+      expect(await repo.get('scheduled_transactions', s.id)).toEqual(s);
+      expect(s).toMatchObject({ rule: { freq: 'month', every: 1 }, remind: true, endDate: null, maxCount: null });
+      expect(await repo.list<ScheduledTransaction>('scheduled_transactions', { remind: true })).toEqual([s]);
+    });
+
+    test('transactions.scheduleId defaults to null', async () => {
+      const repo = make();
+      const t = await repo.upsert<Transaction>('transactions', {
+        accountId: 'a', date: '2026-12-01', amount: -5, amountIqd: -5,
+      } as any);
+      expect(t.scheduleId).toBeNull();
+      const u = await repo.upsert<Transaction>('transactions', { ...t, scheduleId: 's1' } as any);
+      expect((await repo.get<Transaction>('transactions', u.id))!.scheduleId).toBe('s1');
+      expect(await repo.list<Transaction>('transactions', { scheduleId: 's1' })).toHaveLength(1);
     });
 
     test('assignment upsert by (category, month) replaces, not duplicates', async () => {

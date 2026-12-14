@@ -6,6 +6,7 @@ import { join } from 'path';
 import { startPglite, type TestPg } from '../support/pglite';
 
 const MIGRATION = readFileSync(join(__dirname, '../../supabase/migrations/0001_init.sql'), 'utf8');
+const MIGRATION_2 = readFileSync(join(__dirname, '../../supabase/migrations/0002_scheduled.sql'), 'utf8');
 
 // Minimal stand-in for what Supabase provides before migrations run, including its default
 // privileges (ALL on new public tables/sequences/functions for anon and authenticated).
@@ -59,6 +60,7 @@ beforeEach(async () => {
   db = startPglite();
   await db.exec(AUTH_STUB);
   await db.exec(MIGRATION);
+  await db.exec(MIGRATION_2);
   await db.query('insert into auth.users (id) values ($1), ($2)', [ALICE, BOB]);
   await as(ALICE);
   await db.query('select create_budget($1, $2)', [B_ALICE, 'Alice']);
@@ -135,10 +137,13 @@ describe('supabase migration', () => {
           p,
         ])
       ).rows[0].ok;
-    for (const p of ['SELECT', 'INSERT', 'UPDATE']) expect(await priv('authenticated', 'public.accounts', p)).toBe(true);
-    for (const p of ['DELETE', 'TRUNCATE']) expect(await priv('authenticated', 'public.accounts', p)).toBe(false);
+    for (const table of ['public.accounts', 'public.scheduled_transactions']) {
+      for (const p of ['SELECT', 'INSERT', 'UPDATE']) expect(await priv('authenticated', table, p)).toBe(true);
+      for (const p of ['DELETE', 'TRUNCATE']) expect(await priv('authenticated', table, p)).toBe(false);
+    }
     for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
       expect(await priv('anon', 'public.accounts', p)).toBe(false);
+      expect(await priv('anon', 'public.scheduled_transactions', p)).toBe(false);
       expect(await priv('anon', 'public.budget_members', p)).toBe(false);
     }
     expect(await priv('authenticated', 'public.budget_members', 'SELECT')).toBe(true);
@@ -207,7 +212,8 @@ describe('supabase migration', () => {
       `select relname, relrowsecurity from pg_class
        where relnamespace = 'public'::regnamespace and relkind = 'r' order by relname`,
     );
-    expect(rls.rows).toHaveLength(11);
+    expect(rls.rows).toHaveLength(12);
+    expect(rls.rows.map((r) => r.relname)).toContain('scheduled_transactions');
     expect(rls.rows.every((r) => r.relrowsecurity)).toBe(true);
     const del = await db.query(
       `select * from pg_policies where schemaname = 'public' and cmd in ('DELETE', 'ALL')`,
@@ -233,6 +239,79 @@ describe('supabase migration', () => {
         // Every call sits inside a scalar sub-select (an initPlan), never bare per row.
         expect(expr.replace(/\(\s*SELECT auth\.uid\(\) AS uid\)/gi, '')).not.toMatch(/auth\.uid\(\)/);
       }
+  });
+
+  const SCHED = '01900000-0000-7000-8000-0000000000f1';
+  async function insertSchedule(updatedAt: string, name: string, budget = B_ALICE) {
+    await db.query(
+      `insert into scheduled_transactions (id, budget_id, updated_at, account_id, name, amount, rule, anchor_day, start_date)
+       values ($1, $2, $3, $4, $5, -1000, '{"freq":"month","every":1}', 1, '2026-12-01')
+       on conflict (id) do update set updated_at = excluded.updated_at, name = excluded.name`,
+      [SCHED, budget, updatedAt, ACC, name],
+    );
+  }
+  const scheduleName = async () =>
+    (await db.query<{ name: string }>('select name from scheduled_transactions where id = $1', [SCHED])).rows[0]?.name;
+
+  test("rls hides other users' scheduled_transactions", async () => {
+    await db.exec('reset role');
+    await insertSchedule('2026-12-09T10:00:00.000Z', 'Rent');
+    const count = async () =>
+      Number((await db.query<{ n: string }>('select count(*) as n from scheduled_transactions')).rows[0].n);
+    await as(BOB);
+    expect(await count()).toBe(0);
+    await as(ALICE);
+    expect(await count()).toBe(1);
+  });
+
+  test('scheduled_transactions has select/insert/update policies, RLS on, lww_guard, pull index', async () => {
+    const p = await db.query<{ policyname: string }>(
+      `select policyname from pg_policies where tablename = 'scheduled_transactions' order by 1`,
+    );
+    expect(p.rows.map((r) => r.policyname)).toEqual([
+      'scheduled_transactions_insert',
+      'scheduled_transactions_select',
+      'scheduled_transactions_update',
+    ]);
+    const rls = await db.query<{ relrowsecurity: boolean }>(
+      `select relrowsecurity from pg_class where oid = 'public.scheduled_transactions'::regclass`,
+    );
+    expect(rls.rows[0].relrowsecurity).toBe(true);
+    const idx = await db.query(
+      `select 1 from pg_indexes where tablename = 'scheduled_transactions' and indexname = 'scheduled_transactions_pull_idx'`,
+    );
+    expect(idx.rows).toHaveLength(1);
+
+    await as(ALICE);
+    await insertSchedule('2026-12-09T10:00:00.000Z', 'Newer');
+    await insertSchedule('2026-12-09T09:00:00.000Z', 'Older');
+    expect(await scheduleName()).toBe('Newer');
+  });
+
+  test('scheduled_transactions rejects an invalid rule', async () => {
+    await as(ALICE);
+    await expect(
+      db.query(
+        `insert into scheduled_transactions (id, budget_id, updated_at, account_id, amount, rule, anchor_day, start_date)
+         values ($1, $2, now(), $3, -1, '{"freq":"month","every":0}', 1, '2026-12-01')`,
+        [SCHED, B_ALICE, ACC],
+      ),
+    ).rejects.toThrow(/check constraint/);
+  });
+
+  test('transactions.schedule_id exists and is nullable', async () => {
+    const c = await db.query<{ data_type: string; is_nullable: string }>(
+      `select data_type, is_nullable from information_schema.columns
+       where table_schema = 'public' and table_name = 'transactions' and column_name = 'schedule_id'`,
+    );
+    expect(c.rows).toEqual([{ data_type: 'uuid', is_nullable: 'YES' }]);
+  });
+
+  test('0002 can be applied twice', async () => {
+    await db.exec('reset role');
+    await db.exec(MIGRATION_2);
+    const p = await db.query(`select policyname from pg_policies where tablename = 'scheduled_transactions'`);
+    expect(p.rows).toHaveLength(3);
   });
 
   test('create_budget refuses anonymous callers', async () => {

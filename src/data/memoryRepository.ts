@@ -65,6 +65,11 @@ export function createMemoryRepository(budgetId: string): Repository {
         return r && !r.deleted ? (copy(r) as T) : null;
       },
 
+      async getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null> {
+        const r = rows(table).get(id);
+        return r && (table === 'budgets' || r.budgetId === budgetId) ? (copy(r) as T) : null;
+      },
+
       async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
         if (!touched) return repo.transaction((tx) => tx.upsert<T>(table, row));
         const input = copy(row) as Row;

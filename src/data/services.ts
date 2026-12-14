@@ -5,9 +5,11 @@ import type { Account, Assignment, Category, Payee, Subtransaction, Transaction,
 import { createCategoryServices } from './categoryServices';
 import { createRateServices } from './rateServices';
 import type { Repository, UpsertInput } from './repository';
+import { createScheduleServices } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
+export type { ScheduleInput, SchedulePatch } from './scheduleServices';
 
 export type AddTransactionInput = {
   /** Caller-chosen row id (e.g. a widget's clientId); generated when omitted. */
@@ -22,6 +24,10 @@ export type AddTransactionInput = {
   splits?: SplitInput[];
   /** Ignored for IQD accounts (always 1000). */
   rateMilli?: number;
+  /** Default true; auto-entered scheduled rows are written unapproved. */
+  approved?: boolean;
+  /** The schedule that created this row (default null). */
+  scheduleId?: string | null;
 };
 
 export type SplitInput = { categoryId: string; amount: number; name?: string | null };
@@ -49,6 +55,8 @@ export type ReplaceSplitsInput = { amount: number; splits: SplitInput[]; rateMil
 export type AddTransferInput = {
   /** Caller-chosen id of the from-side row; generated when omitted. */
   id?: string;
+  /** Caller-chosen id of the to-side row; generated when omitted. */
+  peerId?: string;
   fromAccountId: string;
   toAccountId: string;
   amount: number;
@@ -59,13 +67,19 @@ export type AddTransferInput = {
   name?: string | null;
   /** On-budget side's category; only when exactly one side is an "I owe" account (see buildTransfer). */
   categoryId?: string | null;
+  /** Default true, on both legs. */
+  approved?: boolean;
+  /** The schedule that created both legs (default null). */
+  scheduleId?: string | null;
 };
 
 /**
  * Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the
  * current name; `categoryId` omitted keeps the current category while the transfer still has an "I owe" side.
  */
-export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id'> & { force?: boolean };
+export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'approved' | 'scheduleId'> & {
+  force?: boolean;
+};
 
 /** Fields that would desync a transfer pair if edited on one side only. */
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
@@ -134,45 +148,67 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       await tx.upsert<Payee>('payees', { ...editable(p), defaultCategoryId: categoryId });
   }
 
+  /** addTransaction's body, inside the caller's transaction. */
+  async function writeTransaction(tx: Repository, input: AddTransactionInput): Promise<Transaction> {
+    assertDate(input.date);
+    assertInt(input.amount, 'amount');
+    const account = await must<Account>(tx, 'accounts', input.accountId, 'Account');
+    const rateMilli = account.currency === 'IQD' ? 1000 : (input.rateMilli ?? rateFor(account.currency));
+    assertRate(rateMilli);
+    const amountIqd = toIqd(input.amount, account.currency, rateMilli);
+    const splits = input.splits && input.splits.length > 0 ? input.splits : null;
+    const categoryId = splits ? null : (input.categoryId ?? null);
+    if (splits) await checkSplits(tx, splits, input.amount);
+    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, categoryId) : null;
+    const t = await tx.upsert<Transaction>('transactions', {
+      ...(input.id ? { id: input.id } : {}),
+      accountId: account.id,
+      date: input.date,
+      time: input.time ?? null,
+      amount: input.amount,
+      amountIqd,
+      rateMilli,
+      payeeId: payee?.id ?? null,
+      categoryId,
+      name: input.name ?? null,
+      kind: splits ? 'split' : 'normal',
+      transferPeerId: null,
+      transferAccountId: null,
+      cleared: 'uncleared',
+      approved: input.approved ?? true,
+      categorySource: 'manual',
+      flag: null,
+      scheduleId: input.scheduleId ?? null,
+    });
+    if (splits) await writeSplits(tx, t, account.currency, splits);
+    return t;
+  }
+
+  /** addTransfer's body, inside the caller's transaction. */
+  async function writeTransfer(tx: Repository, input: AddTransferInput): Promise<Transaction[]> {
+    if (input.fromAccountId === input.toAccountId) throw new Error('Cannot transfer to the same account');
+    const from = await must<Account>(tx, 'accounts', input.fromAccountId, 'Account');
+    const to = await must<Account>(tx, 'accounts', input.toAccountId, 'Account');
+    await checkTransferCategory(tx, input.categoryId);
+    const fees = await systemCategory(tx, 'bank_fees');
+    const rows = buildTransfer({ ...input, from, to, feeCategoryId: fees.id, rateMilliFrom: rateFor(from.currency) }).map(
+      (r) => ({
+        ...r,
+        approved: input.approved ?? true,
+        scheduleId: r.kind === 'transfer' ? (input.scheduleId ?? null) : null,
+      }),
+    );
+    // Both legs (and the fee) in one write: a single statement on the web, so never one-sided.
+    return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
+  }
+
   return {
     ...createCategoryServices(repo, rateFor),
     ...createRateServices(repo),
+    ...createScheduleServices(repo, { writeTransaction, writeTransfer, resolvePayee }),
 
-    async addTransaction(input: AddTransactionInput): Promise<Transaction> {
-      assertDate(input.date);
-      assertInt(input.amount, 'amount');
-      return repo.transaction(async (tx) => {
-        const account = await must<Account>(tx, 'accounts', input.accountId, 'Account');
-        const rateMilli = account.currency === 'IQD' ? 1000 : (input.rateMilli ?? rateFor(account.currency));
-        assertRate(rateMilli);
-        const amountIqd = toIqd(input.amount, account.currency, rateMilli);
-        const splits = input.splits && input.splits.length > 0 ? input.splits : null;
-        const categoryId = splits ? null : (input.categoryId ?? null);
-        if (splits) await checkSplits(tx, splits, input.amount);
-        const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, categoryId) : null;
-        const t = await tx.upsert<Transaction>('transactions', {
-          ...(input.id ? { id: input.id } : {}),
-          accountId: account.id,
-          date: input.date,
-          time: input.time ?? null,
-          amount: input.amount,
-          amountIqd,
-          rateMilli,
-          payeeId: payee?.id ?? null,
-          categoryId,
-          name: input.name ?? null,
-          kind: splits ? 'split' : 'normal',
-          transferPeerId: null,
-          transferAccountId: null,
-          cleared: 'uncleared',
-          approved: true,
-          categorySource: 'manual',
-          flag: null,
-          scheduleId: null,
-        });
-        if (splits) await writeSplits(tx, t, account.currency, splits);
-        return t;
-      });
+    addTransaction(input: AddTransactionInput): Promise<Transaction> {
+      return repo.transaction((tx) => writeTransaction(tx, input));
     },
 
     /**
@@ -288,17 +324,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       });
     },
 
-    async addTransfer(input: AddTransferInput): Promise<Transaction[]> {
-      if (input.fromAccountId === input.toAccountId) throw new Error('Cannot transfer to the same account');
-      return repo.transaction(async (tx) => {
-        const from = await must<Account>(tx, 'accounts', input.fromAccountId, 'Account');
-        const to = await must<Account>(tx, 'accounts', input.toAccountId, 'Account');
-        await checkTransferCategory(tx, input.categoryId);
-        const fees = await systemCategory(tx, 'bank_fees');
-        const rows = buildTransfer({ ...input, from, to, feeCategoryId: fees.id, rateMilliFrom: rateFor(from.currency) });
-        // Both legs (and the fee) in one write: a single statement on the web, so never one-sided.
-        return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
-      });
+    addTransfer(input: AddTransferInput): Promise<Transaction[]> {
+      return repo.transaction((tx) => writeTransfer(tx, input));
     },
 
     /**
@@ -333,6 +360,16 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           { ...editable(bf), ...keep(oldFrom), transferPeerId: oldTo.id },
           { ...editable(bt), ...keep(oldTo), transferPeerId: oldFrom.id },
         ]);
+      });
+    },
+
+    /** Marks the row (and its transfer peer) approved; allowed on reconciled rows. */
+    async approveTransaction(id: string): Promise<void> {
+      await repo.transaction(async (tx) => {
+        const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
+        const peer = t.transferPeerId ? await tx.get<Transaction>('transactions', t.transferPeerId) : null;
+        for (const row of peer ? [t, peer] : [t])
+          if (!row.approved) await tx.upsert<Transaction>('transactions', { ...editable(row), approved: true });
       });
     },
 

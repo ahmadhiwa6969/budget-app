@@ -46,6 +46,7 @@ export const SYNC_ORDER: TableName[] = [
   'category_groups',
   'categories',
   'payees',
+  'scheduled_transactions',
   'transactions',
   'subtransactions',
   'assignments',

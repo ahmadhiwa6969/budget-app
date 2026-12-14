@@ -1,6 +1,6 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
-import type { Target } from '../domain/types';
+import type { ScheduleRule, Target } from '../domain/types';
 
 const base = {
   id: text('id').primaryKey(),
@@ -50,6 +50,24 @@ export const payees = sqliteTable('payees', {
   defaultCategoryId: text('default_category_id'),
 });
 
+export const scheduledTransactions = sqliteTable('scheduled_transactions', {
+  ...base,
+  accountId: text('account_id').notNull(),
+  transferAccountId: text('transfer_account_id'),
+  categoryId: text('category_id'),
+  payeeId: text('payee_id'),
+  name: text('name'),
+  amount: integer('amount').notNull(),
+  rule: text('rule', { mode: 'json' }).$type<ScheduleRule>().notNull(),
+  anchorDay: integer('anchor_day').notNull(),
+  startDate: text('start_date').notNull(),
+  endDate: text('end_date'),
+  maxCount: integer('max_count'),
+  enteredCount: integer('entered_count').notNull().default(0),
+  nextDate: text('next_date'),
+  remind: integer('remind', { mode: 'boolean' }).notNull().default(false),
+});
+
 export const transactions = sqliteTable(
   'transactions',
   {
@@ -76,6 +94,7 @@ export const transactions = sqliteTable(
       .notNull()
       .default('manual'),
     flag: text('flag'),
+    scheduleId: text('schedule_id'),
   },
   (t) => [index('transactions_account_date_idx').on(t.accountId, t.date)],
 );
@@ -148,6 +167,7 @@ export const tables = {
   category_groups: categoryGroups,
   categories,
   payees,
+  scheduled_transactions: scheduledTransactions,
   transactions,
   subtransactions,
   assignments,

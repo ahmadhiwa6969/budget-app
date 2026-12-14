@@ -129,6 +129,18 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
       return (rows[0] as T) ?? null;
     },
 
+    async getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null> {
+      const t = tbl(table);
+      const conds = [eq(t.id, id)];
+      if (table !== 'budgets') conds.push(eq(t.budgetId, budgetId));
+      const rows = await d
+        .select()
+        .from(t)
+        .where(and(...conds))
+        .limit(1);
+      return (rows[0] as T) ?? null;
+    },
+
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
       return repo.transaction(async (tx) => {
         const saved = await write(table, row);

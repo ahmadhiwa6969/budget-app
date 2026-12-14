@@ -4,6 +4,7 @@ export type TableName =
   | 'category_groups'
   | 'categories'
   | 'payees'
+  | 'scheduled_transactions'
   | 'transactions'
   | 'subtransactions'
   | 'assignments'
@@ -20,6 +21,8 @@ export interface Repository {
   list<T>(table: TableName, where?: Partial<T>): Promise<T[]>;
   /** Null for missing or deleted rows. */
   get<T>(table: TableName, id: string): Promise<T | null>;
+  /** The row as stored, soft-deleted ones included (scoped to the budget like list); null if absent. */
+  getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null>;
   /**
    * Always sets updatedAt = max(now, last stamp + 1 ms, stored row's updatedAt + 1 ms) — strictly
    * increasing per client and per row, so a device whose clock runs behind still wins with a later
@@ -49,6 +52,7 @@ export const ALL_TABLES: TableName[] = [
   'category_groups',
   'categories',
   'payees',
+  'scheduled_transactions',
   'transactions',
   'subtransactions',
   'assignments',

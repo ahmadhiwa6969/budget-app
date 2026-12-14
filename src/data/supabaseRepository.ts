@@ -145,6 +145,11 @@ function makeRepo(
       return row ? fromDb<T>(row as Row) : null;
     },
 
+    async getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null> {
+      const row = check(await client.from(table).select('*').eq('id', id).eq('budget_id', budgetId).maybeSingle());
+      return row ? fromDb<T>(row as Row) : null;
+    },
+
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
       const values = await prepare(table, [row as Row]);
       const saved = check(await client.from(table).upsert(values[0], { onConflict: 'id' }).select().single());
