@@ -15,7 +15,15 @@ export type ColorToken =
   | 'overFg'
   | 'onAccent'
   | 'onSwatch'
-  | 'scrim';
+  | 'scrim'
+  | 'switchThumb'
+  | 'switchTrackOff'
+  | 'hero'
+  | 'onHero'
+  | 'onHeroMuted'
+  | 'heroButton'
+  | 'heroButtonFg'
+  | 'barNeutral';
 
 export type Palette = Record<ColorToken, string>;
 
@@ -37,6 +45,17 @@ export const lightPalette: Readonly<Palette> = {
   onAccent: '#FFFFFF',
   onSwatch: '#FFFFFF',
   scrim: 'rgba(21,23,26,0.4)',
+  // The tokens below equal the colour each screen used before dark mode, so Light is unchanged.
+  switchThumb: '#FFFFFF',
+  switchTrackOff: '#ECEAE4',
+  /** Ready to Assign banner and the Accounts total card. */
+  hero: '#15171A',
+  onHero: '#FFFFFF',
+  onHeroMuted: '#ECEAE4',
+  heroButton: '#FFFFFF',
+  heroButtonFg: '#15171A',
+  /** Neutral chart bars (Reports spending). */
+  barNeutral: '#15171A',
 };
 
 export const darkPalette: Readonly<Palette> = {
@@ -57,6 +76,15 @@ export const darkPalette: Readonly<Palette> = {
   onAccent: '#111214',
   onSwatch: '#FFFFFF',
   scrim: 'rgba(0,0,0,0.6)',
+  switchThumb: '#C7CBD1',
+  switchTrackOff: '#4A4F57',
+  // A raised card rather than an inverted bright slab.
+  hero: '#2A2D32',
+  onHero: '#ECEDEF',
+  onHeroMuted: '#9BA2AC',
+  heroButton: '#3DB57A',
+  heroButtonFg: '#111214',
+  barNeutral: '#C7CBD1',
 };
 
 /**

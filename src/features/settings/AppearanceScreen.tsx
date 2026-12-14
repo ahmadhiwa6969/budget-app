@@ -1,9 +1,9 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
-import { Appearance, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { reloadApp } from "../../platform/reload";
-import { activeScheme, needsReload } from "../../ui/appearance";
+import { activeScheme, applyNativeScheme, needsReload } from "../../ui/appearance";
 import {
   type AppearanceChoice,
   readAppearanceChoice,
@@ -20,7 +20,10 @@ export const APPEARANCE_LABELS: Record<AppearanceChoice, string> = {
 };
 const CHOICES: AppearanceChoice[] = ["system", "light", "dark"];
 
-/** More → Appearance: follow the phone, or force light or dark. A different palette needs a reload. */
+/**
+ * More → Appearance: follow the phone, or force light or dark. The native theme switches at once;
+ * a different palette (or a move to System, whose scheme can't be read while forced) reloads.
+ */
 export function AppearanceScreen() {
   const router = useRouter();
   const [choice, setChoice] = useState<AppearanceChoice>(readAppearanceChoice);
@@ -31,7 +34,9 @@ export function AppearanceScreen() {
     setMessage(null);
     writeAppearanceChoice(next);
     setChoice(next);
-    if (!needsReload(next, activeScheme(), Appearance.getColorScheme())) return;
+    // Before the reload, so the restarted bundle reads the phone's real scheme under System.
+    applyNativeScheme(next, next === "system" ? activeScheme() : next);
+    if (!needsReload(next, activeScheme())) return;
     try {
       await reloadApp();
     } catch {
@@ -58,7 +63,10 @@ export function AppearanceScreen() {
                 {choice === c ? <Feather name="check" size={20} color={theme.color.accent} /> : null}
               </Pressable>
               {c === "system" ? (
-                <Text style={screen.muted}>Follows your phone's dark theme setting.</Text>
+                <Text style={screen.muted}>
+                  Follows your phone's dark theme setting. A change on your phone applies the next
+                  time Budget starts.
+                </Text>
               ) : null}
             </View>
           ))}

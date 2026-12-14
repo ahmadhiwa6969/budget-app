@@ -15,9 +15,9 @@ export function RtaBanner({
   onExplain: () => void;
 }) {
   const over = readyToAssign < 0;
-  const fg = over ? theme.color.overFg : theme.color.surface;
+  const fg = over ? theme.color.overFg : theme.color.onHero;
   return (
-    <View style={[styles.banner, { backgroundColor: over ? theme.color.overBg : theme.color.ink }]}>
+    <View style={[styles.banner, { backgroundColor: over ? theme.color.overBg : theme.color.hero }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${over ? 'Assigned too much' : 'Ready to Assign'}, ${formatMoney(readyToAssign, 'IQD', { withCode: true })}`}
@@ -64,9 +64,9 @@ const styles = StyleSheet.create({
     minWidth: 44,
     paddingHorizontal: theme.space(4),
     borderRadius: theme.radius.sm,
-    backgroundColor: theme.color.surface,
+    backgroundColor: theme.color.heroButton,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonText: { fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.ink },
+  buttonText: { fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.heroButtonFg },
 });

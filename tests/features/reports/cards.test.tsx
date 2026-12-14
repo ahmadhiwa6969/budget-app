@@ -19,7 +19,7 @@ const style = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.st
 test('IncomeSpendingCard: 6 months, bars scaled to the biggest value, Saved summary', async () => {
   await render(<IncomeSpendingCard input={F} month="2026-12" />);
   expect(style('ivs-income-2026-11')).toMatchObject({ height: 96, backgroundColor: theme.color.accent });
-  expect(style('ivs-spending-2026-12')).toMatchObject({ height: 25, backgroundColor: theme.color.ink }); // 520,000/2,000,000×96 = 24.96
+  expect(style('ivs-spending-2026-12')).toMatchObject({ height: 25, backgroundColor: theme.color.barNeutral }); // 520,000/2,000,000×96 = 24.96
   expect(style('ivs-income-2026-07').height).toBe(0);
   expect(screen.getByText('Jul')).toBeTruthy();
   expect(screen.getByText('Dec')).toBeTruthy();

@@ -1,34 +1,19 @@
-import { useEffect, useRef } from 'react';
-import { Appearance, AppState, type AppStateStatus, Platform } from 'react-native';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
-import { reloadApp } from '../platform/reload';
-import { activeScheme, shouldReloadForSystem } from './appearance';
-import { readAppearanceChoice } from './appearanceStore';
+import { activeScheme, paintWebChrome } from './appearance';
 import { theme } from './theme';
 
 /**
- * Paints the window behind the app in the active palette and, when the app returns to the
- * foreground after the phone's scheme changed under a `system` choice, reloads to repaint.
- * A system change while the app is visible does nothing; it applies at the next launch.
+ * Paints the window behind the app in the active palette. A phone theme change while Budget runs
+ * (choice System) is not applied live and does not reload on return from background, which could
+ * drop a half-typed transaction; it applies the next time Budget starts.
  */
 export function useSystemChrome(): void {
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(theme.color.bg).catch(() => undefined);
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.documentElement.style.colorScheme = activeScheme();
+      paintWebChrome(activeScheme(), theme.color.bg, document);
     }
-  }, []);
-
-  const previous = useRef(AppState.currentState as AppStateStatus);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (next) => {
-      const was = previous.current;
-      previous.current = next;
-      if (next !== 'active' || was === 'active') return;
-      if (shouldReloadForSystem(readAppearanceChoice(), activeScheme(), Appearance.getColorScheme())) {
-        void reloadApp().catch(() => undefined);
-      }
-    });
-    return () => sub.remove();
   }, []);
 }

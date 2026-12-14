@@ -19,7 +19,7 @@ export function IncomeSpendingCard({ input, month }: { input: ReportInput; month
       <Text style={styles.title}>Income vs spending</Text>
       <View style={styles.legend}>
         <LegendItem color={theme.color.accent} label="Income" />
-        <LegendItem color={theme.color.ink} label="Spending" />
+        <LegendItem color={theme.color.barNeutral} label="Spending" />
       </View>
       <View style={styles.chart}>
         {r.months.map((m) => (
@@ -31,7 +31,7 @@ export function IncomeSpendingCard({ input, month }: { input: ReportInput; month
           >
             <View style={styles.pair}>
               <View testID={`ivs-income-${m.month}`} style={[styles.bar, { height: h(m.income), backgroundColor: theme.color.accent }]} />
-              <View testID={`ivs-spending-${m.month}`} style={[styles.bar, { height: h(m.spending), backgroundColor: theme.color.ink }]} />
+              <View testID={`ivs-spending-${m.month}`} style={[styles.bar, { height: h(m.spending), backgroundColor: theme.color.barNeutral }]} />
             </View>
             <Text style={styles.label}>{MONTHS[Number(m.month.slice(5, 7)) - 1]}</Text>
           </View>

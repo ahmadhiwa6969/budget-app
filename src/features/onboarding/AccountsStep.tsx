@@ -4,6 +4,7 @@ import { CURRENCIES, type CurrencyCode } from '../../domain/currency';
 import { parseAmount } from '../../domain/money';
 import type { Account } from '../../domain/types';
 import { AmountText, Button, Chip, Keypad, ListRow, Sheet } from '../../ui/components';
+import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import type { DraftAccount } from './draft';
 import { StepFrame, stepStyles } from './StepFrame';
@@ -82,7 +83,7 @@ export function AccountsStep({
                   accessibilityLabel={`Use ${a.name}`}
                   value={a.enabled}
                   onValueChange={(enabled) => onChange(accounts.map((x) => (x.key === a.key ? { ...x, enabled } : x)))}
-                  trackColor={{ true: theme.color.accent, false: theme.color.line }}
+                  {...switchColors({ trackOn: true, trackOff: true })}
                 />
               </>
             }

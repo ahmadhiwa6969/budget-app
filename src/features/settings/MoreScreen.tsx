@@ -1,6 +1,6 @@
 import Feather from "@expo/vector-icons/Feather";
-import { type Href, useRouter } from "expo-router";
-import React, { useState } from "react";
+import { type Href, useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Button, ListRow, Sheet, useTipStore } from "../../ui/components";
 import { readAppearanceChoice } from "../../ui/appearanceStore";
@@ -63,6 +63,9 @@ export function MoreScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tipsMessage, setTipsMessage] = useState<string | null>(null);
+  // Appearance is pushed on the root Stack, so a choice made there without a reload must be re-read here.
+  const [appearance, setAppearance] = useState(readAppearanceChoice);
+  useFocusEffect(useCallback(() => setAppearance(readAppearanceChoice()), []));
   const goto = (href: string) => router.push(href as Href); // settings routes are not in the typed table yet
 
   async function signOut(force: boolean) {
@@ -112,7 +115,7 @@ export function MoreScreen() {
       <Group title="Appearance">
         <ListRow
           title="Appearance"
-          subtitle={APPEARANCE_LABELS[readAppearanceChoice()]}
+          subtitle={APPEARANCE_LABELS[appearance]}
           right={icon("moon")}
           onPress={() => goto("/settings/appearance")}
         />

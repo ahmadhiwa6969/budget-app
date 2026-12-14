@@ -34,6 +34,14 @@ describe('palettes', () => {
       onAccent: '#FFFFFF',
       onSwatch: '#FFFFFF',
       scrim: 'rgba(21,23,26,0.4)',
+      switchThumb: '#FFFFFF',
+      switchTrackOff: '#ECEAE4',
+      hero: '#15171A',
+      onHero: '#FFFFFF',
+      onHeroMuted: '#ECEAE4',
+      heroButton: '#FFFFFF',
+      heroButtonFg: '#15171A',
+      barNeutral: '#15171A',
     });
   });
 
@@ -56,6 +64,14 @@ describe('palettes', () => {
       onAccent: '#111214',
       onSwatch: '#FFFFFF',
       scrim: 'rgba(0,0,0,0.6)',
+      switchThumb: '#C7CBD1',
+      switchTrackOff: '#4A4F57',
+      hero: '#2A2D32',
+      onHero: '#ECEDEF',
+      onHeroMuted: '#9BA2AC',
+      heroButton: '#3DB57A',
+      heroButtonFg: '#111214',
+      barNeutral: '#C7CBD1',
     });
   });
 
@@ -73,5 +89,27 @@ describe('palettes', () => {
     expect(contrast(d.overFg, d.overBg)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(d.onAccent, d.accent)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(d.surface, d.ink)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('dark hero card, button, bars and switches are legible', () => {
+    const d = darkPalette;
+    expect(contrast(d.onHero, d.hero)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(d.onHeroMuted, d.hero)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(d.heroButtonFg, d.heroButton)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(d.overFg, d.overBg)).toBeGreaterThanOrEqual(4.5); // the over-assigned banner
+    // Non-text shapes: >= 3:1 against what they sit on.
+    expect(contrast(d.heroButton, d.hero)).toBeGreaterThanOrEqual(3);
+    expect(contrast(d.barNeutral, d.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(d.switchThumb, d.switchTrackOff)).toBeGreaterThanOrEqual(3);
+    expect(contrast(d.switchTrackOff, d.surface)).toBeGreaterThanOrEqual(1.8);
+    expect(contrast(d.switchThumb, d.surface)).toBeGreaterThanOrEqual(3);
+  });
+
+  test('hero tokens are today\'s light colours', () => {
+    const l = lightPalette;
+    expect([l.hero, l.onHero, l.onHeroMuted, l.heroButton, l.heroButtonFg, l.barNeutral]).toEqual([
+      l.ink, l.surface, l.line, l.surface, l.ink, l.ink,
+    ]);
+    expect([l.switchThumb, l.switchTrackOff]).toEqual([l.surface, l.line]);
   });
 });

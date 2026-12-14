@@ -6,6 +6,7 @@ import { formatMoney } from '../../domain/money';
 import { isLiabilityTransfer } from '../../domain/transfers';
 import type { TransferShortcut } from '../../domain/types';
 import { Chip } from '../../ui/components';
+import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { useBudget, useServices } from '../data';
 import { useAction } from '../shared/useAction';
@@ -174,8 +175,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
               accessibilityLabel="Save as shortcut"
               value={asShortcut}
               onValueChange={setAsShortcut}
-              trackColor={{ true: theme.color.accent, false: theme.color.line }}
-              thumbColor={theme.color.surface}
+              {...switchColors({ thumb: true, trackOn: true, trackOff: true })}
             />
           </View>
         ) : null}

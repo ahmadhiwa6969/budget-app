@@ -6,7 +6,7 @@ import { LOCK_ENABLED_KEY, LOCK_TIMEOUT_KEY } from "../../platform/appLock";
 import { republishWidgets } from "../widgets/publish";
 import { KEY_WIDGET_AMOUNTS } from "../widgets/types";
 import { Chip } from "../../ui/components";
-import { theme } from "../../ui/theme";
+import { switchColors } from "../../ui/switchColors";
 import { ScreenHeader } from "../categories/ScreenHeader";
 import { useSessionInternals } from "../session";
 import { screen } from "./styles";
@@ -85,7 +85,7 @@ export function SecurityScreen() {
               <Switch
                 accessibilityLabel="App lock"
                 value={enabled}
-                trackColor={{ true: theme.color.accent }}
+                {...switchColors({ trackOn: true })}
                 onValueChange={(v) =>
                   void save(LOCK_ENABLED_KEY, String(v), () => setEnabled(v))
                 }
@@ -124,7 +124,7 @@ export function SecurityScreen() {
               <Switch
                 accessibilityLabel="Show amounts on widgets"
                 value={widgetAmounts}
-                trackColor={{ true: theme.color.accent }}
+                {...switchColors({ trackOn: true })}
                 onValueChange={(v) =>
                   void save(KEY_WIDGET_AMOUNTS, v ? "1" : "0", () => {
                     setWidgetAmounts(v);

@@ -25,10 +25,14 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
-jest.mock('expo-router', () => ({
-  ...jest.requireActual('expo-router'),
-  useRouter: () => ({ push: mockPush, back: mockBack, navigate: jest.fn(), replace: jest.fn() }),
-}));
+jest.mock('expo-router', () => {
+  const R = jest.requireActual('react');
+  return {
+    ...jest.requireActual('expo-router'),
+    useRouter: () => ({ push: mockPush, back: mockBack, navigate: jest.fn(), replace: jest.fn() }),
+    useFocusEffect: (cb: () => void) => R.useEffect(() => cb(), [cb]),
+  };
+});
 
 type Out = { services?: Services; repo?: Repository };
 function Probe({ out, children }: { out: Out; children: () => React.ReactNode }) {

@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-nat
 import { FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP } from '../../domain/starterCategories';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button } from '../../ui/components';
+import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
@@ -69,7 +70,7 @@ export function CategoryListScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.toggle}>
           <Text style={styles.toggleLabel}>Show hidden</Text>
-          <Switch accessibilityLabel="Show hidden" value={showHidden} onValueChange={setShowHidden} />
+          <Switch accessibilityLabel="Show hidden" value={showHidden} onValueChange={setShowHidden} {...switchColors()} />
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
