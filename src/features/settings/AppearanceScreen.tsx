@@ -49,6 +49,7 @@ export function AppearanceScreen() {
               <Pressable
                 accessibilityRole="radio"
                 accessibilityState={{ checked: choice === c }}
+                aria-checked={choice === c}
                 accessibilityLabel={APPEARANCE_LABELS[c]}
                 style={styles.row}
                 onPress={() => void choose(c)}
