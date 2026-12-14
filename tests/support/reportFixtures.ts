@@ -18,7 +18,7 @@ export const tx = (o: {
   ...base, id: o.id ?? `t${String(n++).padStart(4, '0')}`, accountId: o.account, date: o.date, time: o.time ?? null,
   amount: o.amount ?? o.iqd, amountIqd: o.iqd, rateMilli: o.rateMilli ?? 1000, payeeId: null, categoryId: o.cat, name: null,
   kind: o.kind ?? 'normal', transferPeerId: null, transferAccountId: o.peerAccount ?? null, cleared: 'uncleared',
-  approved: true, categorySource: 'manual', flag: null, deleted: o.deleted ?? false,
+  approved: true, categorySource: 'manual', flag: null, scheduleId: null, deleted: o.deleted ?? false,
 });
 export const sub = (txId: string, c: string, iqd: number): Subtransaction => ({
   ...base, id: `s${n++}`, transactionId: txId, categoryId: c, amount: iqd, amountIqd: iqd, name: null,

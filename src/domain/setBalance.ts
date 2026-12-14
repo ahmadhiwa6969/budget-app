@@ -38,5 +38,6 @@ export function balanceAdjustment(
     approved: true,
     categorySource: 'manual',
     flag: null,
+    scheduleId: null,
   };
 }

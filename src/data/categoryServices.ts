@@ -253,6 +253,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
             approved: true,
             categorySource: 'manual',
             flag: null,
+            scheduleId: null,
           });
         }
         return account;

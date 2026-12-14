@@ -13,7 +13,7 @@ let n = 0;
 const tx = (categoryId: string, over: Partial<Transaction> = {}): Transaction => ({
   ...base, id: `t${n++}`, accountId: 'a', date: '2026-12-05', time: null, amount: -1000, amountIqd: -1000, rateMilli: 1000, payeeId: null,
   categoryId, name: null, kind: 'normal', transferPeerId: null, transferAccountId: null, cleared: 'uncleared', approved: true,
-  categorySource: 'manual', flag: null, ...over,
+  categorySource: 'manual', flag: null, scheduleId: null, ...over,
 });
 
 const groups = [

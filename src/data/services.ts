@@ -168,6 +168,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           approved: true,
           categorySource: 'manual',
           flag: null,
+          scheduleId: null,
         });
         if (splits) await writeSplits(tx, t, account.currency, splits);
         return t;
@@ -327,7 +328,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           feeCategoryId: '',
           rateMilliFrom: rateFor(from.currency),
         });
-        const keep = (old: Transaction) => ({ id: old.id, cleared: old.cleared, approved: old.approved, flag: old.flag, payeeId: old.payeeId });
+        const keep = (old: Transaction) => ({ id: old.id, cleared: old.cleared, approved: old.approved, flag: old.flag, payeeId: old.payeeId, scheduleId: old.scheduleId });
         return tx.upsertMany<Transaction>('transactions', [
           { ...editable(bf), ...keep(oldFrom), transferPeerId: oldTo.id },
           { ...editable(bt), ...keep(oldTo), transferPeerId: oldFrom.id },

@@ -5,7 +5,7 @@ const account: Account = { id: 'a1', budgetId: 'b', updatedAt: '', deleted: fals
 const tx = (id: string, amount: number, cleared: Transaction['cleared']): Transaction => ({
   id, budgetId: 'b', updatedAt: '', deleted: false, accountId: 'a1', date: '2026-12-01', time: null, amount, amountIqd: 0,
   rateMilli: 1_310_000, payeeId: null, categoryId: null, name: null, kind: 'normal', transferPeerId: null, transferAccountId: null,
-  cleared, approved: true, categorySource: 'manual', flag: null,
+  cleared, approved: true, categorySource: 'manual', flag: null, scheduleId: null,
 });
 
 test('reconcile creates difference adjustment and locks cleared', () => {

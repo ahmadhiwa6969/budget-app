@@ -9,7 +9,7 @@ let n = 0;
 const tx = (o: { cat: string | null; date: string; iqd: number; kind?: Transaction['kind']; deleted?: boolean; id?: string; account?: string; peerAccount?: string }): Transaction => ({
   ...base, id: o.id ?? `t${n++}`, accountId: o.account ?? 'a', date: o.date, time: null, amount: o.iqd, amountIqd: o.iqd, rateMilli: 1000,
   payeeId: null, categoryId: o.cat, name: null, kind: o.kind ?? 'normal', transferPeerId: null, transferAccountId: o.peerAccount ?? null,
-  cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, deleted: o.deleted ?? false,
+  cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, scheduleId: null, deleted: o.deleted ?? false,
 });
 const sub = (txId: string, c: string, iqd: number, deleted = false): Subtransaction => ({
   ...base, id: `s${n++}`, transactionId: txId, categoryId: c, amount: iqd, amountIqd: iqd, name: null, deleted,
@@ -229,7 +229,7 @@ test('lifetimeActivity sums a category over every month (Money owed: lent − re
   const tx = (id: string, date: string, amount: number) => ({
     id, budgetId: 'b', updatedAt: '', deleted: false, accountId: 'a', date, time: null, amount, amountIqd: amount, rateMilli: 1000,
     payeeId: null, categoryId: 'karwan', name: null, kind: 'normal', transferPeerId: null, transferAccountId: null,
-    cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null,
+    cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, scheduleId: null,
   });
   const input = {
     accounts: [acct], categories: [cat], subtransactions: [], assignments: [],

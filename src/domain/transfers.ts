@@ -94,6 +94,7 @@ export function buildTransfer(input: TransferInput): Transaction[] {
     approved: true,
     categorySource: 'manual' as const,
     flag: null,
+    scheduleId: null,
   };
   const fromId = input.id ?? uuidv7();
   const toId = uuidv7();

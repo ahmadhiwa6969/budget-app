@@ -47,6 +47,24 @@ export type Transaction = RowBase & {
   approved: boolean;
   categorySource: 'manual' | 'learned' | 'captured';
   flag: string | null;
+  scheduleId: string | null;
+};
+export type ScheduleRule = { freq: 'day' | 'week' | 'month' | 'year'; every: number };
+export type ScheduledTransaction = RowBase & {
+  accountId: string;
+  transferAccountId: string | null;
+  categoryId: string | null;
+  payeeId: string | null;
+  name: string | null;
+  amount: number;
+  rule: ScheduleRule;
+  anchorDay: number;
+  startDate: string;
+  endDate: string | null;
+  maxCount: number | null;
+  enteredCount: number;
+  nextDate: string | null;
+  remind: boolean;
 };
 export type Subtransaction = RowBase & {
   transactionId: string;
