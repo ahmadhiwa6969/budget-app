@@ -7,6 +7,8 @@ import { effectiveRate } from '../../domain/rates';
 import type { Transaction } from '../../domain/types';
 import { Chip } from '../../ui/components';
 import { useBudget, useServices } from '../data';
+import { defaultRemind, endsError, endsFields, NO_REPEAT, type RepeatDraft, scheduleOf } from '../schedules/repeatDraft';
+import { EditScheduleRow, RepeatRows } from '../schedules/RepeatRows';
 import { useAction } from '../shared/useAction';
 import { AccountPicker } from './AccountPicker';
 import { CategoryPicker } from './CategoryPicker';
@@ -29,6 +31,9 @@ export type FormCommon = {
   setDate: (d: string) => void;
   time: string | null;
   defaultAccountId: string | null;
+  /** Repeat / Ends / Remind me (kept when switching tabs). */
+  repeat: RepeatDraft;
+  setRepeat: (v: RepeatDraft) => void;
   /** The row being edited (edit mode). */
   edit?: Transaction;
   onDone: () => void;
@@ -70,7 +75,12 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const rateMilli = rateText !== null ? parseRate(rateText) : baseRate;
   const sign = mode === 'expense' ? -1 : 1;
   const split = splits ? checkSplits(splits, minor, currency) : null;
-  const canSave = !!account && minor > 0 && rateMilli !== null && (!split || split.valid) && !busy;
+  const schedule = scheduleOf(edit, data.schedules);
+  // Splits do not repeat; a row a schedule entered links to its schedule instead.
+  const canRepeat = !splits && !schedule;
+  const repeat = canRepeat ? common.repeat : NO_REPEAT;
+  const canSave =
+    !!account && minor > 0 && rateMilli !== null && (!split || split.valid) && !endsError(repeat, common.date) && !busy;
   const payeeDefault = payeeNamed(data.payees, payee)?.defaultCategoryId ?? null;
   const suggested = suggestedCategories(data, payeeDefault, today());
   const selected = category ? data.categories.find((c) => c.id === category) : undefined;
@@ -91,7 +101,23 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       const parts = split?.parts.map((p) => ({ categoryId: p.categoryId, amount: sign * p.amount }));
       const rate = currency === 'IQD' ? undefined : rateMilli!;
       const name = common.name.trim() || null;
-      if (!edit) {
+      const scheduleInput = repeat.rule
+        ? {
+            accountId: account!.id,
+            categoryId: category,
+            payeeName: payee,
+            name,
+            amount,
+            rule: repeat.rule,
+            startDate: common.date,
+            ...endsFields(repeat.ends),
+            remind: repeat.remind ?? defaultRemind(mode),
+          }
+        : null;
+      if (!edit && scheduleInput) {
+        // The schedule enters this first occurrence (and any other due ones) itself.
+        await services.createSchedule(scheduleInput);
+      } else if (!edit) {
         await services.addTransaction({
           accountId: account!.id,
           date: common.date,
@@ -124,6 +150,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             force,
           });
         }
+        if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
       }
       common.onDone();
     });
@@ -159,6 +186,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
           />
           {currency !== 'IQD' ? <RateRow currency={currency} rateMilli={baseRate} text={rateText} onText={setRateText} /> : null}
           <DateRow date={common.date} time={common.time} onChange={common.setDate} />
+          {schedule ? <EditScheduleRow scheduleId={schedule.id} /> : null}
+          {canRepeat ? <RepeatRows value={common.repeat} onChange={common.setRepeat} mode={mode} startDate={common.date} /> : null}
         </Card>
         {mode === 'expense' && !splits ? (
           <View style={formStyles.chipRow}>

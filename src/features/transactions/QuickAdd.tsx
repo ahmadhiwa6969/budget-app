@@ -8,6 +8,7 @@ import { Button, Chip, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { moneyLabel } from '../accounts/balances';
 import { useServices } from '../data';
+import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useAction } from '../shared/useAction';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { dateLabel, minorToDigits, nowTime } from './format';
@@ -62,7 +63,22 @@ function Editor({
   const [date, setDate] = useState(edit?.date ?? today());
   const [time] = useState(() => (edit ? edit.time : nowTime()));
   const [defaultAccount] = useState(() => defaultAccountId(data.accounts, data.transactions, accountId));
-  const common: FormCommon = { data, digits, setDigits, name, setName, date, setDate, time, defaultAccountId: defaultAccount, edit, onDone };
+  const [repeat, setRepeat] = useState<RepeatDraft>(NO_REPEAT);
+  const common: FormCommon = {
+    data,
+    digits,
+    setDigits,
+    name,
+    setName,
+    date,
+    setDate,
+    time,
+    defaultAccountId: defaultAccount,
+    repeat,
+    setRepeat,
+    edit,
+    onDone,
+  };
   const allowed: Mode[] = !edit ? ['expense', 'income', 'transfer'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
   return (
     <View testID="quick-add" style={styles.root}>

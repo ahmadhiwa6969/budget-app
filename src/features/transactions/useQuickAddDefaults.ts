@@ -1,6 +1,15 @@
 import { useMemo } from 'react';
 import { isInflowCategory } from '../../data/serviceUtils';
-import type { Account, Category, CategoryGroup, Payee, Subtransaction, Transaction, TransferShortcut } from '../../domain/types';
+import type {
+  Account,
+  Category,
+  CategoryGroup,
+  Payee,
+  ScheduledTransaction,
+  Subtransaction,
+  Transaction,
+  TransferShortcut,
+} from '../../domain/types';
 import type { Ledger } from '../accounts/balances';
 import { useLedger } from '../accounts/useLedger';
 import { useRows } from '../shared/useRows';
@@ -10,6 +19,7 @@ export type QuickAddData = NonNullable<ReturnType<typeof useLedger>> & {
   groups: CategoryGroup[];
   subtransactions: Subtransaction[];
   shortcuts: TransferShortcut[];
+  schedules: ScheduledTransaction[];
 };
 
 /** Everything the add screen reads; null until loaded. Live-updating. */
@@ -18,9 +28,13 @@ export function useQuickAddData(): QuickAddData | null {
   const groups = useRows<CategoryGroup>('category_groups');
   const subtransactions = useRows<Subtransaction>('subtransactions');
   const shortcuts = useRows<TransferShortcut>('transfer_shortcuts');
+  const schedules = useRows<ScheduledTransaction>('scheduled_transactions');
   return useMemo(
-    () => (ledger && groups && subtransactions && shortcuts ? { ...ledger, groups, subtransactions, shortcuts } : null),
-    [ledger, groups, subtransactions, shortcuts],
+    () =>
+      ledger && groups && subtransactions && shortcuts && schedules
+        ? { ...ledger, groups, subtransactions, shortcuts, schedules }
+        : null,
+    [ledger, groups, subtransactions, shortcuts, schedules],
   );
 }
 
