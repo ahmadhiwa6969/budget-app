@@ -9,9 +9,17 @@ import { getLiveTarget, snapshotGeneration } from './liveTarget';
 import { buildSnapshot } from './snapshot';
 import { KEY_WIDGET_AMOUNTS } from './types';
 
-/** Builds the snapshot from the repository (same ledger and budget computation as Accounts and Plan) and hands it to the widgets. */
-export async function publishSnapshot(repo: Repository, budgetId: string, db: Db | null): Promise<void> {
-  const generation = snapshotGeneration();
+/**
+ * Builds the snapshot from the repository (same ledger and budget computation as Accounts and Plan)
+ * and hands it to the widgets. Nothing is written if the widgets were cleared since `generation`
+ * (default: now), so a caller that did other work first can pass the generation it started under.
+ */
+export async function publishSnapshot(
+  repo: Repository,
+  budgetId: string,
+  db: Db | null,
+  generation: number = snapshotGeneration(),
+): Promise<void> {
   const [accounts, categories, groups, transactions, subtransactions, assignments, amounts] = await Promise.all([
     repo.list<Account>('accounts'),
     repo.list<Category>('categories'),

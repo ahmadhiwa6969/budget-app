@@ -440,6 +440,87 @@ describe('auto-enter of due scheduled transactions', () => {
     await waitFor(async () => expect(await scheduled(out.repo!)).toHaveLength(1));
   });
 
+  describe('synced device, back in the foreground', () => {
+    /** Captures AppState listeners, and the 10 s resume bound (other timers run for real). */
+    function captureResume() {
+      const appState: ((s: string) => void)[] = [];
+      const bounds: (() => void)[] = [];
+      const spyApp = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {
+        appState.push(cb);
+        return { remove: () => appState.splice(appState.indexOf(cb), 1) } as any;
+      });
+      // A plain wrapper, not a jest mock: Testing Library treats a mocked setTimeout as fake timers.
+      const realSetTimeout = global.setTimeout;
+      global.setTimeout = ((fn: () => void, ms?: number, ...rest: any[]) => {
+        if (ms !== 10_000) return realSetTimeout(fn, ms, ...rest);
+        bounds.push(fn);
+        return realSetTimeout(() => {}, 1e9);
+      }) as any;
+      return {
+        foreground: () => act(async () => appState.forEach((cb) => cb('active'))),
+        expireBound: () => act(async () => bounds.splice(0).forEach((fn) => fn())),
+        restore: () => {
+          spyApp.mockRestore();
+          global.setTimeout = realSetTimeout;
+        },
+      };
+    }
+
+    /** Mounts synced, lets the first run end (Gym entered), then adds Rent due today from "another device". */
+    async function mountSyncedPastFirstRun() {
+      mockEngine.listeners.clear();
+      mockEngine.status = 'idle';
+      mockEngine.lastSyncedAt = null;
+      const out: Out = {};
+      const client = fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } });
+      await render(
+        <SessionProvider client={client as any} deviceDb={testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, withDueSchedule)}>
+          <DataProvider>
+            <Probe out={out} />
+          </DataProvider>
+        </SessionProvider>,
+      );
+      await screen.findByTestId('rta');
+      await act(async () => mockEngine.emit('syncing'));
+      await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+      await waitFor(async () => expect(await scheduled(out.repo!)).toHaveLength(1));
+      const [cash] = await out.repo!.list<Account>('accounts');
+      await act(async () => void (await dueSchedule(out.repo!, cash.id, 'Rent', today())));
+      return out as Required<Out>;
+    }
+
+    test('waits for the sync run the resume starts to end', async () => {
+      const c = captureResume();
+      try {
+        const out = await mountSyncedPastFirstRun();
+        await c.foreground();
+        await settle();
+        expect(await scheduled(out.repo)).toHaveLength(1); // not before the pull
+        await act(async () => mockEngine.emit('syncing'));
+        await settle();
+        expect(await scheduled(out.repo)).toHaveLength(1); // not while it runs
+        await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+        await waitFor(async () => expect((await scheduled(out.repo)).map((r) => r.name).sort()).toEqual(['Gym', 'Rent']));
+      } finally {
+        c.restore();
+      }
+    });
+
+    test('runs anyway when no sync run starts within the bound', async () => {
+      const c = captureResume();
+      try {
+        const out = await mountSyncedPastFirstRun();
+        await c.foreground();
+        await settle();
+        expect(await scheduled(out.repo)).toHaveLength(1);
+        await c.expireBound();
+        await waitFor(async () => expect((await scheduled(out.repo)).map((r) => r.name).sort()).toEqual(['Gym', 'Rent']));
+      } finally {
+        c.restore();
+      }
+    });
+  });
+
   test('foreground resume runs it again', async () => {
     const appState: ((s: string) => void)[] = [];
     const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {

@@ -15,7 +15,7 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
-import { autoEnterSafely, runAfterFirstSyncRun } from './schedules/autoEnter';
+import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
@@ -36,6 +36,8 @@ type RateServices = ReturnType<typeof createRateServices>;
 const RATE_REFRESH_MS = 3_600_000;
 /** Web only: how often an open, visible tab re-reads data other devices may have written. */
 const WEB_REFETCH_MS = 60_000;
+/** Synced device, back in the foreground: auto-enter runs anyway if no sync run starts within this. */
+const RESUME_SYNC_WAIT_MS = 10_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
@@ -80,6 +82,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   // device, the repo whose first sync run of this session has ended (set by the sync effect).
   const autoEnterServices = useRef<{ repo: Repository; services: Services } | null>(null);
   const firstSyncEnded = useRef<Repository | null>(null);
+  // Synced device: waits for the engine's next sync run to end (set by the sync effect).
+  const afterNextSync = useRef<{ repo: Repository; wait(fn: () => void): () => void } | null>(null);
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
@@ -103,6 +107,20 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     // device), and again on every return to the foreground. autoEnterSafely shares a run in flight.
     const autoEnter = () => {
       if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo)) void autoEnterSafely(loadedServices);
+    };
+    // Back in the foreground. A synced device first lets the sync run the resume starts pull what
+    // other devices did meanwhile (bounded, in case no run starts); before the session's first run
+    // has ended, that run's own callback does it.
+    let resumeWait: (() => void) | null = null;
+    const autoEnterOnResume = () => {
+      if (!syncOn) return autoEnter();
+      const waiter = afterNextSync.current;
+      if (firstSyncEnded.current !== repo || waiter?.repo !== repo) return;
+      resumeWait?.();
+      resumeWait = waiter.wait(() => {
+        resumeWait = null;
+        autoEnter();
+      });
     };
     const refreshRates = async () => {
       if (!seeded) {
@@ -130,7 +148,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     const appState = AppState.addEventListener('change', (s) => {
       if (s !== 'active') return;
       refresh();
-      autoEnter();
+      autoEnterOnResume();
       repo.refresh?.(); // web: pick up what other devices wrote while the tab was hidden
     });
     const hourly = setInterval(refresh, RATE_REFRESH_MS);
@@ -174,6 +192,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     );
     return () => {
       alive = false;
+      resumeWait?.();
       if (autoEnterServices.current?.repo === repo) autoEnterServices.current = null;
       unsub();
       appState?.remove();
@@ -222,6 +241,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       const loaded = autoEnterServices.current;
       if (loaded?.repo === repo) void autoEnterSafely(loaded.services);
     });
+    afterNextSync.current = { repo, wait: (fn) => runAfterNextSyncRun(engine, fn, RESUME_SYNC_WAIT_MS) };
     engine.start();
 
     // A budget found through budget_members is empty here until the first sync has pulled it:
@@ -246,6 +266,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       offLooks();
       offAutoEnter();
       if (firstSyncEnded.current === repo) firstSyncEnded.current = null;
+      if (afterNextSync.current?.repo === repo) afterNextSync.current = null;
       unbind();
       engine.stop();
       setSync(IDLE_SYNC);

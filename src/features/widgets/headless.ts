@@ -11,7 +11,7 @@ import { completeEntries, logSaveEvent, markStalled, takePending } from '../../p
 import { moneyLabel } from '../accounts/balances';
 import { autoEnterSafely } from '../schedules/autoEnter';
 import { processPending, type EntryResult, type WidgetEntry } from './entries';
-import { getLiveTarget, type WidgetTarget } from './liveTarget';
+import { getLiveTarget, snapshotGeneration, type WidgetTarget } from './liveTarget';
 import { publishSnapshot } from './publish';
 
 const KEY_BUDGET = 'budget.id'; // the session's setting for the signed-in budget
@@ -85,11 +85,13 @@ async function drainOnce(): Promise<FailedWidgetEntry[]> {
       await completeEntries(results);
       failed = await failures(target, entries, results);
     }
+    const generation = snapshotGeneration();
+    // App closed: enter what is due so the snapshot includes it. The mounted app enters due rows
+    // itself, after its sync has pulled other devices' changes (Decision 16).
+    if (!live) await autoEnterSafely(target.services);
     // Signed out / switched while this ran: the snapshot was cleared, do not bring it back.
     if (live && getLiveTarget() !== live) return failed;
-    // The task may run while the app is closed: enter what is due so the snapshot includes it.
-    await autoEnterSafely(target.services);
-    await publishSnapshot(target.repo, target.budgetId, target.db);
+    await publishSnapshot(target.repo, target.budgetId, target.db, generation);
     return failed;
   } finally {
     if (!live) await closeBootstrapped(target); // only the connection this run opened

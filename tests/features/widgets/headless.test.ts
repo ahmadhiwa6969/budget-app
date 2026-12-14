@@ -142,6 +142,40 @@ describe('runWidgetSave', () => {
     expect(mockSnapshots).toHaveLength(1);
   });
 
+  test('a live drain does not auto-enter (the mounted app does, after its sync)', async () => {
+    const repo = createMemoryRepository('b1');
+    const { services, acc, food } = await seed(repo);
+    await repo.upsert<ScheduledTransaction>('scheduled_transactions', {
+      accountId: acc.id, transferAccountId: null, categoryId: null, payeeId: null, name: 'Gym', amount: -7_000,
+      rule: { freq: 'week', every: 1 }, anchorDay: 1, startDate: today(), endDate: null,
+      maxCount: null, enteredCount: 0, nextDate: today(), remind: false,
+    } as any);
+    const autoEnterDue = jest.spyOn(services, 'autoEnterDue');
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: null });
+    mockQueue = [entry('b1', acc.id, food)];
+    await runWidgetSave();
+    expect(mockCompleted).toEqual([expect.objectContaining({ ok: true })]);
+    expect(autoEnterDue).not.toHaveBeenCalled();
+    expect((await repo.list<Transaction>('transactions')).filter((t) => t.name === 'Gym')).toHaveLength(0);
+    expect(mockSnapshots).toHaveLength(1);
+  });
+
+  test('widgets cleared while the bootstrapped run auto-enters: no snapshot is published', async () => {
+    const { bumpSnapshotGeneration } = require('../../../src/features/widgets/liveTarget');
+    const autoEnter = require('../../../src/features/schedules/autoEnter');
+    const driver = testDeviceDb({ 'budget.id': 'b1' }, async (db) => void (await seed(createSqliteRepository(db, 'b1'))));
+    const db = await driver.open();
+    mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
+    const spy = jest.spyOn(autoEnter, 'autoEnterSafely').mockImplementation(async () => bumpSnapshotGeneration()); // a sign-out lands mid-run
+    try {
+      await runWidgetSave();
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(mockSnapshots).toHaveLength(0);
+  });
+
   test('bootstrapTarget closes the db it opened when reading the budget or the rates throws', async () => {
     const closeAsync = jest.fn(async () => {});
     const notADb = { $client: { closeAsync } }; // getSetting throws on it
