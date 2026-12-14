@@ -22,7 +22,7 @@
     android:ellipsize="end"
     android:maxLines="2"
     android:textAppearance="?android:attr/textAppearanceListItemSmall"
-    android:textColor="#15171A" />
+    android:textColor="@color/budget_widget_ink" />
   <TextView
     android:id="@+id/picker_detail"
     android:layout_width="wrap_content"
@@ -30,7 +30,7 @@
     android:layout_marginStart="8dp"
     android:fontFeatureSettings="tnum"
     android:maxLines="1"
-    android:textColor="#5D6470"
+    android:textColor="@color/budget_widget_muted"
     android:textSize="14sp"
     android:visibility="gone" />
   <CheckedTextView

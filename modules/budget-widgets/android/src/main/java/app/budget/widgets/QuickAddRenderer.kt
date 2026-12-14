@@ -23,9 +23,6 @@ internal object QuickAddRenderer {
   const val QUEUED = "Queued — saves when Budget opens"
   const val STALLED = "Couldn't start saving — open Budget to finish"
 
-  private const val INK = 0xFF15171A.toInt()
-  private const val MUTED = 0xFF5D6470.toInt()
-  private const val WHITE = 0xFFFFFFFF.toInt()
 
   private val TABS = intArrayOf(R.id.qa_tab_0, R.id.qa_tab_1, R.id.qa_tab_2, R.id.qa_tab_3)
   private val CHIP_FRAMES = intArrayOf(R.id.qa_chipf_0, R.id.qa_chipf_1, R.id.qa_chipf_2, R.id.qa_chipf_3)
@@ -104,6 +101,10 @@ internal object QuickAddRenderer {
 
   fun full(context: Context, widgetId: Int, state: WidgetState, snap: Snapshot, options: Bundle?): RemoteViews {
     val v = RemoteViews(context.packageName, R.layout.widget_quick_add)
+    val ink = context.getColor(R.color.budget_widget_ink)
+    val muted = context.getColor(R.color.budget_widget_muted)
+    val onInk = context.getColor(R.color.budget_widget_on_ink)
+    val onAccent = context.getColor(R.color.budget_widget_on_accent)
     val compact = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) ?: 0).let { it in 1 until 250 }
     val narrow = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).let { it in 1 until 250 }
 
@@ -111,7 +112,7 @@ internal object QuickAddRenderer {
     Tab.entries.forEachIndexed { i, tab ->
       val on = tab == state.tab
       v.setInt(TABS[i], "setBackgroundResource", if (on) R.drawable.qa_tab_selected else 0)
-      v.setTextColor(TABS[i], if (on) WHITE else MUTED)
+      v.setTextColor(TABS[i], if (on) onInk else muted)
       v.setOnClickPendingIntent(TABS[i], action(context, widgetId, SLOT_TAB + i, QuickAddActionReceiver.ACTION_TAB, tab.name))
     }
 
@@ -130,7 +131,7 @@ internal object QuickAddRenderer {
         val picked = state.categoryId
         val shown = if (picked != null && picked !in ids) listOf(picked) + ids else ids
         shown.take(4).forEachIndexed { i, id ->
-          chips += Chip(name(id) ?: "", id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id), CategoryDot.color(snap.category(id)?.color))
+          chips += Chip(name(id) ?: "", id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id), CategoryDot.color(snap.category(id)?.color, muted))
         }
         more = true
         picks += accountChip to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
@@ -164,12 +165,12 @@ internal object QuickAddRenderer {
         v.setViewVisibility(DOTS[i], if (chip.dot == null) View.GONE else View.VISIBLE)
         // A selected chip is filled with the accent green, which is also a category colour
         // (Everyday, Goals): invert the dot to white there so it never disappears into the fill.
-        if (chip.dot != null) v.setInt(DOTS[i], "setColorFilter", if (chip.selected) WHITE else chip.dot)
+        if (chip.dot != null) v.setInt(DOTS[i], "setColorFilter", if (chip.selected) onAccent else chip.dot)
         // Room for the dot before the centred name.
         v.setViewPadding(id, if (chip.dot == null) dp(context, 6) else dp(context, 19), 0, dp(context, 6), 0)
         v.setTextViewText(id, chip.text)
         v.setInt(id, "setBackgroundResource", if (chip.selected) R.drawable.qa_chip_selected else R.drawable.qa_chip)
-        v.setTextColor(id, if (chip.selected) WHITE else INK)
+        v.setTextColor(id, if (chip.selected) onAccent else ink)
         v.setOnClickPendingIntent(id, chip.click)
       }
     }

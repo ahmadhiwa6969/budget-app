@@ -13,6 +13,6 @@
     android:layout_gravity="center"
     android:gravity="center"
     android:text="@string/budget_widget_open_app"
-    android:textColor="#15171A"
+    android:textColor="@color/budget_widget_ink"
     android:textSize="15sp" />
 </FrameLayout>

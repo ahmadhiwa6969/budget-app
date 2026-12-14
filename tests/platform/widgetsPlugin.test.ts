@@ -32,4 +32,11 @@ describe('budget-widgets config plugin', () => {
     const names = [...m.manifest.application[0].service, ...m.manifest.application[0].receiver].map((s: any) => s.$['android:name']);
     expect(new Set(names).size).toBe(names.length);
   });
+
+  test('widget dialogs use the day/night dialog style', () => {
+    const m = plugin.addComponents(manifest());
+    const activities = m.manifest.application[0].activity.map((a: any) => a.$);
+    expect(activities).toHaveLength(3);
+    for (const a of activities) expect(a['android:theme']).toBe('@style/BudgetWidgetDialog');
+  });
 });

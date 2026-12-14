@@ -60,7 +60,7 @@ function addComponents(m) {
   });
   // The launcher starts the configuration activity when a balance widget is placed.
   upsert(m, 'activity', {
-    $: { 'android:name': BALANCE_CONFIG, 'android:exported': 'true', 'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog' },
+    $: { 'android:name': BALANCE_CONFIG, 'android:exported': 'true', 'android:theme': '@style/BudgetWidgetDialog' },
     'intent-filter': [{ action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_CONFIGURE' } }] }],
   });
   upsert(m, 'activity', {
@@ -69,7 +69,7 @@ function addComponents(m) {
       'android:exported': 'false',
       'android:excludeFromRecents': 'true',
       'android:taskAffinity': '',
-      'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
+      'android:theme': '@style/BudgetWidgetDialog',
     },
   });
   // The balance widget's ▾ switcher (a dialog like the picker; never the app's task).
@@ -79,7 +79,7 @@ function addComponents(m) {
       'android:exported': 'false',
       'android:excludeFromRecents': 'true',
       'android:taskAffinity': '',
-      'android:theme': '@android:style/Theme.DeviceDefault.Light.Dialog',
+      'android:theme': '@style/BudgetWidgetDialog',
     },
   });
   return m;

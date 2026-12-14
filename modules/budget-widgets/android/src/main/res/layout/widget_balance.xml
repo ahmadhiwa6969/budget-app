@@ -40,7 +40,7 @@
           android:maxLines="1"
           android:maxWidth="140dp"
           android:text="@string/budget_widget_balance_label"
-          android:textColor="#15171A"
+          android:textColor="@color/budget_widget_ink"
           android:textSize="13sp" />
         <TextView
           android:id="@+id/bal_switch_arrow"
@@ -48,7 +48,7 @@
           android:layout_height="wrap_content"
           android:paddingStart="6dp"
           android:text="▼"
-          android:textColor="#15171A"
+          android:textColor="@color/budget_widget_ink"
           android:textSize="12sp" />
       </LinearLayout>
     </LinearLayout>
@@ -60,7 +60,7 @@
       android:fontFeatureSettings="tnum"
       android:maxLines="1"
       android:text="•••••"
-      android:textColor="#15171A"
+      android:textColor="@color/budget_widget_ink"
       android:textSize="20sp"
       android:textStyle="bold" />
     <TextView
@@ -69,7 +69,7 @@
       android:layout_height="wrap_content"
       android:ellipsize="end"
       android:maxLines="1"
-      android:textColor="#5D6470"
+      android:textColor="@color/budget_widget_muted"
       android:textSize="11sp"
       android:visibility="gone" />
   </LinearLayout>
@@ -80,6 +80,6 @@
     android:background="@drawable/bal_add"
     android:gravity="center"
     android:text="+"
-    android:textColor="#FFFFFF"
+    android:textColor="@color/budget_widget_on_accent"
     android:textSize="22sp" />
 </LinearLayout>

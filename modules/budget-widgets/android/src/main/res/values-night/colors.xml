@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours, Night palette. -->
+<resources>
+  <color name="budget_widget_surface">#1B1D20</color>
+  <color name="budget_widget_ink">#ECEDEF</color>
+  <color name="budget_widget_muted">#9BA2AC</color>
+  <color name="budget_widget_chip">#25282C</color>
+  <color name="budget_widget_line">#2B2E33</color>
+  <color name="budget_widget_accent">#3DB57A</color>
+  <color name="budget_widget_accent_pressed">#2F9A64</color>
+  <color name="budget_widget_on_accent">#111214</color>
+  <color name="budget_widget_on_ink">#1B1D20</color>
+  <color name="budget_widget_dot_base">#FFFFFF</color>
+</resources>

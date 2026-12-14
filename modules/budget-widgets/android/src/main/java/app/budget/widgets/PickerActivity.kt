@@ -24,6 +24,7 @@ import app.budget.widgets.core.Tab
  * groups first, then the picked group's categories (one Activity, swapping adapters).
  */
 class PickerActivity : Activity() {
+  private val muted by lazy { getColor(R.color.budget_widget_muted) }
   private class Option(val id: String?, val label: String, val link: String? = null)
 
   private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -115,8 +116,8 @@ class PickerActivity : Activity() {
     setTitle("Category")
     val rta = t.rta
     val rows = ArrayList<PickerRow>()
-    if (rta != null) rows += PickerRow(rta.name, dot = CategoryDot.color(rta.color), checked = t.rtaChecked)
-    t.groups.forEach { g -> rows += PickerRow(g.label, detail = g.count.toString(), dot = CategoryDot.color(g.color), checked = g.checked) }
+    if (rta != null) rows += PickerRow(rta.name, dot = CategoryDot.color(rta.color, muted), checked = t.rtaChecked)
+    t.groups.forEach { g -> rows += PickerRow(g.label, detail = g.count.toString(), dot = CategoryDot.color(g.color, muted), checked = g.checked) }
     list.adapter = PickerRowAdapter(this, rows)
     list.setOnItemClickListener { _, _, position, _ ->
       val i = if (rta != null) position - 1 else position
@@ -135,7 +136,7 @@ class PickerActivity : Activity() {
     val offset = if (back) 1 else 0
     val rows = ArrayList<PickerRow>()
     if (back) rows += PickerRow("‹ All groups", checkable = false)
-    categories.forEach { c -> rows += PickerRow(c.name, dot = CategoryDot.color(c.color), checked = c.id == selectedCategory) }
+    categories.forEach { c -> rows += PickerRow(c.name, dot = CategoryDot.color(c.color, muted), checked = c.id == selectedCategory) }
     list.adapter = PickerRowAdapter(this, rows)
     list.setOnItemClickListener { _, _, position, _ ->
       if (position < offset) showGroups() else categories.getOrNull(position - offset)?.let { pick(it.id) }

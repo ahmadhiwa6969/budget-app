@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours, Day palette. -->
+<resources>
+  <color name="budget_widget_surface">#FFFFFF</color>
+  <color name="budget_widget_ink">#15171A</color>
+  <color name="budget_widget_muted">#5D6470</color>
+  <color name="budget_widget_chip">#F0EEE8</color>
+  <color name="budget_widget_line">#ECEAE4</color>
+  <color name="budget_widget_accent">#1F7A4D</color>
+  <color name="budget_widget_accent_pressed">#18603C</color>
+  <color name="budget_widget_on_accent">#FFFFFF</color>
+  <color name="budget_widget_on_ink">#FFFFFF</color>
+  <color name="budget_widget_dot_base">#FFFFFF</color>
+</resources>
