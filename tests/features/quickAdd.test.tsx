@@ -907,6 +907,68 @@ describe('quick add: repeat', () => {
     expect(rows[0]).toMatchObject({ id, scheduleId: sch.id });
   });
 
+  test('a repeating USD entry with a typed rate saves today\'s row at that rate, linked to the schedule', async () => {
+    const { repo } = await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      await cash(s);
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    await type('1', '2', '.', '5', '0');
+    await fireEvent.press(screen.getByRole('button', { name: 'Rate, 1 USD = 1,500 IQD' }));
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1480');
+    await pickRepeat('Every month');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sch] = await schedules(repo);
+    expect(sch).toMatchObject({ amount: -1_250, enteredCount: 1, startDate: today() });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: -1_250, rateMilli: 1_480_000, amountIqd: -18_500, scheduleId: sch.id });
+    expect(rows[0].time).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  test('a repeating USD entry with no stored rate saves with the typed one', async () => {
+    const { repo } = await mount(async (s) => {
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    await type('5');
+    await fireEvent.press(screen.getByRole('button', { name: 'Rate, Set rate' }));
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1,310');
+    await pickRepeat('Every week');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sch] = await schedules(repo);
+    expect(sch).toMatchObject({ amount: -500, enteredCount: 1 });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: -500, rateMilli: 1_310_000, scheduleId: sch.id });
+  });
+
+  test('a failed schedule save keeps the row, says so, and a retry links it without adding it again', async () => {
+    const { services, repo } = await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    const create = jest.spyOn(services, 'createSchedule').mockRejectedValueOnce(new Error('boom'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await type('5');
+    await pickRepeat('Every week');
+    await fireEvent.press(save('Save expense'));
+    expect(await screen.findByText("Transaction saved, but the schedule couldn't be saved. Try again.")).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(await userTxs(repo)).toHaveLength(1);
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledTimes(2);
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].scheduleId).toBe((await schedules(repo))[0].id);
+    warn.mockRestore();
+  });
+
   test('editing a scheduled row shows Edit schedule, not Repeat', async () => {
     let scheduleId = '';
     await mount(async (s, repo) => {

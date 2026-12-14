@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { isInflowCategory, today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
@@ -54,6 +54,9 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const [explicit, setExplicit] = useState(!!edit);
   const [rateText, setRateText] = useState<string | null>(null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
+  // A new repeating foreign-currency entry: the row added first (at the typed rate), so a retry after a
+  // failed createSchedule links it instead of adding it again.
+  const firstRow = useRef<string | null>(null);
 
   const account = data.accounts.find((a) => a.id === accountId);
   const currency = account?.currency ?? 'IQD';
@@ -114,7 +117,30 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             remind: repeat.remind ?? defaultRemind(mode),
           }
         : null;
-      if (!edit && scheduleInput) {
+      if (!edit && scheduleInput && rate !== undefined) {
+        // A schedule has no rate: today's row is added at the rate shown, then becomes occurrence 0.
+        // Later occurrences use the rate stored when they are entered.
+        if (!firstRow.current) {
+          firstRow.current = (
+            await services.addTransaction({
+              accountId: account!.id,
+              date: common.date,
+              time: common.time,
+              amount,
+              payeeName: payee,
+              categoryId: category,
+              name,
+              rateMilli: rate,
+            })
+          ).id;
+        }
+        try {
+          await services.createSchedule({ ...scheduleInput, firstTransactionId: firstRow.current });
+        } catch (e) {
+          console.warn('Could not save the schedule:', e);
+          throw new Error("Transaction saved, but the schedule couldn't be saved. Try again.");
+        }
+      } else if (!edit && scheduleInput) {
         // The schedule enters this first occurrence (and any other due ones) itself.
         await services.createSchedule(scheduleInput);
       } else if (!edit) {
