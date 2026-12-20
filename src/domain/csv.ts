@@ -3,7 +3,11 @@ export function csvField(v: string): string {
   return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-export type CsvRecord = { line: number; fields: string[] };
+/**
+ * `unclosedQuote`: a quote opened in this record never closed before the end of the input. The
+ * record then holds its physical line read as unquoted text, and parsing resumed on the next line.
+ */
+export type CsvRecord = { line: number; fields: string[]; unclosedQuote?: true };
 type Separator = ',' | ';' | '\t';
 
 /**
@@ -33,7 +37,8 @@ export function detectSeparator(text: string): { sep: Separator; skipFirstLine: 
 /**
  * RFC 4180 records. Quoted fields may hold separators, doubled quotes and line breaks (a CRLF
  * inside quotes becomes LF). `line` is the 1-based physical line a record starts on; empty lines
- * are skipped. A leading BOM is ignored.
+ * are skipped. A leading BOM is ignored. A quote still open at the end of the input never swallows
+ * the rest of the file: that record is flagged `unclosedQuote` and the next line parses normally.
  */
 export function parseCsv(text: string, sep: string, skipFirstLine = false): CsvRecord[] {
   const records: CsvRecord[] = [];
@@ -53,12 +58,25 @@ export function parseCsv(text: string, sep: string, skipFirstLine = false): CsvR
     const fields: string[] = [];
     let field = '';
     let atEnd = false;
+    let unclosed = false;
     while (!atEnd) {
       if (text[i] === '"' && field === '') {
         // Quoted field; anything between the closing quote and the next separator is kept as is.
+        const quoteAt = i;
+        const quoteLine = line;
         i++;
         for (;;) {
-          if (i >= text.length) break;
+          if (i >= text.length) {
+            // Never closed: go back and read the quote's line as unquoted text, then resume after it.
+            i = quoteAt;
+            line = quoteLine;
+            let rest = '';
+            while (i < text.length && text[i] !== '\n' && text[i] !== '\r') rest += text[i++];
+            fields.push(...rest.split(sep));
+            if (i < text.length) newline();
+            unclosed = true;
+            break;
+          }
           const ch = text[i];
           if (ch === '"') {
             if (text[i + 1] === '"') {
@@ -77,6 +95,7 @@ export function parseCsv(text: string, sep: string, skipFirstLine = false): CsvR
           field += ch;
           i++;
         }
+        if (unclosed) break;
       }
       while (i < text.length && text[i] !== sep && text[i] !== '\n' && text[i] !== '\r') field += text[i++];
       fields.push(field);
@@ -88,7 +107,8 @@ export function parseCsv(text: string, sep: string, skipFirstLine = false): CsvR
         atEnd = true;
       }
     }
-    if (!(fields.length === 1 && fields[0] === '')) records.push({ line: startLine, fields });
+    if (unclosed) records.push({ line: startLine, fields, unclosedQuote: true });
+    else if (!(fields.length === 1 && fields[0] === '')) records.push({ line: startLine, fields });
   }
   return records;
 }

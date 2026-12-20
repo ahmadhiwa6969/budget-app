@@ -1,12 +1,13 @@
 import fs from 'fs';
 import { parseMlAmount, parseMoneyLover, pairTransfers } from '../../src/domain/moneyLover';
-import { decodeText } from '../../src/domain/textDecode';
+import { decodeBytes, decodeText } from '../../src/domain/textDecode';
 
 const read = (n: string) => decodeText(new Uint8Array(fs.readFileSync(`tests/fixtures/moneylover/${n}`)));
 test('decodeText: UTF-8 BOM stripped, UTF-16LE BOM, invalid bytes', () => {
   expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0x61]))).toBe('a');
   expect(decodeText(new Uint8Array(Buffer.from('\uFEFFغداء', 'utf16le')))).toBe('غداء');
-  expect(decodeText(new Uint8Array([0x61, 0xff, 0x62]))).toBe('a\uFFFDb');
+  // Fix round 1 (I3): without a BOM, invalid UTF-8 now reads as Windows-1256, so the U+FFFD case needs the UTF-8 BOM.
+  expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0xff, 0x62]))).toBe('a\uFFFDb');
 });
 test('semicolon-dmy: rows, bad rows, wallets, dates, ids', () => {
   const f = parseMoneyLover(read('semicolon-dmy.csv'));
@@ -100,8 +101,40 @@ test('edge rows: zero amount, unknown currency, blank currency takes the wallet,
   expect(f.categories).toEqual([{ name: 'A', rows: 2, incomeOnly: false }, { name: 'Gift', rows: 1, incomeOnly: true }]);
 });
 test('decodeText: truncated and overlong UTF-8, UTF-16BE', () => {
-  expect(decodeText(new Uint8Array([0xe2, 0x82, 0x61]))).toBe('\uFFFDa');
-  expect(decodeText(new Uint8Array([0xc0, 0xaf]))).toBe('\uFFFD\uFFFD');
+  expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0xe2, 0x82, 0x61]))).toBe('\uFFFDa');
+  expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0xc0, 0xaf]))).toBe('\uFFFD\uFFFD');
   expect(decodeText(new Uint8Array([0xf0, 0x9f, 0x98, 0x80]))).toBe('😀');
   expect(decodeText(new Uint8Array([0xfe, 0xff, 0x00, 0x61, 0x06, 0x27]))).toBe('aا');
+});
+
+test('decodeBytes: Windows-1256 when there is no BOM and the bytes are not valid UTF-8', () => {
+  // "Wallet,Amount\nنقد,-1\nبنك,-2\n" as Excel on Arabic Windows saves it: نقد = E4 DE CF, بنك = C8 E4 DF.
+  const bytes = new Uint8Array([
+    ...Buffer.from('Wallet,Date,Amount\n', 'ascii'), 0xe4, 0xde, 0xcf, ...Buffer.from(',05/12/2026,-1\n', 'ascii'),
+    0xc8, 0xe4, 0xdf, ...Buffer.from(',05/12/2026,-2\n', 'ascii'),
+  ]);
+  const d = decodeBytes(bytes);
+  expect(d).toEqual({ text: 'Wallet,Date,Amount\nنقد,05/12/2026,-1\nبنك,05/12/2026,-2\n', encoding: 'windows-1256' });
+  const f = parseMoneyLover(d.text, d.encoding);
+  expect(f.encoding).toBe('windows-1256');
+  expect(f.wallets.map((w) => w.name)).toEqual(['نقد', 'بنك']);
+});
+test('decodeBytes: valid UTF-8 is never read as Windows-1256', () => {
+  expect(decodeBytes(new Uint8Array(Buffer.from('نقد,ok', 'utf8')))).toEqual({ text: 'نقد,ok', encoding: 'utf-8' });
+  expect(decodeBytes(new Uint8Array(Buffer.from('plain', 'ascii')))).toEqual({ text: 'plain', encoding: 'utf-8' });
+  expect(decodeBytes(new Uint8Array(Buffer.from('\uFEFFa', 'utf16le'))).encoding).toBe('utf-16le');
+  expect(parseMoneyLover('Date,Amount\n05/06/2026,-1\n').encoding).toBe('utf-8');
+});
+test('an unclosed quote is a bad row and the rest of the file still parses', () => {
+  const f = parseMoneyLover('Date,Amount,Note\n05/12/2026,-1,"oops\n06/12/2026,-2,ok\n07/12/2026,-3,ok\n');
+  expect(f.bad).toEqual([{ line: 2, reason: 'unclosed quote' }]);
+  expect(f.rows.map((r) => [r.line, r.amount, r.note])).toEqual([[3, -2, 'ok'], [4, -3, 'ok']]);
+});
+test('more columns than the header is a bad row; trailing empty extra fields are fine', () => {
+  const f = parseMoneyLover('Date,Amount,Note\n05/12/2026,-1,000,x\n06/12/2026,-2,ok,,\n');
+  expect(f.bad).toEqual([{ line: 2, reason: 'more columns than the header (4 vs 3)' }]);
+  expect(f.rows.map((r) => [r.line, r.amount])).toEqual([[3, -2]]);
+  const semi = parseMoneyLover('Date;Amount\n05/12/2026;-1;;;\n');
+  expect(semi.bad).toEqual([]);
+  expect(semi.rows).toHaveLength(1);
 });

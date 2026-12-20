@@ -12,3 +12,9 @@ test('detectSeparator', () => {
   expect(detectSeparator('sep=;\nDate,Amount;x\n')).toEqual({ sep: ';', skipFirstLine: true });
   expect(detectSeparator('Date;Amount,x\n')).toEqual({ sep: ';', skipFirstLine: false }); // tie prefers ';'
 });
+test('parseCsv: an unclosed quote flags its record, reads its line unquoted and resumes on the next line', () => {
+  expect(parseCsv('a,b\n1,"x,y\n2,z\n', ',')).toEqual([
+    { line: 1, fields: ['a', 'b'] }, { line: 2, fields: ['1', '"x', 'y'], unclosedQuote: true }, { line: 3, fields: ['2', 'z'] },
+  ]);
+  expect(parseCsv('"a', ',')).toEqual([{ line: 1, fields: ['"a'], unclosedQuote: true }]);
+});

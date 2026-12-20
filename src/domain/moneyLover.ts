@@ -3,9 +3,10 @@
  * officially, so delimiter, header names, date order and number format are all detected.
  * Bad rows are collected with a reason, never fatal; only a file without Date or Amount is refused.
  */
-import { detectSeparator, parseCsv } from './csv';
+import { detectSeparator, parseCsv, type CsvRecord } from './csv';
 import { CURRENCIES, type CurrencyCode } from './currency';
 import { normaliseText } from './search';
+import type { TextEncodingName } from './textDecode';
 import { uuidv5 } from './uuid5';
 
 export const IMPORT_NAMESPACE = '9b2f7c4e-1d3a-4e8b-a6f0-5c7d2e9b1a43';
@@ -27,6 +28,8 @@ export type MlWallet = { name: string; currency: CurrencyCode; rows: number; net
 /** Transfer candidates are left out. */
 export type MlCategory = { name: string; rows: number; incomeOnly: boolean };
 export type MlFile = {
+  /** How the bytes were read (from `decodeBytes`), so the preview can say "Read as Arabic (Windows) text". */
+  encoding: TextEncodingName;
   separator: ',' | ';' | '\t';
   dateOrder: 'dmy' | 'mdy';
   rows: MlRow[];
@@ -260,24 +263,41 @@ type Draft = {
   amount?: number;
 };
 
-export function parseMoneyLover(text: string): MlFile {
+/** `encoding` is what `decodeBytes` reported for the file; it is passed through to the result. */
+export function parseMoneyLover(text: string, encoding: TextEncodingName = 'utf-8'): MlFile {
   const { sep, skipFirstLine } = detectSeparator(text);
   const records = parseCsv(text, sep, skipFirstLine).filter((r) => r.fields.some((f) => f.trim() !== ''));
   if (records.length === 0) throw new MlFormatError(NO_COLUMNS);
   const cols = mapHeader(records[0].fields);
   if (cols.date === undefined || cols.amount === undefined) throw new MlFormatError(NO_COLUMNS);
+  const headerCount = records[0].fields.length;
   const data = records.slice(1);
   const cell = (fields: string[], col: Column) => {
     const i = cols[col];
     return i === undefined ? '' : (fields[i] ?? '').trim();
   };
 
-  const dateOrder = decideDateOrder(data.map((r) => cell(r.fields, 'date')));
+  // A record that broke the CSV structure is a bad row, and its cells are not trusted for anything.
+  const structural = (r: CsvRecord): string | null => {
+    if (r.unclosedQuote) return 'unclosed quote';
+    // Extra non-empty fields mean the columns shifted (e.g. an unquoted `-1,000` in a comma file).
+    // Trailing empty fields (Excel's `;;;`) are fine.
+    let used = r.fields.length;
+    while (used > headerCount && r.fields[used - 1].trim() === '') used--;
+    return used > headerCount ? `more columns than the header (${used} vs ${headerCount})` : null;
+  };
+  const dateOrder = decideDateOrder(data.filter((r) => !structural(r)).map((r) => cell(r.fields, 'date')));
   const bad: MlBadRow[] = [];
 
   // Pass 1: dates and currency codes; amounts for rows that name their currency.
   const drafts: Draft[] = [];
-  for (const { line, fields } of data) {
+  for (const record of data) {
+    const { line, fields } = record;
+    const problem = structural(record);
+    if (problem) {
+      bad.push({ line, reason: problem });
+      continue;
+    }
     const rawDate = cell(fields, 'date');
     const date = parseMlDate(rawDate, dateOrder);
     if (!date) {
@@ -390,6 +410,7 @@ export function parseMoneyLover(text: string): MlFile {
   }
 
   return {
+    encoding,
     separator: sep,
     dateOrder,
     rows,
