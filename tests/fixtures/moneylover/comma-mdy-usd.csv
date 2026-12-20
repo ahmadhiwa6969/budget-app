@@ -1,0 +1,8 @@
+Date,Category,Amount,Currency,Note,Account,Display Name
+12/25/2026,Gifts,"-1,250.50",USD,"Gift, wrapped",Dollars,Ali
+12/01/2026,Gifts,-10,USD,,Dollars,
+12/02/2026,Gifts,-5,USD,"line one
+line two",Dollars,
+12/03/2026,Gifts,-3,IQD,,Dollars,
+12/04/2026,Gifts,"1.234,5",USD,,Dollars,
+12/05/2026,Gifts,-1.2345,USD,,Dollars,
