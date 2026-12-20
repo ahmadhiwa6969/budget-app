@@ -11,6 +11,7 @@ import { SearchScreen } from '../../src/features/search/SearchScreen';
 import { SEARCH_FILTERS_KEY, sanitizeFilters } from '../../src/features/search/useSearchFilters';
 import { SessionProvider } from '../../src/features/session';
 import { type TipStore, useTipStore } from '../../src/ui/components';
+import { shareFile } from '../../src/platform/export';
 import { testDeviceDb } from '../support/sessionFakes';
 
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
@@ -23,6 +24,8 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, back: mockBack, navigate: jest.fn(), replace: jest.fn() }),
   useLocalSearchParams: () => mockParams,
 }));
+
+jest.mock('../../src/platform/export', () => ({ ...jest.requireActual('../../src/platform/export'), shareFile: jest.fn() }));
 
 const LABEL = 'Search payee, memo, category, account or amount';
 
@@ -107,6 +110,21 @@ describe('search screen', () => {
       jest.advanceTimersByTime(150);
     });
     expect(screen.getByText('No transactions match.')).toBeTruthy();
+  });
+
+  test('Export these results shares the visible rows', async () => {
+    await mount();
+    jest.useFakeTimers();
+    await fireEvent.changeText(screen.getByLabelText(LABEL), 'rent');
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+    });
+    jest.useRealTimers();
+    await fireEvent.press(screen.getByRole('button', { name: 'Export these results' }));
+    await waitFor(() => expect(shareFile).toHaveBeenCalledTimes(1));
+    expect(shareFile).toHaveBeenCalledWith(`search-${today()}.csv`, expect.stringContaining('Rent,December,-400000'), 'text/csv');
+    const csv = (shareFile as jest.Mock).mock.calls[0][1] as string;
+    expect(csv.replace('\uFEFF', '').split('\r\n').filter(Boolean)).toHaveLength(2);
   });
 
   test('tapping a row opens the edit flow', async () => {

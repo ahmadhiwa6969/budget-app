@@ -196,12 +196,12 @@ describe('export screen', () => {
     expect(mime).toBe('application/json');
     expect(JSON.parse(content).version).toBe(1);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Export transactions (CSV)' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Export all transactions as CSV' }));
     await waitFor(() => expect(shareFile).toHaveBeenCalledTimes(2));
     const [csvName, csv, csvMime] = (shareFile as jest.Mock).mock.calls[1];
     expect(csvName).toMatch(/^transactions-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(csvMime).toBe('text/csv');
-    expect(csv.split('\n')[0]).toBe('date,account,payee,name,category,amount,currency,amount_iqd,rate,cleared');
+    expect(csv.split('\r\n')[0]).toBe('\uFEFFDate,Account,Payee,Category group,Category,Memo,Amount,Currency,Amount IQD,Transfer account,Approved');
   });
 
   test('a failing share shows the error', async () => {

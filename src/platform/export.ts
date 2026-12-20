@@ -1,10 +1,13 @@
 import { Platform } from "react-native";
 import type { Repository, TableName } from "../data/repository";
+import { categoryName } from "../domain/budget";
 import { CURRENCIES } from "../domain/currency";
+import { csvField } from "../domain/csv";
 import type {
   Account,
   Budget,
   Category,
+  CategoryGroup,
   Payee,
   Subtransaction,
   Transaction,
@@ -40,12 +43,9 @@ export async function exportJson(
 }
 
 export const CSV_HEADER =
-  "date,account,payee,name,category,amount,currency,amount_iqd,rate,cleared";
+  "Date,Account,Payee,Category group,Category,Memo,Amount,Currency,Amount IQD,Transfer account,Approved";
 
-/** RFC 4180: quote fields containing a comma, quote or line break; double inner quotes. */
-export function csvField(v: string): string {
-  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-}
+export { csvField };
 
 /** Minor units as a plain major-unit decimal with an ASCII sign (machine-readable). */
 export function plainAmount(minor: number, decimals: number): string {
@@ -64,82 +64,101 @@ export function plainRate(rateMilli: number): string {
   return frac ? `${whole}.${frac}` : String(whole);
 }
 
-/** One line per non-deleted transaction (revaluations skipped); splits expand into one line per part. */
-export async function exportTransactionsCsv(repo: Repository): Promise<string> {
-  const [accounts, categories, payees, txs, subs] = await Promise.all([
-    repo.list<Account>("accounts"),
-    repo.list<Category>("categories"),
-    repo.list<Payee>("payees"),
-    repo.list<Transaction>("transactions"),
-    repo.list<Subtransaction>("subtransactions"),
-  ]);
-  const account = new Map(accounts.map((a) => [a.id, a]));
-  const category = new Map(categories.map((c) => [c.id, c.name]));
-  const payee = new Map(payees.map((p) => [p.id, p.name]));
-  const accountName = (id: string | null) =>
-    id ? (account.get(id)?.name ?? "") : "";
+export type CsvLookup = {
+  accounts: Account[];
+  categories: Category[];
+  groups: CategoryGroup[];
+  payees: Payee[];
+  subtransactions: Subtransaction[];
+};
+export type CsvItem = { tx: Transaction; parts?: Subtransaction[] | null };
 
-  const sorted = txs
-    .filter((t) => t.kind !== "revaluation")
-    .sort(
-      (a, b) =>
-        a.date.localeCompare(b.date) ||
-        (a.time ?? "").localeCompare(b.time ?? "") ||
-        a.id.localeCompare(b.id),
-    );
+/**
+ * BOM, header and one CRLF-ended row per transaction. A split writes one row per part: the given
+ * `parts`, else all its live subtransactions.
+ */
+export function transactionsCsv(items: CsvItem[], lookup: CsvLookup): string {
+  const account = new Map(lookup.accounts.map((a) => [a.id, a]));
+  const category = new Map(lookup.categories.map((c) => [c.id, c]));
+  const group = new Map(lookup.groups.map((g) => [g.id, g.name]));
+  const payee = new Map(lookup.payees.map((p) => [p.id, p.name]));
+  const subsOf = new Map<string, Subtransaction[]>();
+  for (const s of lookup.subtransactions) {
+    if (s.deleted) continue;
+    const list = subsOf.get(s.transactionId);
+    if (list) list.push(s);
+    else subsOf.set(s.transactionId, [s]);
+  }
 
   const lines = [CSV_HEADER];
-  for (const t of sorted) {
+  for (const { tx: t, parts } of items) {
     const acc = account.get(t.accountId);
     const currency = acc?.currency ?? "IQD";
     const decimals = CURRENCIES[currency].decimals;
-    const line = (
-      categoryText: string,
-      name: string | null,
+    const row = (
+      categoryId: string | null,
+      memo: string | null,
       amount: number,
       amountIqd: number,
-    ) =>
+    ) => {
+      const cat = categoryId ? category.get(categoryId) : undefined;
       lines.push(
         [
           t.date,
           acc?.name ?? "",
           t.payeeId ? (payee.get(t.payeeId) ?? "") : "",
-          name ?? "",
-          categoryText,
+          cat && cat.systemKey !== "rta" ? (group.get(cat.groupId) ?? "") : "",
+          cat ? categoryName(cat) : "",
+          memo ?? "",
           plainAmount(amount, decimals),
           currency,
           String(amountIqd),
-          plainRate(t.rateMilli),
-          t.cleared,
+          t.kind === "transfer" && t.transferAccountId
+            ? (account.get(t.transferAccountId)?.name ?? "")
+            : "",
+          t.approved ? "yes" : "no",
         ]
           .map(csvField)
           .join(","),
       );
+    };
     if (t.kind === "split") {
-      for (const s of subs.filter((x) => x.transactionId === t.id))
-        line(
-          category.get(s.categoryId) ?? "",
-          s.name ?? t.name,
-          s.amount,
-          s.amountIqd,
-        );
-    } else if (t.kind === "transfer") {
-      line(
-        `Transfer: ${accountName(t.transferAccountId)}`,
-        t.name,
-        t.amount,
-        t.amountIqd,
-      );
+      for (const s of parts ?? subsOf.get(t.id) ?? [])
+        row(s.categoryId, s.name ?? t.name, s.amount, s.amountIqd);
     } else {
-      line(
-        t.categoryId ? (category.get(t.categoryId) ?? "") : "",
-        t.name,
-        t.amount,
-        t.amountIqd,
-      );
+      row(t.categoryId, t.name, t.amount, t.amountIqd);
     }
   }
-  return lines.join("\n") + "\n";
+  return "\uFEFF" + lines.join("\r\n") + "\r\n";
+}
+
+/** Every live non-revaluation transaction, oldest first (both transfer legs; splits expanded). */
+export async function exportTransactionsCsv(repo: Repository): Promise<string> {
+  const [accounts, categories, groups, payees, txs, subtransactions] =
+    await Promise.all([
+      repo.list<Account>("accounts"),
+      repo.list<Category>("categories"),
+      repo.list<CategoryGroup>("category_groups"),
+      repo.list<Payee>("payees"),
+      repo.list<Transaction>("transactions"),
+      repo.list<Subtransaction>("subtransactions"),
+    ]);
+  const items = txs
+    .filter((t) => t.kind !== "revaluation" && !t.deleted)
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        (a.time ?? "").localeCompare(b.time ?? "") ||
+        a.id.localeCompare(b.id),
+    )
+    .map((tx) => ({ tx }));
+  return transactionsCsv(items, {
+    accounts,
+    categories,
+    groups,
+    payees,
+    subtransactions,
+  });
 }
 
 export const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -148,6 +167,8 @@ export function fileDate(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 }
 export const jsonFileName = (now?: Date) => `budget-${fileDate(now)}.json`;
+export const searchCsvFileName = (now?: Date) =>
+  `search-${fileDate(now)}.csv`;
 export const csvFileName = (now?: Date) => `transactions-${fileDate(now)}.csv`;
 
 /** Android: write to the cache dir and open the share sheet. Web: download through an anchor. */

@@ -3,9 +3,10 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
-import type { Account, Category, Transaction } from '../../src/domain/types';
+import type { Account, Category, CategoryGroup, Payee, Subtransaction, Transaction } from '../../src/domain/types';
 import { Platform } from 'react-native';
-import { csvField, CSV_HEADER, csvFileName, EXPORT_TABLES, exportJson, exportTransactionsCsv, jsonFileName, plainAmount, shareFile } from '../../src/platform/export';
+import { csvField } from '../../src/domain/csv';
+import { CSV_HEADER, searchCsvFileName, transactionsCsv, csvFileName, EXPORT_TABLES, exportJson, exportTransactionsCsv, jsonFileName, plainAmount, shareFile } from '../../src/platform/export';
 
 const RATES = { IQD: 1000, USD: 1_310_000 } as Record<string, number>;
 async function setup() {
@@ -63,45 +64,81 @@ describe('exportJson', () => {
 });
 
 describe('exportTransactionsCsv', () => {
-  test('header, quoting, negative IQD and 2-decimal USD with rate', async () => {
+  async function fixture() {
     const { repo, svc, cat } = await setup();
     const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
     const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
-    await svc.addTransaction({ accountId: cash.id, date: '2026-12-03', amount: -5000, categoryId: await cat('Groceries'), payeeName: 'Al, "Best" Shop', name: 'milk' });
-    await svc.addTransaction({ accountId: usd.id, date: '2026-12-02', amount: -1250, categoryId: await cat('Fuel') });
-    const lines = (await exportTransactionsCsv(repo)).split('\n');
-    expect(lines[0]).toBe(CSV_HEADER);
-    expect(lines.at(-1)).toBe('');
-    expect(lines).toContain('2026-12-02,Dollars,,,Fuel,-12.50,USD,-16375,1310,uncleared');
-    expect(lines).toContain('2026-12-03,Cash,"Al, ""Best"" Shop",milk,Groceries,-5000,IQD,-5000,1,uncleared');
-    expect(lines.indexOf('2026-12-02,Dollars,,,Fuel,-12.50,USD,-16375,1310,uncleared')).toBeLessThan(
-      lines.findIndex((l) => l.startsWith('2026-12-03')),
-    );
+    const fib = await svc.createAccount({ name: 'FIB', type: 'card', currency: 'IQD', startingBalance: 0 });
+    return { repo, svc, cat, cash, usd, fib };
+  }
+  const linesOf = (csv: string) => csv.replace('\uFEFF', '').split('\r\n');
+
+  test('csv starts with a BOM and the exact header, CRLF throughout', async () => {
+    const { repo } = await setup();
+    const csv = await exportTransactionsCsv(repo);
+    expect(csv.startsWith('\uFEFFDate,Account,Payee,Category group,Category,Memo,Amount,Currency,Amount IQD,Transfer account,Approved\r\n')).toBe(true);
+    expect(csv.endsWith('\r\n')).toBe(true);
+    expect(csv.replace(/\r\n/g, '')).not.toMatch(/\n/);
   });
 
-  test('splits expand per sub; transfers get a label; deleted and revaluation rows are skipped', async () => {
-    const { repo, svc, cat } = await setup();
-    const cash = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
-    const usd = await svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+  test('expense, USD, income and quoting lines', async () => {
+    const { repo, svc, cat, cash, usd } = await fixture();
+    await svc.addTransaction({ accountId: cash.id, date: '2026-12-01', amount: -5000, categoryId: await cat('Groceries'), payeeName: 'Shop' });
+    await svc.addTransaction({ accountId: usd.id, date: '2026-12-02', amount: -1250, categoryId: await cat('Fuel'), name: 'غداء, مع علي', approved: false });
+    await svc.addTransaction({ accountId: cash.id, date: '2026-12-03', amount: 1_000_000, name: 'Salary', categoryId: (await repo.list<Category>('categories')).find((c) => c.systemKey === 'rta')!.id });
+    const lines = linesOf(await exportTransactionsCsv(repo));
+    expect(lines).toContain('2026-12-01,Cash,Shop,Everyday,Groceries,,-5000,IQD,-5000,,yes');
+    expect(lines).toContain('2026-12-02,Dollars,,Everyday,Fuel,"غداء, مع علي",-12.50,USD,-16375,,no');
+    expect(lines).toContain('2026-12-03,Cash,,,Ready to Assign,Salary,1000000,IQD,1000000,,yes');
+    expect(lines.at(-1)).toBe('');
+  });
+
+  test('export-all writes both transfer legs', async () => {
+    const { repo, svc, cash, fib } = await fixture();
+    await svc.addTransfer({ fromAccountId: cash.id, toAccountId: fib.id, amount: 50_000, date: '2026-12-04' });
+    const lines = linesOf(await exportTransactionsCsv(repo));
+    expect(lines).toContain('2026-12-04,Cash,,,,,-50000,IQD,-50000,FIB,yes');
+    expect(lines).toContain('2026-12-04,FIB,,,,,50000,IQD,50000,Cash,yes');
+  });
+
+  test('splits expand to parts; part memo else parent memo; deleted and revaluation rows are skipped', async () => {
+    const { repo, svc, cat, cash } = await fixture();
     await svc.addTransaction({
-      accountId: cash.id, date: '2026-12-04', amount: -9000, name: 'big shop',
-      splits: [{ categoryId: await cat('Groceries'), amount: -6000, name: 'food' }, { categoryId: await cat('Fuel'), amount: -3000 }],
+      accountId: cash.id, date: '2026-12-05', amount: -30_000, name: 'market',
+      splits: [{ categoryId: await cat('Groceries'), amount: -20_000, name: 'veg' }, { categoryId: await cat('Fuel'), amount: -10_000 }],
     });
-    await svc.addTransfer({ fromAccountId: cash.id, toAccountId: usd.id, amount: 131000, receivedAmount: 10000, date: '2026-12-05' });
     const gone = await svc.addTransaction({ accountId: cash.id, date: '2026-12-06', amount: -1, categoryId: await cat('Fuel') });
     await svc.deleteTransaction(gone.id);
     await repo.upsert<Transaction>('transactions', {
       ...((await repo.list<Transaction>('transactions'))[0] as any), id: undefined, kind: 'revaluation', date: '2026-12-07', name: 'reval',
     });
     const csv = await exportTransactionsCsv(repo);
-    expect(csv).toContain('2026-12-04,Cash,,food,Groceries,-6000,IQD,-6000,1,uncleared');
-    expect(csv).toContain('2026-12-04,Cash,,big shop,Fuel,-3000,IQD,-3000,1,uncleared');
-    expect(csv).toContain('2026-12-05,Cash,,,Transfer: Dollars,-131000,IQD,-131000,1,uncleared');
-    expect(csv).toContain('2026-12-05,Dollars,,,Transfer: Cash,100.00,USD,131000,1310,uncleared');
+    const lines = linesOf(csv);
+    expect(lines).toContain('2026-12-05,Cash,,Everyday,Groceries,veg,-20000,IQD,-20000,,yes');
+    expect(lines).toContain('2026-12-05,Cash,,Everyday,Fuel,market,-10000,IQD,-10000,,yes');
     expect(csv).not.toContain('2026-12-06');
     expect(csv).not.toContain('2026-12-07');
     expect(csv).not.toContain('−');
-    expect((await repo.list<Account>('accounts')).length).toBe(2);
+  });
+
+  test('transactionsCsv with parts writes only those parts', async () => {
+    const { repo, svc, cat, cash } = await fixture();
+    await svc.addTransaction({
+      accountId: cash.id, date: '2026-12-05', amount: -30_000, name: 'market',
+      splits: [{ categoryId: await cat('Groceries'), amount: -20_000, name: 'veg' }, { categoryId: await cat('Fuel'), amount: -10_000 }],
+    });
+    const [accounts, categories, groups, payees, txs, subtransactions] = await Promise.all([
+      repo.list<Account>('accounts'), repo.list<Category>('categories'), repo.list<CategoryGroup>('category_groups'),
+      repo.list<Payee>('payees'), repo.list<Transaction>('transactions'), repo.list<Subtransaction>('subtransactions'),
+    ]);
+    const split = txs.find((t) => t.kind === 'split')!;
+    const fuelPart = subtransactions.find((s) => s.categoryId === categories.find((c) => c.name === 'Fuel')!.id)!;
+    const lines = linesOf(transactionsCsv([{ tx: split, parts: [fuelPart] }], { accounts, categories, groups, payees, subtransactions }));
+    expect(lines).toEqual([CSV_HEADER, '2026-12-05,Cash,,Everyday,Fuel,market,-10000,IQD,-10000,,yes', '']);
+  });
+
+  test('file names', () => {
+    expect(searchCsvFileName(new Date(2026, 11, 20))).toBe('search-2026-12-20.csv');
   });
 });
 

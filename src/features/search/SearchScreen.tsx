@@ -5,12 +5,15 @@ import { today as todayIso } from '../../data/serviceUtils';
 import { formatMoney } from '../../domain/money';
 import { buildSearchIndex, searchTransactions, type SearchFilters } from '../../domain/search';
 import type { CategoryGroup, Subtransaction } from '../../domain/types';
+import { searchCsvFileName, shareFile, transactionsCsv } from '../../platform/export';
+import { Button } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { registerItems, type RegisterItem } from '../accounts/balances';
 import { editHref, useToggleCleared } from '../accounts/registerActions';
 import { RegisterRow } from '../accounts/RegisterRow';
 import { useLedger } from '../accounts/useLedger';
 import { ScreenHeader } from '../categories/ScreenHeader';
+import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
 import { dateLabel } from '../transactions/format';
 import { FilterBar } from './FilterBar';
@@ -98,6 +101,19 @@ export function SearchScreen() {
     return out;
   }, [result, ledger]);
 
+  const { run, busy, error } = useAction();
+  const exportResults = () => {
+    if (!result || !ledger || !subtransactions || !groups) return;
+    const lookup = {
+      accounts: ledger.accounts,
+      categories: ledger.categories,
+      groups,
+      payees: ledger.payees,
+      subtransactions,
+    };
+    void run(() => shareFile(searchCsvFileName(), transactionsCsv(result.hits, lookup), 'text/csv'));
+  };
+
   const ready = result !== null && ledger !== null && groups !== null;
 
   return (
@@ -129,6 +145,15 @@ export function SearchScreen() {
           <Text testID="search-summary" style={styles.summary}>
             {`${result.count} ${result.count === 1 ? 'transaction' : 'transactions'} · net ${formatMoney(result.netIqd, 'IQD', { withCode: true })}`}
           </Text>
+          <View style={styles.exportRow}>
+            <Button
+              variant="dark"
+              label="Export these results"
+              disabled={busy || result.count === 0}
+              onPress={exportResults}
+            />
+          </View>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
           <FlatList
             testID="search-results"
             data={data}
@@ -177,6 +202,8 @@ const styles = StyleSheet.create({
     paddingBottom: theme.space(2),
     fontVariant: ['tabular-nums'],
   },
+  exportRow: { paddingHorizontal: theme.space(4), paddingBottom: theme.space(2) },
+  error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg, paddingHorizontal: theme.space(5), paddingBottom: theme.space(2) },
   day: {
     fontFamily: theme.font.semibold,
     fontSize: 12,

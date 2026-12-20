@@ -59,7 +59,7 @@ export function ExportScreen() {
           </Text>
           <Button
             variant="dark"
-            label="Export transactions (CSV)"
+            label="Export all transactions as CSV"
             disabled={busy}
             onPress={() =>
               go(async () => [
