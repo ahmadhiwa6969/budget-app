@@ -3,7 +3,7 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { formatMoney } from '../../domain/money';
-import { shiftDays, upcoming, type UpcomingItem } from '../../domain/schedule';
+import { scheduleLabel, shiftDays, upcoming, type UpcomingItem } from '../../domain/schedule';
 import type { Account, Category, Payee, ScheduledTransaction } from '../../domain/types';
 import { Button, CategoryBadge } from '../../ui/components';
 import { theme } from '../../ui/theme';
@@ -12,20 +12,9 @@ import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
 import { dateLabel } from '../transactions/format';
-import { categoryName } from '../transactions/useQuickAddDefaults';
 
 /** How far ahead Coming up looks, in days. */
 const WINDOW_DAYS = 30;
-
-/** A schedule's display name: its name, else its payee's, else its category's, else "Scheduled". */
-export function scheduleLabel(s: ScheduledTransaction, payees: Payee[], categories: Category[]): string {
-  if (s.name) return s.name;
-  const payee = s.payeeId ? payees.find((p) => p.id === s.payeeId) : undefined;
-  if (payee) return payee.name;
-  const category = s.categoryId ? categories.find((c) => c.id === s.categoryId) : undefined;
-  if (category) return categoryName(category);
-  return 'Scheduled';
-}
 
 /**
  * Plan's "Coming up": every scheduled occurrence in the next 30 days, soonest first. Hidden when

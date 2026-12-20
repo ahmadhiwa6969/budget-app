@@ -111,5 +111,4 @@ export function suggestedCategories(
   return [...first, ...top];
 }
 
-/** Display name: the Ready to Assign system category reads as "Ready to Assign". */
-export const categoryName = (c: Category) => (c.systemKey === 'rta' ? 'Ready to Assign' : c.name);
+export { categoryName } from '../../domain/budget';

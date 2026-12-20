@@ -13,8 +13,9 @@ import { AppState, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getSetting } from '../src/data/sqliteRepository';
-import { DataProvider, useBudgetSeeded, useInitialSync } from '../src/features/data';
+import { DataProvider, useBudgetSeeded, useDataReady, useInitialSync } from '../src/features/data';
 import { useOnboardingInProgress } from '../src/features/onboarding/progress';
+import { ReminderBridge } from '../src/features/schedules/ReminderBridge';
 import {
   BUDGET_UNREACHABLE,
   SessionProvider,
@@ -91,6 +92,7 @@ function ReadyShell() {
   // Device build only: never on web, which has no device DB.
   const initial = useInitialSync();
   const lock = useAppLock(native && db ? read : null);
+  const dataReady = useDataReady();
 
   let cover: React.ReactNode = null;
   if (lock.checking) cover = <StatusScreen />;
@@ -146,6 +148,8 @@ function ReadyShell() {
         </SheetsHidden>
       </View>
       {cover}
+      {/* Bill reminders: renders nothing on web, which has no notifications. */}
+      {dataReady ? <ReminderBridge /> : null}
     </>
   );
 }

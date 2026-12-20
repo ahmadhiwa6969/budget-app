@@ -5,7 +5,10 @@ import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
 import type { ScheduledTransaction, Transaction } from '../../src/domain/types';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
+import { ReminderBridge } from '../../src/features/schedules/ReminderBridge';
+import { NOTIFICATIONS_OFF } from '../../src/features/schedules/RepeatRows';
 import { ScheduleEditScreen } from '../../src/features/schedules/ScheduleEditScreen';
+import * as notifications from '../../src/platform/notifications';
 import { SessionProvider } from '../../src/features/session';
 import { addDays, dateLabel } from '../../src/features/transactions/format';
 import { testDeviceDb } from '../support/sessionFakes';
@@ -13,10 +16,29 @@ import { testDeviceDb } from '../support/sessionFakes';
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 
 const mockBack = jest.fn();
+const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
-  useRouter: () => ({ back: mockBack, push: jest.fn(), replace: jest.fn(), canGoBack: () => true }),
+  useRouter: () => ({ back: mockBack, push: mockPush, replace: jest.fn(), canGoBack: () => true }),
 }));
+
+/** The device module, with permission and support under the test's control. */
+const mockNotify = { supported: true, tap: null as ((scheduleId: string) => void) | null };
+jest.mock('../../src/platform/notifications', () => ({
+  get notificationsSupported() {
+    return mockNotify.supported;
+  },
+  reminderPermission: jest.fn(async () => 'undetermined'),
+  requestReminderPermission: jest.fn(async () => 'denied'),
+  rescheduleReminders: jest.fn(async () => {}),
+  onReminderTap: jest.fn((cb: (scheduleId: string) => void) => {
+    mockNotify.tap = cb;
+    return () => {
+      mockNotify.tap = null;
+    };
+  }),
+}));
+const notify = notifications as jest.Mocked<typeof notifications>;
 
 type Out = { services?: Services; repo?: Repository };
 function Probe({ out, children }: { out: Out; children: () => React.ReactNode }) {
@@ -29,13 +51,20 @@ function Inner({ out, children }: { out: Out; children: () => React.ReactNode })
 }
 
 /** Real SQLite repo and services; `seed` returns the schedule id the screen opens. */
-async function mount(seed: (s: Services, repo: Repository) => Promise<string>) {
+async function mount(seed: (s: Services, repo: Repository) => Promise<string>, opts: { bridge?: boolean } = {}) {
   const out: Out = {};
   let id: string | null = null;
   const tree = () => (
     <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
       <DataProvider>
-        <Probe out={out}>{() => (id ? <ScheduleEditScreen id={id} /> : null)}</Probe>
+        <Probe out={out}>
+          {() => (
+            <>
+              {opts.bridge ? <ReminderBridge /> : null}
+              {id ? <ScheduleEditScreen id={id} /> : null}
+            </>
+          )}
+        </Probe>
       </DataProvider>
     </SessionProvider>
   );
@@ -66,7 +95,10 @@ async function type(...keys: string[]) {
   for (const k of keys) await fireEvent.press(k === 'back' ? within(pad).getByLabelText('Delete digit') : within(pad).getByText(k));
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockNotify.supported = true;
+});
 
 describe('schedule edit screen', () => {
   test('ScheduleEditScreen shows next date, edits amount and rule', async () => {
@@ -145,5 +177,76 @@ describe('schedule edit screen', () => {
     expect(await screen.findByText('This schedule no longer exists.')).toBeTruthy();
     await press('Back');
     expect(mockBack).toHaveBeenCalled();
+  });
+});
+
+describe('bill reminders', () => {
+  test('turning Remind me on asks for permission; denied shows "Notifications are off in Android settings"', async () => {
+    await mount(gym);
+    await screen.findByText(next(7));
+    const toggle = screen.getByLabelText('Remind me');
+    await fireEvent(toggle, 'valueChange', false);
+    expect(notify.requestReminderPermission).not.toHaveBeenCalled(); // turning it off asks nothing
+    expect(screen.queryByText(NOTIFICATIONS_OFF)).toBeNull();
+
+    await fireEvent(screen.getByLabelText('Remind me'), 'valueChange', true);
+    expect(await screen.findByText(NOTIFICATIONS_OFF)).toBeTruthy();
+    expect(notify.requestReminderPermission).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Remind me')).toHaveProp('value', true); // the switch keeps its value
+  });
+
+  test('a granted permission shows no warning and is not asked again', async () => {
+    notify.reminderPermission.mockResolvedValue('granted');
+    try {
+      await mount(gym);
+      await screen.findByText(next(7));
+      await fireEvent(screen.getByLabelText('Remind me'), 'valueChange', false);
+      await fireEvent(screen.getByLabelText('Remind me'), 'valueChange', true);
+      await waitFor(() => expect(notify.reminderPermission).toHaveBeenCalledTimes(2)); // mount + ensure
+      expect(notify.requestReminderPermission).not.toHaveBeenCalled();
+      expect(screen.queryByText(NOTIFICATIONS_OFF)).toBeNull();
+    } finally {
+      notify.reminderPermission.mockImplementation(async () => 'undetermined');
+    }
+  });
+
+  test('ReminderBridge reschedules when schedules change', async () => {
+    const { services } = await mount(async () => 'none', { bridge: true });
+    await waitFor(() => expect(notify.rescheduleReminders).toHaveBeenCalled());
+    let id = '';
+    await act(async () => {
+      const c = await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+      id = (
+        await services.createSchedule({ accountId: c.id, amount: -400_000, name: 'Rent', rule: { freq: 'month', every: 1 }, startDate: addDays(today(), 3), remind: true })
+      ).id;
+    });
+    await waitFor(() => {
+      const plan = notify.rescheduleReminders.mock.calls.at(-1)![0];
+      expect(plan.map((r) => [r.scheduleId, r.kind, r.date, r.title, r.body])).toEqual([
+        [id, 'before', addDays(today(), 3), 'Rent — IQD 400,000 tomorrow', 'From Cash'],
+        [id, 'day', addDays(today(), 3), 'Rent — IQD 400,000 today', 'From Cash'],
+      ]);
+    });
+  });
+
+  test('a notification tap opens /schedule/<id>', async () => {
+    await mount(async () => 'none', { bridge: true });
+    await waitFor(() => expect(mockNotify.tap).not.toBeNull());
+    await act(async () => mockNotify.tap!('s1'));
+    expect(mockPush).toHaveBeenCalledWith('/schedule/s1');
+  });
+
+  test('with notificationsSupported false (web) Remind me is hidden and nothing is scheduled', async () => {
+    mockNotify.supported = false;
+    const { services } = await mount(gym, { bridge: true });
+    await screen.findByText(next(7));
+    expect(screen.getByRole('button', { name: 'Repeat, Every week' })).toBeTruthy();
+    expect(screen.queryByLabelText('Remind me')).toBeNull();
+    await act(async () => {
+      await services.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    });
+    expect(notify.rescheduleReminders).not.toHaveBeenCalled();
+    expect(notify.onReminderTap).not.toHaveBeenCalled();
+    expect(notify.reminderPermission).not.toHaveBeenCalled();
   });
 });

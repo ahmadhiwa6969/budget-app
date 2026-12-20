@@ -1,5 +1,6 @@
+import { categoryName } from './budget';
 import { divRoundHalfAway } from './money';
-import type { ScheduleRule, ScheduledTransaction } from './types';
+import type { Category, Payee, ScheduleRule, ScheduledTransaction } from './types';
 import { uuidv5 } from './uuid5';
 
 export const SCHEDULE_NAMESPACE = '3f6c1d2a-8b4e-4f7a-9c15-2d8e6b0a4c71';
@@ -159,6 +160,16 @@ export function monthlyEquivalent(amount: number, rule: ScheduleRule): number {
     case 'year':
       return divRoundHalfAway(amount, 12 * rule.every);
   }
+}
+
+/** Decision 19: a schedule's display name is its name, else its payee's, else its category's, else "Scheduled". */
+export function scheduleLabel(s: ScheduledTransaction, payees: Payee[], categories: Category[]): string {
+  if (s.name) return s.name;
+  const payee = s.payeeId ? payees.find((p) => p.id === s.payeeId) : undefined;
+  if (payee) return payee.name;
+  const category = s.categoryId ? categories.find((c) => c.id === s.categoryId) : undefined;
+  if (category) return categoryName(category);
+  return 'Scheduled';
 }
 
 const UNIT: Record<ScheduleRule['freq'], string> = { day: 'day', week: 'week', month: 'month', year: 'year' };
