@@ -10,6 +10,7 @@ import { type DeviceDbDriver, deviceDbDriver } from '../data/deviceDb';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
+import { cancelAllReminders } from '../platform/notifications';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
@@ -31,6 +32,12 @@ const KEY_BUDGET = 'budget.id';
 export const KEY_DISCOVERED = 'budget.discovered';
 const KEY_USER = 'auth.userId';
 const KEY_EMAIL = 'auth.email';
+
+/** Every transition to "no signed-in user": widgets are emptied and the account's bill reminders cancelled. */
+async function clearSignedOut(): Promise<void> {
+  await clearWidgets();
+  await cancelAllReminders();
+}
 
 type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error'>;
 const INITIAL: State = {
@@ -180,8 +187,8 @@ export function SessionProvider({
      */
     async function wipe(): Promise<void> {
       patch({ user: null, budgetId: null, budgetUnknown: false });
-      // Home-screen widgets must not keep showing (or saving into) the previous account's budget.
-      await clearWidgets();
+      // Home-screen widgets and bill reminders must not keep showing the previous account's budget.
+      await clearSignedOut();
       await syncRef.current?.stop();
       const old = dbRef.current;
       if (!driver) return;
@@ -225,7 +232,7 @@ export function SessionProvider({
         adopted.current = null;
         pending.current = null;
         update({ user: null, budgetId: null });
-        await clearWidgets();
+        await clearSignedOut();
         return;
       }
       if (adopted.current === user.id) return;
@@ -240,7 +247,7 @@ export function SessionProvider({
             const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
             update({ user: null, budgetId: null });
             patch({ accountConflict: { oldAccount } });
-            await clearWidgets();
+            await clearSignedOut();
             return;
           }
           await wipe();
@@ -317,7 +324,7 @@ export function SessionProvider({
           pending.current = null;
           if (client) await signOutRemote(client);
           update({ user: null, budgetId: null });
-          await clearWidgets();
+          await clearSignedOut();
         }),
 
       async signIn(email, password) {

@@ -3,7 +3,11 @@ import type { PlannedReminder } from '../../src/domain/reminders';
 type Mod = typeof import('../../src/platform/notifications');
 
 /** Loads the native module in a fresh registry against a mocked expo-notifications. */
-function load(status: 'granted' | 'denied' | 'undetermined' = 'granted', canAskAgain = true) {
+function load(
+  status: 'granted' | 'denied' | 'undetermined' = 'granted',
+  canAskAgain = true,
+  kv: Map<string, string> | 'broken' = new Map(),
+) {
   const listeners: ((r: unknown) => void)[] = [];
   const calls: string[] = [];
   const N = {
@@ -15,6 +19,9 @@ function load(status: 'granted' | 'denied' | 'undetermined' = 'granted', canAskA
     requestPermissionsAsync: jest.fn(async () => ({ status: 'denied' })),
     cancelAllScheduledNotificationsAsync: jest.fn(async () => {
       calls.push('cancel');
+    }),
+    dismissAllNotificationsAsync: jest.fn(async () => {
+      calls.push('dismiss');
     }),
     scheduleNotificationAsync: jest.fn(async (req: { content: { title: string } }) => {
       calls.push(req.content.title);
@@ -29,7 +36,18 @@ function load(status: 'granted' | 'denied' | 'undetermined' = 'granted', canAskA
   let mod!: Mod;
   jest.isolateModules(() => {
     jest.doMock('expo-notifications', () => N);
-    jest.doMock('react-native', () => ({ Platform: { OS: 'android' } }));
+    const { Platform } = require('react-native');
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    const fail = () => {
+      throw new Error('kv unavailable');
+    };
+    jest.doMock('expo-sqlite/kv-store', () => ({
+      __esModule: true,
+      default:
+        kv === 'broken'
+          ? { getItemSync: fail, setItemSync: fail }
+          : { getItemSync: (k: string) => kv.get(k) ?? null, setItemSync: (k: string, v: string) => void kv.set(k, v) },
+    }));
     mod = require('../../src/platform/notifications');
   });
   return { mod, N, calls, listeners };
@@ -92,6 +110,40 @@ test('reminderPermission: denied that can still be asked (Android 13, never prom
   expect(await load('denied', false).mod.reminderPermission()).toBe('denied');
 });
 
+test('Android 13+: one "Don\'t allow" (denied, can ask again) reads denied once the prompt was shown, also in a later session', async () => {
+  const kv = new Map<string, string>();
+  const first = load('denied', true, kv);
+  expect(await first.mod.reminderPermission()).toBe('undetermined'); // never asked
+  expect(await first.mod.requestReminderPermission()).toBe('denied');
+  expect(await first.mod.reminderPermission()).toBe('denied');
+  expect(kv.get(first.mod.ASKED_KEY)).toBe('1');
+  // App restarted: the module is fresh, the device setting is not.
+  expect(await load('denied', true, kv).mod.reminderPermission()).toBe('denied');
+  // Granted later in Android settings: granted wins over the flag.
+  expect(await load('granted', true, kv).mod.reminderPermission()).toBe('granted');
+});
+
+test('an unreadable kv store never throws: never-asked stays undetermined and asking still works', async () => {
+  const { mod } = load('denied', true, 'broken');
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(await mod.reminderPermission()).toBe('undetermined');
+    expect(await mod.requestReminderPermission()).toBe('denied');
+    expect(warn).toHaveBeenCalledWith('Could not remember the notification prompt:', expect.any(Error));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('cancelAllReminders waits for a run in progress, drops the queued plan, then cancels and clears the tray', async () => {
+  const { mod, calls } = load();
+  const a = mod.rescheduleReminders([reminder('A')]);
+  void mod.rescheduleReminders([reminder('B')]); // queued behind A
+  await mod.cancelAllReminders();
+  await a;
+  expect(calls).toEqual(['cancel', 'A', 'cancel', 'dismiss']);
+});
+
 test('onReminderTap: the launch response once, then later taps; each notification once', async () => {
   const { mod, N, listeners } = load();
   N.getLastNotificationResponseAsync.mockResolvedValueOnce(response('n1', 's1'));
@@ -115,5 +167,6 @@ test('the web twin is a no-op that reports no support', async () => {
   expect(await web.reminderPermission()).toBe('denied');
   expect(await web.requestReminderPermission()).toBe('denied');
   await expect(web.rescheduleReminders([reminder('A')])).resolves.toBeUndefined();
+  await expect(web.cancelAllReminders()).resolves.toBeUndefined();
   expect(typeof web.onReminderTap(jest.fn())).toBe('function');
 });

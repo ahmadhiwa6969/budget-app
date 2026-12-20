@@ -31,6 +31,7 @@ jest.mock('../../src/platform/notifications', () => ({
   reminderPermission: jest.fn(async () => 'undetermined'),
   requestReminderPermission: jest.fn(async () => 'denied'),
   rescheduleReminders: jest.fn(async () => {}),
+  cancelAllReminders: jest.fn(async () => {}),
   onReminderTap: jest.fn((cb: (scheduleId: string) => void) => {
     mockNotify.tap = cb;
     return () => {
@@ -193,6 +194,21 @@ describe('bill reminders', () => {
     expect(await screen.findByText(NOTIFICATIONS_OFF)).toBeTruthy();
     expect(notify.requestReminderPermission).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Remind me')).toHaveProp('value', true); // the switch keeps its value
+  });
+
+  test('a permission refused earlier shows the warning as soon as the screen opens, without asking again', async () => {
+    notify.reminderPermission.mockResolvedValue('denied');
+    try {
+      await mount(gym);
+      expect(await screen.findByText(NOTIFICATIONS_OFF)).toBeTruthy();
+      expect(screen.getByLabelText('Remind me')).toHaveProp('value', true);
+      expect(notify.requestReminderPermission).not.toHaveBeenCalled();
+      // Turning Remind me off hides it: there is nothing to warn about.
+      await fireEvent(screen.getByLabelText('Remind me'), 'valueChange', false);
+      expect(screen.queryByText(NOTIFICATIONS_OFF)).toBeNull();
+    } finally {
+      notify.reminderPermission.mockImplementation(async () => 'undetermined');
+    }
   });
 
   test('a granted permission shows no warning and is not asked again', async () => {

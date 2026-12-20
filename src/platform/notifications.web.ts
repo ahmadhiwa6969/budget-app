@@ -13,6 +13,8 @@ export async function requestReminderPermission(): Promise<'granted' | 'denied'>
 
 export async function rescheduleReminders(_plan: PlannedReminder[]): Promise<void> {}
 
+export async function cancelAllReminders(): Promise<void> {}
+
 export function onReminderTap(_cb: (scheduleId: string) => void): () => void {
   return () => {};
 }

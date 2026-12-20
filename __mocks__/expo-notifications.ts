@@ -8,6 +8,7 @@ export const setNotificationChannelAsync = jest.fn(async () => null);
 export const getPermissionsAsync = jest.fn(async () => ({ status: 'undetermined', canAskAgain: true, granted: false }));
 export const requestPermissionsAsync = jest.fn(async () => ({ status: 'denied', canAskAgain: false, granted: false }));
 export const cancelAllScheduledNotificationsAsync = jest.fn(async () => {});
+export const dismissAllNotificationsAsync = jest.fn(async () => {});
 export const scheduleNotificationAsync = jest.fn(async () => 'notification-id');
 export const getLastNotificationResponseAsync = jest.fn(async () => null);
 export const addNotificationResponseReceivedListener = jest.fn(() => ({ remove: jest.fn() }));

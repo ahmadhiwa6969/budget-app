@@ -27,6 +27,14 @@ jest.mock('../../src/data/sync/syncEngine', () => ({
   supabaseRemote: jest.fn(() => ({})),
 }));
 jest.mock('../../src/platform/widgets', () => ({ widgetsAvailable: false, clearAll: jest.fn(async () => {}) }));
+jest.mock('../../src/platform/notifications', () => ({
+  notificationsSupported: true,
+  reminderPermission: jest.fn(async () => 'undetermined'),
+  requestReminderPermission: jest.fn(async () => 'denied'),
+  rescheduleReminders: jest.fn(async () => {}),
+  cancelAllReminders: jest.fn(async () => {}),
+  onReminderTap: jest.fn(() => () => {}),
+}));
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 jest.mock('expo-local-authentication', () => ({
   SecurityLevel: { NONE: 0 },
@@ -34,6 +42,7 @@ jest.mock('expo-local-authentication', () => ({
   authenticateAsync: jest.fn(async () => ({ success: true })),
 }));
 
+import { cancelAllReminders } from '../../src/platform/notifications';
 import { clearAll } from '../../src/platform/widgets';
 import { createSqliteRepository, getSetting, readOutbox } from '../../src/data/sqliteRepository';
 import { DataProvider, useDataReady, useRepo } from '../../src/features/data';
@@ -191,15 +200,26 @@ describe('session', () => {
     return out as Captured;
   }
 
-  test('sign-out calls clearAll (widgets stop showing the old budget)', async () => {
+  test('sign-out calls clearAll and cancels the reminders (neither shows the old budget)', async () => {
     const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' } });
     const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' });
     const out = await mount(client, driver);
     await screen.findByText('ready');
     (clearAll as jest.Mock).mockClear();
+    (cancelAllReminders as jest.Mock).mockClear();
     await act(() => out.session.signOut());
     await flushAuthEvents();
     expect(clearAll).toHaveBeenCalled();
+    expect(cancelAllReminders).toHaveBeenCalled();
+  });
+
+  test('a different user signing in (wipe) cancels the old account\'s reminders', async () => {
+    (cancelAllReminders as jest.Mock).mockClear();
+    const driver = testDeviceDb(OLD_ACCOUNT);
+    await mount(fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } }), driver);
+    await screen.findByText('no-budget');
+    expect(driver.destroy).toHaveBeenCalled();
+    expect(cancelAllReminders).toHaveBeenCalled();
   });
 
   test('every signed-out path clears the widgets: no session, account conflict, cancel, erase-and-continue', async () => {
