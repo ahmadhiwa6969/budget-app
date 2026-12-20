@@ -11,7 +11,7 @@ function load(
   const listeners: ((r: unknown) => void)[] = [];
   const calls: string[] = [];
   const N = {
-    AndroidImportance: { DEFAULT: 3 },
+    AndroidImportance: { DEFAULT: 3, HIGH: 4 },
     SchedulableTriggerInputTypes: { DATE: 'date' },
     setNotificationHandler: jest.fn(),
     setNotificationChannelAsync: jest.fn(async () => null),
@@ -27,7 +27,8 @@ function load(
       calls.push(req.content.title);
       return 'id';
     }),
-    getLastNotificationResponseAsync: jest.fn(async (): Promise<unknown> => null),
+    getLastNotificationResponse: jest.fn((): unknown => null),
+    clearLastNotificationResponse: jest.fn(),
     addNotificationResponseReceivedListener: jest.fn((l: (r: unknown) => void) => {
       listeners.push(l);
       return { remove: jest.fn() };
@@ -66,9 +67,9 @@ const response = (id: string, scheduleId: unknown) => ({
   notification: { request: { identifier: id, content: { data: { scheduleId } } } },
 });
 
-test('on import: a soundless banner handler and the "bills" channel', async () => {
+test('on import: a soundless banner handler and the "bills" channel at HIGH importance (heads-up)', async () => {
   const { N } = load();
-  expect(N.setNotificationChannelAsync).toHaveBeenCalledWith('bills', { name: 'Bill reminders', importance: 3 });
+  expect(N.setNotificationChannelAsync).toHaveBeenCalledWith('bills', { name: 'Bill reminders', importance: 4 });
   const handler = (N.setNotificationHandler.mock.calls[0] as unknown as [{ handleNotification: () => Promise<object> }])[0];
   expect(await handler.handleNotification()).toMatchObject({ shouldShowBanner: true, shouldPlaySound: false });
 });
@@ -146,12 +147,14 @@ test('cancelAllReminders waits for a run in progress, drops the queued plan, the
 
 test('onReminderTap: the launch response once, then later taps; each notification once', async () => {
   const { mod, N, listeners } = load();
-  N.getLastNotificationResponseAsync.mockResolvedValueOnce(response('n1', 's1'));
+  N.getLastNotificationResponse.mockReturnValueOnce(response('n1', 's1'));
   const cb = jest.fn();
   const off = mod.onReminderTap(cb);
   await Promise.resolve();
   await Promise.resolve();
   expect(cb).toHaveBeenCalledWith('s1');
+  // Cleared once handled, so the same launch tap does not route again on the next launch or reload.
+  expect(N.clearLastNotificationResponse).toHaveBeenCalledTimes(1);
   listeners[0](response('n1', 's1')); // the same notification again
   listeners[0](response('n2', 's2'));
   listeners[0](response('n3', 42)); // not one of ours

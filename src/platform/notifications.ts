@@ -20,10 +20,12 @@ Notifications.setNotificationHandler({
   }),
 });
 
+// HIGH so a bill shows as a heads-up notification. Android fixes a channel's importance once it is
+// created on a phone (only the user can change it after), so this must not be lowered later.
 if (Platform.OS === 'android') {
   Notifications.setNotificationChannelAsync(CHANNEL_ID, {
     name: 'Bill reminders',
-    importance: Notifications.AndroidImportance.DEFAULT,
+    importance: Notifications.AndroidImportance.HIGH,
   }).catch((e) => console.warn('Could not create the reminders channel:', e));
 }
 
@@ -120,7 +122,7 @@ export async function cancelAllReminders(): Promise<void> {
   }
 }
 
-/** Notification ids already handed to a tap callback (the OS keeps returning the launch response). */
+/** Notification ids already handed to a tap callback (guards a remount within the same JS run). */
 const handled = new Set<string>();
 
 /** Calls `cb` with the schedule id of a tapped reminder: the one that opened the app, then any later tap. */
@@ -132,11 +134,18 @@ export function onReminderTap(cb: (scheduleId: string) => void): () => void {
     const scheduleId = content.data?.scheduleId;
     if (typeof scheduleId !== 'string' || handled.has(identifier)) return;
     handled.add(identifier);
+    // Forget the launch response, so the next launch or a JS reload does not open it again.
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch (e) {
+      console.warn('Could not clear the last notification:', e);
+    }
     cb(scheduleId);
   };
-  Notifications.getLastNotificationResponseAsync().then(handle, (e) =>
-    console.warn('Could not read the last notification:', e),
-  );
+  // Handled a tick later, as the async read used to be, so a cold-start route waits for mount.
+  Promise.resolve()
+    .then(() => handle(Notifications.getLastNotificationResponse()))
+    .catch((e) => console.warn('Could not read the last notification:', e));
   const sub = Notifications.addNotificationResponseReceivedListener(handle);
   return () => {
     alive = false;
