@@ -58,3 +58,6 @@ for lent money.
 - Auto-entered rows need approval (not silently cleared) — cost: one tap per occurrence.
 - Deterministic ids for occurrences — cost: none; prevents duplicates across phone + web.
 - Reminders 09:00 local the day before + day-of — cost: fixed time, no per-bill time setting.
+- Schedules sync with row-level LWW like every table — cost: an offline device's auto-enter rewrites
+  the whole schedule row (counters), so when it pushes it can revert a schedule edit made meanwhile
+  on another device; here the losing write is automatic, not a user edit. Accepted for now.
