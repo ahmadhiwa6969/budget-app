@@ -44,6 +44,8 @@ export type BudgetLine = {
   amountIqd: number;
   kind: Transaction['kind'];
   accountId: string;
+  /** The parent transaction's payee. */
+  payeeId: string | null;
 };
 
 /**
@@ -55,7 +57,7 @@ export type BudgetLine = {
 export function forEachBudgetLine(input: BudgetInput, visit: (l: BudgetLine) => void): void {
   const offBudget = new Set(input.accounts.filter((a) => a.type === 'liability').map((a) => a.id));
   const emit = (t: Transaction, categoryId: string | null, amountIqd: number, kind: Transaction['kind']) =>
-    visit({ date: t.date, categoryId, amountIqd, kind, accountId: t.accountId });
+    visit({ date: t.date, categoryId, amountIqd, kind, accountId: t.accountId, payeeId: t.payeeId });
 
   const liveParents = new Map<string, Transaction>();
   const subSums = new Map<string, number>();

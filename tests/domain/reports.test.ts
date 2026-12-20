@@ -8,11 +8,13 @@ import {
   peopleOweYou,
   periodRange,
   PERIODS,
+  spendingByPayee,
   spendingReport,
   youOwe,
   type ReportInput,
 } from '../../src/domain/reports';
-import { A, aomBase, F, inc, out, sub, times, transfer, tx, withTransferAndRevaluation, acct, cat, grp } from '../support/reportFixtures';
+import type { Payee } from '../../src/domain/types';
+import { A, aomBase, F, inc, out, sub, times, transfer, tx, withTransferAndRevaluation, acct, cat, grp, base } from '../support/reportFixtures';
 
 test('budget lines refactor leaves computeBudget unchanged', () => {
   expect(computeBudget(F, '2026-12').readyToAssign).toBe(681_000);
@@ -203,4 +205,34 @@ test('empty input gives zeros and null age', () => {
   expect(spendingReport(E, '2026-12', '2026-12')).toEqual({ total: 0, groups: [] });
   expect(incomeVsSpending(E, '2026-12', 6)).toMatchObject({ avgIncome: 0, avgSpending: 0, difference: 0 });
   expect(ageOfMoney(E, '2026-12-12')).toBeNull();
+});
+
+test('spendingByPayee: spending lines by payee, refunds net, Money owed and income out, top N', () => {
+  const payees: Payee[] = [
+    { ...base, id: 'p1', name: 'Hiwa Market', defaultCategoryId: null },
+    { ...base, id: 'p2', name: 'مطعم الأصدقاء', defaultCategoryId: null },
+    { ...base, id: 'p3', name: 'Employer', defaultCategoryId: null },
+  ];
+  const split = tx({ account: 'cash', cat: null, date: '2026-12-08', iqd: -30_000, kind: 'split' });
+  const input: ReportInput = {
+    ...F,
+    transactions: [
+      tx({ account: 'cash', cat: 'groceries', date: '2026-12-01', iqd: -25_000, payee: 'p1' }),
+      tx({ account: 'cash', cat: 'groceries', date: '2026-12-02', iqd: 5_000, payee: 'p1' }),
+      tx({ account: 'cash', cat: 'eatingOut', date: '2026-12-03', iqd: -16_375, payee: 'p2' }),
+      tx({ account: 'cash', cat: 'rent', date: '2026-12-04', iqd: -400_000 }),
+      split,
+      tx({ account: 'cash', cat: 'ali', date: '2026-12-05', iqd: -7_000, payee: 'p1' }),
+      tx({ account: 'cash', cat: 'rta', date: '2026-12-06', iqd: 1_000_000, payee: 'p3' }),
+      tx({ account: 'cash', cat: 'groceries', date: '2026-11-30', iqd: -9_999, payee: 'p2' }),
+    ],
+    subtransactions: [sub(split.id, 'groceries', -30_000)],
+  };
+  const r = spendingByPayee(input, payees, '2026-12', '2026-12');
+  expect(r.payees).toEqual([
+    { payeeId: 'p1', name: 'Hiwa Market', amount: 20_000 },
+    { payeeId: 'p2', name: 'مطعم الأصدقاء', amount: 16_375 },
+  ]);
+  expect(r.noPayee).toBe(430_000);
+  expect(spendingByPayee(input, payees, '2026-12', '2026-12', 1).payees).toHaveLength(1);
 });

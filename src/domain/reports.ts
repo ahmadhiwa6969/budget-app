@@ -4,7 +4,7 @@ import type { CurrencyCode } from './currency';
 import { toIqd } from './money';
 import { effectiveRate } from './rates';
 import { MONEY_OWED_GROUP } from './starterCategories';
-import type { Account, Category, CategoryGroup, RateEntry, Transaction } from './types';
+import type { Account, Category, CategoryGroup, Payee, RateEntry, Transaction } from './types';
 
 export type ReportInput = BudgetInput & { groups: CategoryGroup[]; rates: RateEntry[] };
 
@@ -319,6 +319,38 @@ export function spendingReport(input: ReportInput, from: string, to: string): { 
     .sort((a, b) => b.amount - a.amount || a.sort - b.sort || (a.groupId < b.groupId ? -1 : 1))
     .map(({ sort: _sort, ...g }) => ({ ...g, categories: g.categories.sort((a, b) => b.amount - a.amount) }));
   return { total: out.reduce((s, g) => s + g.amount, 0), groups: out };
+}
+
+// ---------- Spending by payee ----------
+
+export type PayeeSpending = { payeeId: string; name: string; amount: number };
+
+/**
+ * Spending in months `from`..`to` by the parent transaction's payee (same lines as `spendingReport`):
+ * the top `limit` payees, largest first (ties by name); refunds net, nets <= 0 left out. Lines with no
+ * payee (or a payee that no longer exists) sum into `noPayee`.
+ */
+export function spendingByPayee(
+  input: ReportInput,
+  payees: Payee[],
+  from: string,
+  to: string,
+  limit = 10,
+): { payees: PayeeSpending[]; noPayee: number } {
+  const counts = spendingLineFilter(input);
+  const names = new Map(payees.map((p) => [p.id, p.name]));
+  const sums = new Map<string, number>();
+  let none = 0;
+  forEachBudgetLine(input, (l) => {
+    const m = monthOf(l.date);
+    if (m < from || m > to || !counts(l)) return;
+    if (l.payeeId !== null && names.has(l.payeeId)) sums.set(l.payeeId, (sums.get(l.payeeId) ?? 0) + l.amountIqd);
+    else none += l.amountIqd;
+  });
+  const list: PayeeSpending[] = [];
+  for (const [payeeId, sum] of sums) if (sum < 0) list.push({ payeeId, name: names.get(payeeId)!, amount: -sum });
+  list.sort((a, b) => b.amount - a.amount || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { payees: list.slice(0, limit), noPayee: Math.max(0, -none) };
 }
 
 // ---------- Income vs spending ----------
