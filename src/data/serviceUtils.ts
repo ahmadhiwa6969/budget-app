@@ -16,9 +16,10 @@ export function editable<T extends { budgetId: string; updatedAt: string; delete
   return rest as unknown as UpsertInput<T>;
 }
 
+/** Fetches a live row or throws `{what} not found` (user-facing: the id is left out of the message). */
 export async function must<T>(repo: Repository, table: TableName, id: string, what: string): Promise<T> {
   const row = await repo.get<T>(table, id);
-  if (!row) throw new Error(`${what} not found: ${id}`);
+  if (!row) throw new Error(`${what} not found`);
   return row;
 }
 

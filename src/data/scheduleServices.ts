@@ -66,8 +66,9 @@ async function validate(tx: Repository, f: ScheduleFields): Promise<void> {
 
 /** Throws unless the account is live and open (a closed account takes no new scheduled rows). */
 async function openAccount(tx: Repository, id: string): Promise<Account> {
-  const a = await must<Account>(tx, 'accounts', id, 'Account');
-  if (a.closed) throw new Error(`Account is closed: ${id}`);
+  const a = await tx.get<Account>('accounts', id);
+  if (!a) throw new Error("This schedule's account was deleted. Pick another.");
+  if (a.closed) throw new Error(`${a.name} is closed. Reopen it or pick another account for this schedule.`);
   return a;
 }
 
@@ -89,7 +90,8 @@ async function enterOccurrence(
   if (s.transferAccountId !== null && (await tx.getIncludingDeleted<Transaction>('transactions', peerId))) return 0;
 
   await openAccount(tx, s.accountId);
-  if (s.categoryId !== null) await must<Category>(tx, 'categories', s.categoryId, 'Category');
+  if (s.categoryId !== null && !(await tx.get<Category>('categories', s.categoryId)))
+    throw new Error("This schedule's category was deleted. Pick another.");
   if (s.transferAccountId !== null) {
     await openAccount(tx, s.transferAccountId);
     await writers.writeTransfer(tx, {

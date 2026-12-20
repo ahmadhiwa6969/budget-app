@@ -399,3 +399,62 @@ describe('transaction writers', () => {
     expect([from.scheduleId, to.scheduleId]).toEqual(['s1', 's1']);
   });
 });
+
+describe('reference rewrites keep schedules working', () => {
+  test('merging a category moves its schedules, and auto-enter uses the replacement', async () => {
+    const { repo, svc, base, rent } = await seeded();
+    const groceries = (await repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!.id;
+    const s = await svc.createSchedule(base, TODAY);
+    await svc.mergeCategories(rent, groceries);
+    expect(await sched(repo, s.id)).toMatchObject({ categoryId: groceries });
+    expect(await svc.autoEnterDue('2027-01-14')).toBe(1);
+    const rows = await scheduled(repo, s.id);
+    expect(rows.map((t) => [t.date, t.categoryId])).toEqual([
+      [TODAY, groceries],
+      ['2027-01-14', groceries],
+    ]);
+  });
+
+  test('deleting a category with a replacement moves its schedules', async () => {
+    const { repo, svc, base, rent } = await seeded();
+    const groceries = (await repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!.id;
+    const s = await svc.createSchedule({ ...base, startDate: '2027-01-01' }, TODAY);
+    await svc.deleteCategory(rent, groceries);
+    expect(await sched(repo, s.id)).toMatchObject({ categoryId: groceries });
+  });
+});
+
+describe('schedule errors shown to the user', () => {
+  test('Enter now on a closed account names the account, not its id', async () => {
+    const { repo, svc, base, bank } = await seeded();
+    const s = await svc.createSchedule({ ...base, accountId: bank.id, startDate: '2026-12-20' }, TODAY);
+    const b = (await repo.get<Account>('accounts', bank.id))!;
+    const { budgetId: _b, updatedAt: _u, deleted: _d, ...rest } = b;
+    await repo.upsert<Account>('accounts', { ...rest, closed: true });
+    const err = await svc.enterNow(s.id, TODAY).catch((e: Error) => e);
+    expect((err as Error).message).toBe('Bank is closed. Reopen it or pick another account for this schedule.');
+  });
+
+  test('Enter now with a deleted category says so in plain words, without the id', async () => {
+    const { repo, svc, base, rent } = await seeded();
+    const s = await svc.createSchedule({ ...base, startDate: '2026-12-20' }, TODAY);
+    await repo.softDelete('categories', rent);
+    const err = await svc.enterNow(s.id, TODAY).catch((e: Error) => e);
+    expect((err as Error).message).toBe("This schedule's category was deleted. Pick another.");
+    expect((err as Error).message).not.toContain(rent);
+  });
+
+  test('Enter now with a deleted account says so in plain words, without the id', async () => {
+    const { repo, svc, base, bank } = await seeded();
+    const s = await svc.createSchedule({ ...base, accountId: bank.id, startDate: '2026-12-20' }, TODAY);
+    await repo.softDelete('accounts', bank.id);
+    const err = await svc.enterNow(s.id, TODAY).catch((e: Error) => e);
+    expect((err as Error).message).toBe("This schedule's account was deleted. Pick another.");
+  });
+
+  test('a missing row is reported without its id', async () => {
+    const { svc } = await seeded();
+    const err = await svc.skipNext('0190abcd-missing').catch((e: Error) => e);
+    expect((err as Error).message).toBe('Schedule not found');
+  });
+});
