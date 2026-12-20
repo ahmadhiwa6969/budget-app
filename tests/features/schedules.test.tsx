@@ -245,6 +245,38 @@ describe('bill reminders', () => {
     });
   });
 
+  test('ReminderBridge asks once for permission when there are reminders and it was never asked (schedules from sync/web)', async () => {
+    let asked = false;
+    notify.reminderPermission.mockImplementation(async () => (asked ? 'denied' : 'undetermined'));
+    notify.requestReminderPermission.mockImplementation(async () => {
+      asked = true;
+      return 'denied';
+    });
+    try {
+      const { services } = await mount(gym, { bridge: true });
+      await waitFor(() => expect(notify.requestReminderPermission).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(notify.rescheduleReminders).toHaveBeenCalled());
+      expect(notify.requestReminderPermission.mock.invocationCallOrder[0]).toBeLessThan(
+        notify.rescheduleReminders.mock.invocationCallOrder.at(-1)!,
+      );
+      const before = notify.rescheduleReminders.mock.calls.length;
+      await act(async () => {
+        await services.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+      });
+      await waitFor(() => expect(notify.rescheduleReminders.mock.calls.length).toBeGreaterThan(before));
+      expect(notify.requestReminderPermission).toHaveBeenCalledTimes(1); // refused: never asked again
+    } finally {
+      notify.reminderPermission.mockImplementation(async () => 'undetermined');
+      notify.requestReminderPermission.mockImplementation(async () => 'denied');
+    }
+  });
+
+  test('ReminderBridge does not ask for permission when there is nothing to remind', async () => {
+    await mount(async () => 'none', { bridge: true });
+    await waitFor(() => expect(notify.rescheduleReminders).toHaveBeenCalledWith([]));
+    expect(notify.requestReminderPermission).not.toHaveBeenCalled();
+  });
+
   test('a notification tap opens /schedule/<id>', async () => {
     await mount(async () => 'none', { bridge: true });
     await waitFor(() => expect(mockNotify.tap).not.toBeNull());
