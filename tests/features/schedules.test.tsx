@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { Repository } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
-import type { ScheduledTransaction, Transaction } from '../../src/domain/types';
+import type { Account, ScheduledTransaction, Transaction } from '../../src/domain/types';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
 import { ReminderBridge } from '../../src/features/schedules/ReminderBridge';
 import { NOTIFICATIONS_OFF } from '../../src/features/schedules/RepeatRows';
@@ -120,6 +120,24 @@ describe('schedule edit screen', () => {
     const s = (await repo.get<ScheduledTransaction>('scheduled_transactions', id))!;
     // A new rule re-anchors on the old next date.
     expect(s).toMatchObject({ amount: -50_000, rule: { freq: 'month', every: 1 }, startDate: addDays(today(), 7), enteredCount: 0, name: 'Gym' });
+  });
+
+  test('the Account picker only offers accounts in the schedule\'s currency', async () => {
+    const { repo, id } = await mount(async (s) => {
+      const sid = await gym(s);
+      await s.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+      await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return sid;
+    });
+    await screen.findByText(next(7));
+    await press('Account, Cash');
+    const picker = await screen.findByTestId('account-picker');
+    expect(within(picker).queryByText('Dollars')).toBeNull();
+    await fireEvent.press(within(picker).getByText('Card'));
+    await press('Save changes');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const card = (await repo.list<Account>('accounts')).find((a) => a.name === 'Card')!;
+    expect((await repo.get<ScheduledTransaction>('scheduled_transactions', id))!).toMatchObject({ accountId: card.id, amount: -5_000 });
   });
 
   test('the repeat sheet offers no Never for a schedule', async () => {

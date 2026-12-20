@@ -851,6 +851,28 @@ describe('quick add: repeat', () => {
     expect(screen.queryByRole('button', { name: /^Fee/ })).toBeNull();
   });
 
+  test('a fee typed before Repeat was turned on is not saved onto the transfer shortcut', async () => {
+    const { repo } = await mount(async (s) => {
+      await cash(s);
+      await s.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+      return { mode: 'transfer' };
+    });
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'FIB' }));
+    await type('4', '0', '000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Fee, None' }));
+    await type('5', '0', '0');
+    expect(screen.getByRole('button', { name: 'Fee, 500' })).toBeTruthy();
+    await pickRepeat('Every month');
+    expect(screen.queryByRole('button', { name: /^Fee/ })).toBeNull();
+    await fireEvent(screen.getByLabelText('Save as shortcut'), 'valueChange', true);
+    await fireEvent.press(save('Save transfer'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sc] = await repo.list<any>('transfer_shortcuts');
+    expect(sc).toMatchObject({ name: 'Cash → FIB', amount: 40_000, fee: null });
+    expect((await userTxs(repo)).map((t) => t.amount).sort((a, b) => a - b)).toEqual([-40_000, 40_000]); // no fee row
+  });
+
   test('repeating transfer to an I owe account saves transferAccountId and category, Remind me on', async () => {
     const { repo } = await mount(debtSetup);
     await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));

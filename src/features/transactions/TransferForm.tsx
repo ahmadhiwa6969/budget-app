@@ -142,7 +142,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
               fromAccountId: from!.id,
               toAccountId: to!.id,
               amount,
-              fee: feeMinor || null,
+              fee: repeating ? null : feeMinor || null, // the Fee row is hidden while repeating
             });
           } catch {
             setSaved(true);

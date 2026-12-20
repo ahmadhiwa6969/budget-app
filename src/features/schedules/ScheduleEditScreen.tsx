@@ -153,7 +153,8 @@ function Form({
       />
       {sheet === 'account' ? (
         <AccountPicker
-          accounts={onBudgetAccounts(data.accounts)}
+          // Same currency only: the keypad digits are read in this currency's minor units.
+          accounts={onBudgetAccounts(data.accounts).filter((a) => a.currency === currency)}
           onPick={(id) => {
             setAccountId(id);
             setSheet(null);
