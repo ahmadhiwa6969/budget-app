@@ -50,7 +50,7 @@ export function addDays(date: string, days: number): string {
   return today(new Date(y, m - 1, d + days));
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** "Today", "Yesterday" or "7 Dec 2026". */
 export function dateLabel(date: string, now: string = today()): string {

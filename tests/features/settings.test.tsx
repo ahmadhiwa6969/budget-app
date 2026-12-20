@@ -225,6 +225,12 @@ describe('more screen', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/settings/export');
   });
 
+  test('More has a Search row that pushes /search', async () => {
+    await mount(async () => undefined, () => <MoreScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: /^Search/ }));
+    expect(mockPush).toHaveBeenLastCalledWith('/search');
+  });
+
   test('Show tips again clears every tip key and confirms', async () => {
     const { db } = await mount(async () => undefined, () => <MoreScreen />);
     await act(async () => {

@@ -1,3 +1,4 @@
+import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -6,6 +7,7 @@ import type { Account } from '../../domain/types';
 import { Button } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useServices } from '../data';
+import { searchHref } from '../search/SearchScreen';
 import { AccountRow } from './AccountRow';
 import { AddAccountSheet } from './AddAccountSheet';
 import { accountTotals, iqdValue, isLiability } from './balances';
@@ -57,9 +59,19 @@ function AccountList() {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text accessibilityRole="header" style={styles.screenTitle}>
-          Accounts
-        </Text>
+        <View style={styles.titleRow}>
+          <Text accessibilityRole="header" style={styles.screenTitle}>
+            Accounts
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Search transactions"
+            style={styles.iconButton}
+            onPress={() => router.push(searchHref({}))}
+          >
+            <Feather name="search" size={22} color={theme.color.ink2} />
+          </Pressable>
+        </View>
         <View testID="accounts-total" style={styles.totalCard}>
           <Text style={styles.totalLabel}>Total</Text>
           <Text style={styles.totalValue}>{formatMoney(model.total, 'IQD', { withCode: true })}</Text>
@@ -111,7 +123,9 @@ function AccountList() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.bg },
   content: { paddingHorizontal: theme.space(4), paddingTop: theme.space(5), paddingBottom: theme.space(10) },
-  screenTitle: { fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, marginBottom: theme.space(3) },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: theme.space(2) },
+  screenTitle: { fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   totalCard: {
     paddingHorizontal: theme.space(4.5),
     paddingVertical: theme.space(4),

@@ -5,15 +5,23 @@ import { AgeOfMoneyCard } from '../../../src/features/reports/AgeOfMoneyCard';
 import { IncomeSpendingCard } from '../../../src/features/reports/IncomeSpendingCard';
 import { ForecastCard } from '../../../src/features/reports/ForecastCard';
 import { NetWorthCard } from '../../../src/features/reports/NetWorthCard';
+import { PayeeCard } from '../../../src/features/reports/PayeeCard';
 import { SpendingCard } from '../../../src/features/reports/SpendingCard';
 import { FORECAST_HORIZON_KEY, useForecastHorizon } from '../../../src/features/reports/useForecastHorizon';
 import { REPORTS_PERIOD_KEY, useReportPeriod } from '../../../src/features/reports/useReportPeriod';
 import { TipStoreProvider, type TipStore } from '../../../src/ui/components/TipStore';
 import { theme } from '../../../src/ui/theme';
-import type { ScheduledTransaction } from '../../../src/domain/types';
+import type { Payee, ScheduledTransaction } from '../../../src/domain/types';
+import { today } from '../../../src/data/serviceUtils';
 import type { ReportInput } from '../../../src/domain/reports';
 import type { Target } from '../../../src/domain/types';
-import { A, F, P, tx } from '../../support/reportFixtures';
+import { A, base, F, P, tx } from '../../support/reportFixtures';
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockPush, back: jest.fn(), navigate: jest.fn(), replace: jest.fn() }),
+}));
 
 const style = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style);
 
@@ -189,4 +197,39 @@ test('ForecastCard: basis line reads "based on your last 3 months + your schedul
   expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your last 3 months + your scheduled items');
   await render(<ForecastCard schedules={[{ ...rent, nextDate: null }]} today="2026-12-15" input={P} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
   expect(screen.getByTestId('forecast-basis')).toHaveTextContent(/^based on your last 3 months$/);
+});
+
+describe('PayeeCard', () => {
+  const month = today().slice(0, 7);
+  const payees: Payee[] = [
+    { ...base, id: 'p1', name: 'Hiwa Market', defaultCategoryId: null },
+    { ...base, id: 'p2', name: 'مطعم الأصدقاء', defaultCategoryId: null },
+  ];
+  const input: ReportInput = {
+    ...F,
+    transactions: [
+      tx({ account: 'cash', cat: 'groceries', date: `${month}-01`, iqd: -25_000, payee: 'p1' }),
+      tx({ account: 'cash', cat: 'groceries', date: `${month}-02`, iqd: 5_000, payee: 'p1' }),
+      tx({ account: 'cash', cat: 'eatingOut', date: `${month}-03`, iqd: -16_375, payee: 'p2' }),
+      tx({ account: 'cash', cat: 'rent', date: `${month}-04`, iqd: -430_000 }),
+    ],
+  };
+  const lastDay = `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, '0')}`;
+
+  test('PayeeCard lists top payees and opens Search for a payee and period', async () => {
+    await render(<PayeeCard input={input} payees={payees} period="this_month" />);
+    expect(screen.getByTestId('payee-card')).toHaveTextContent(/^Spending by payee/);
+    expect(screen.getByRole('button', { name: 'مطعم الأصدقاء, IQD 16,375' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Hiwa Market, IQD 20,000' }));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/search', params: { payee: 'p1', from: `${month}-01`, to: lastDay } });
+    expect(screen.getByText('Without a payee: IQD 430,000')).toBeTruthy();
+    expect(screen.getByText('Tap a payee to see its transactions')).toBeTruthy();
+  });
+
+  test('PayeeCard empty state', async () => {
+    await render(<PayeeCard input={{ ...F, transactions: [] }} payees={payees} period="this_month" />);
+    expect(screen.getByText('No spending in this period.')).toBeTruthy();
+    expect(screen.queryByText(/Without a payee/)).toBeNull();
+    expect(screen.queryByText('Tap a payee to see its transactions')).toBeNull();
+  });
 });

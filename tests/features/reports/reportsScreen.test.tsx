@@ -63,6 +63,7 @@ describe('reports screen', () => {
     expect(StyleSheet.flatten(within(screen.getByTestId(`spending-bar-${rent.groupId}`)).getByTestId('bar-fill').props.style))
       .toMatchObject({ width: '100%', backgroundColor: rent.color ?? defaultLook('Rent', 'Bills').color });
     expect(screen.queryByRole('button', { name: /^Money owed/ })).toBeNull(); // lending is not spending
+    expect(screen.getByTestId('payee-card')).toHaveTextContent(/Without a payee: IQD 550,000/);
   });
 
   test('tapping a group shows its categories and All groups returns', async () => {
@@ -77,7 +78,7 @@ describe('reports screen', () => {
   test('empty period shows No spending in this period. and the period is remembered', async () => {
     const { setShow } = await mount();
     await fireEvent.press(await screen.findByRole('button', { name: 'Last month' }));
-    expect(await screen.findByText('No spending in this period.')).toBeTruthy();
+    expect(await screen.findAllByText('No spending in this period.')).toHaveLength(2); // Spending and Spending by payee
     await act(async () => setShow(false));
     await act(async () => setShow(true));
     expect(await screen.findByRole('button', { name: 'Last month', selected: true })).toBeTruthy();

@@ -40,8 +40,18 @@ export function DateRow({ date, time, onChange }: { date: string; time: string |
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
-/** A month grid (Sunday first); future dates allowed. */
-export function DatePickerSheet({ date, onPick, onClose }: { date: string; onPick: (d: string) => void; onClose: () => void }) {
+/** A month grid (Sunday first); future dates allowed. `title` (optional) says what the date is for. */
+export function DatePickerSheet({
+  date,
+  title,
+  onPick,
+  onClose,
+}: {
+  date: string;
+  title?: string;
+  onPick: (d: string) => void;
+  onClose: () => void;
+}) {
   const [month, setMonth] = useState(date.slice(0, 7));
   const [y, m] = month.split('-').map(Number);
   const lead = new Date(y, m - 1, 1).getDay();
@@ -55,6 +65,11 @@ export function DatePickerSheet({ date, onPick, onClose }: { date: string; onPic
   return (
     <Sheet visible onClose={onClose}>
       <View testID="date-sheet">
+        {title ? (
+          <Text accessibilityRole="header" style={styles.sheetTitle}>
+            {title}
+          </Text>
+        ) : null}
         <MonthSwitcher month={month} onChange={setMonth} />
         <View style={styles.week}>
           {WEEKDAYS.map((d, i) => (
@@ -103,6 +118,7 @@ const styles = StyleSheet.create({
   value: { fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.ink },
   time: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, fontVariant: ['tabular-nums'] },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  sheetTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink, marginBottom: theme.space(2) },
   week: { flexDirection: 'row', justifyContent: 'space-between', marginTop: theme.space(1) },
   weekday: { width: 44, textAlign: 'center', fontFamily: theme.font.medium, fontSize: 12, color: theme.color.muted },
   day: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },

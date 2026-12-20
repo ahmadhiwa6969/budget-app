@@ -70,6 +70,12 @@ async function manualRate(services: Services, repo: Repository, rateMilli: numbe
 describe('accounts list', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  test('search icon opens /search', async () => {
+    await mount(async () => undefined, () => <AccountsScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Search transactions' }));
+    expect(mockPush).toHaveBeenCalledWith('/search');
+  });
+
   test('total shows USD at effective rate', async () => {
     await mount(
       async (s, repo) => {

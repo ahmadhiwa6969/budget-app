@@ -102,6 +102,11 @@ export function MoreScreen() {
       <Text style={styles.heading}>More</Text>
       <Group title="Budget">
         <ListRow
+          title="Search"
+          right={icon("search")}
+          onPress={() => goto("/search")}
+        />
+        <ListRow
           title="Categories"
           right={icon("tag")}
           onPress={() => goto("/categories")}
