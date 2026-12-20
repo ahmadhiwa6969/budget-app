@@ -3,25 +3,30 @@ import { StyleSheet, Text, View } from 'react-native';
 import { forecast, HORIZONS, monthLabel, type Horizon } from '../../domain/forecast';
 import { formatMoney } from '../../domain/money';
 import type { ReportInput } from '../../domain/reports';
+import type { ScheduledTransaction } from '../../domain/types';
 import { Chip } from '../../ui/components';
 import { theme } from '../../ui/theme';
 
 const BAR_MAX = 64;
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** `month` must be the current month: the pace comes from the months before it. */
+/** `month` must be the current month (the one `today` is in): the pace comes from the months before it. */
 export function ForecastCard({
   input,
+  schedules,
+  today,
   month,
   horizon,
   onHorizon,
 }: {
   input: ReportInput;
+  schedules: ScheduledTransaction[];
+  today: string;
   month: string;
   horizon: Horizon;
   onHorizon: (h: Horizon) => void;
 }) {
-  const f = useMemo(() => forecast(input, month, horizon), [input, month, horizon]);
+  const f = useMemo(() => forecast(input, month, horizon, { schedules, today }), [input, schedules, today, month, horizon]);
 
   return (
     <View testID="forecast-card" style={styles.card}>
@@ -53,7 +58,8 @@ function ForecastBody({ f, horizon }: { f: Extract<ReturnType<typeof forecast>, 
   const { points } = f;
   const last = points[points.length - 1];
   const max = Math.max(0, ...points.map((p) => Math.abs(p.wallets)));
-  const basis = f.basis === 'targets' ? 'based on your targets' : `based on your last ${f.monthsUsed === 1 ? 'month' : `${f.monthsUsed} months`}`;
+  const pace = f.basis === 'targets' ? 'based on your targets' : `based on your last ${f.monthsUsed === 1 ? 'month' : `${f.monthsUsed} months`}`;
+  const basis = f.scheduled ? `${pace} + your scheduled items` : pace;
 
   return (
     <>
