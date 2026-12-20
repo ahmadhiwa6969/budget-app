@@ -15,6 +15,7 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
+import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
@@ -35,6 +36,8 @@ type RateServices = ReturnType<typeof createRateServices>;
 const RATE_REFRESH_MS = 3_600_000;
 /** Web only: how often an open, visible tab re-reads data other devices may have written. */
 const WEB_REFETCH_MS = 60_000;
+/** Synced device, back in the foreground: auto-enter runs anyway if no sync run starts within this. */
+const RESUME_SYNC_WAIT_MS = 10_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
@@ -75,6 +78,12 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   // Same condition as the sync effect below: this device syncs its SQLite copy with Supabase.
   const syncOn = !!repo && native && !!db && !!client && !!budgetId;
+  // Auto-entering due scheduled rows: the loaded services (set by the load effect) and, on a synced
+  // device, the repo whose first sync run of this session has ended (set by the sync effect).
+  const autoEnterServices = useRef<{ repo: Repository; services: Services } | null>(null);
+  const firstSyncEnded = useRef<Repository | null>(null);
+  // Synced device: waits for the engine's next sync run to end (set by the sync effect).
+  const afterNextSync = useRef<{ repo: Repository; wait(fn: () => void): () => void } | null>(null);
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
@@ -93,6 +102,26 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     // Revaluation needs the seeded system categories, so a brand-new budget waits for onboarding.
     let seeded = false;
     let running: Promise<void> | null = null;
+    let loadedServices: Services | null = null;
+    // Due scheduled rows: on load (web, unsynced device) or once the first sync run ended (synced
+    // device), and again on every return to the foreground. autoEnterSafely shares a run in flight.
+    const autoEnter = () => {
+      if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo)) void autoEnterSafely(loadedServices);
+    };
+    // Back in the foreground. A synced device first lets the sync run the resume starts pull what
+    // other devices did meanwhile (bounded, in case no run starts); before the session's first run
+    // has ended, that run's own callback does it.
+    let resumeWait: (() => void) | null = null;
+    const autoEnterOnResume = () => {
+      if (!syncOn) return autoEnter();
+      const waiter = afterNextSync.current;
+      if (firstSyncEnded.current !== repo || waiter?.repo !== repo) return;
+      resumeWait?.();
+      resumeWait = waiter.wait(() => {
+        resumeWait = null;
+        autoEnter();
+      });
+    };
     const refreshRates = async () => {
       if (!seeded) {
         const fx = await repo.list<Category>('categories', { systemKey: 'fx_rate_change' });
@@ -119,6 +148,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     const appState = AppState.addEventListener('change', (s) => {
       if (s !== 'active') return;
       refresh();
+      autoEnterOnResume();
       repo.refresh?.(); // web: pick up what other devices wrote while the tab was hidden
     });
     const hourly = setInterval(refresh, RATE_REFRESH_MS);
@@ -140,6 +170,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         const getRate = rateGetter(rates);
         const services = createServices(repo, getRate);
         setLoaded({ repo, services, rateServices, getRate });
+        loadedServices = services;
+        autoEnterServices.current = { repo, services };
+        autoEnter();
         // A budget seeded only part-way (web seeding is not atomic) gets its system categories back.
         services
           .repairSystemCategories()
@@ -159,6 +192,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     );
     return () => {
       alive = false;
+      resumeWait?.();
+      if (autoEnterServices.current?.repo === repo) autoEnterServices.current = null;
       unsub();
       appState?.remove();
       clearInterval(hourly);
@@ -199,6 +234,14 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
           if (alive && !isNetworkError(e)) console.warn('Could not fill category looks:', e);
         }),
     );
+    // Due scheduled rows wait for this session's first sync run to end (see autoEnter in the load effect).
+    const offAutoEnter = runAfterFirstSyncRun(engine, () => {
+      if (!alive) return;
+      firstSyncEnded.current = repo;
+      const loaded = autoEnterServices.current;
+      if (loaded?.repo === repo) void autoEnterSafely(loaded.services);
+    });
+    afterNextSync.current = { repo, wait: (fn) => runAfterNextSyncRun(engine, fn, RESUME_SYNC_WAIT_MS) };
     engine.start();
 
     // A budget found through budget_members is empty here until the first sync has pulled it:
@@ -221,6 +264,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       alive = false;
       unsub();
       offLooks();
+      offAutoEnter();
+      if (firstSyncEnded.current === repo) firstSyncEnded.current = null;
+      if (afterNextSync.current?.repo === repo) afterNextSync.current = null;
       unbind();
       engine.stop();
       setSync(IDLE_SYNC);
@@ -351,7 +397,14 @@ export function useSyncStatus(): SyncState {
   return useContext(SyncCtx);
 }
 
-const BUDGET_TABLES: TableName[] = ['accounts', 'categories', 'transactions', 'subtransactions', 'assignments'];
+export const BUDGET_TABLES: TableName[] = [
+  'accounts',
+  'categories',
+  'scheduled_transactions',
+  'transactions',
+  'subtransactions',
+  'assignments',
+];
 
 /**
  * The month's budget view; null while loading. Recomputes after writes (bursts coalesced).

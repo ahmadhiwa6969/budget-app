@@ -9,6 +9,8 @@ import { Chip } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { useBudget, useServices } from '../data';
+import { defaultRemind, endsError, endsFields, NO_REPEAT, scheduleOf } from '../schedules/repeatDraft';
+import { EditScheduleRow, RepeatRows } from '../schedules/RepeatRows';
 import { useAction } from '../shared/useAction';
 import { AccountChips } from './AccountPicker';
 import { CategoryPicker } from './CategoryPicker';
@@ -59,9 +61,23 @@ export function TransferForm({ common }: { common: FormCommon }) {
   const picked = data.categories.find((c) => c.id === categoryId);
   // Ready to Assign fits only borrowed money; a debt payment needs a spending category.
   const category = liability && picked && (borrowed || picked.systemKey !== 'rta') ? picked : undefined;
+  const schedule = scheduleOf(edit, data.schedules);
+  // Repeating transfers need one currency; a row a schedule entered links to its schedule instead.
+  const canRepeat = !cross && !schedule;
+  const repeat = canRepeat ? common.repeat : NO_REPEAT;
+  const repeating = repeat.rule !== null;
   const canSave =
-    !!from && !!to && from.id !== to.id && amount > 0 && (!cross || receivedMinor > 0) && (!liability || !!category) && !busy && !saved;
-  const field = target === 'received' && !cross ? 'amount' : target;
+    !!from &&
+    !!to &&
+    from.id !== to.id &&
+    amount > 0 &&
+    (!cross || receivedMinor > 0) &&
+    (!liability || !!category) &&
+    !endsError(repeat, common.date) &&
+    !busy &&
+    !saved;
+  // A repeating transfer has no fee.
+  const field = (target === 'received' && !cross) || (target === 'fee' && repeating) ? 'amount' : target;
   const keypad = {
     amount: { digits, set: common.setDigits, currency: fromCur },
     fee: { digits: fitDigits(fee, fromCur), set: setFee, currency: fromCur },
@@ -93,12 +109,30 @@ export function TransferForm({ common }: { common: FormCommon }) {
         name: common.name.trim() || null,
         categoryId: liability ? category!.id : undefined,
       };
+      const scheduleInput = repeat.rule
+        ? {
+            accountId: from!.id,
+            transferAccountId: to!.id,
+            categoryId: liability ? category!.id : null,
+            name: input.name,
+            amount: -amount,
+            rule: repeat.rule,
+            startDate: common.date,
+            ...endsFields(repeat.ends),
+            remind: repeat.remind ?? defaultRemind('transfer', to),
+          }
+        : null;
       if (edit) {
         const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
         await services.updateTransfer(edit.id, { ...input, force });
+        if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
+        // Saving an auto-entered transfer confirms both sides.
+        if (!edit.approved || (peer && !peer.approved)) await services.approveTransaction(edit.id);
       } else {
         if (!added.current) {
-          await services.addTransfer({ ...input, fee: feeMinor || undefined });
+          // A schedule enters this first occurrence itself.
+          if (scheduleInput) await services.createSchedule(scheduleInput);
+          else await services.addTransfer({ ...input, fee: feeMinor || undefined });
           added.current = true;
         }
         if (asShortcut) {
@@ -108,7 +142,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
               fromAccountId: from!.id,
               toAccountId: to!.id,
               amount,
-              fee: feeMinor || null,
+              fee: repeating ? null : feeMinor || null, // the Fee row is hidden while repeating
             });
           } catch {
             setSaved(true);
@@ -150,7 +184,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
               active={field === 'received'}
             />
           ) : null}
-          {!edit ? (
+          {!edit && !repeating ? (
             <FormRow
               label="Fee"
               value={feeMinor > 0 ? formatMoney(feeMinor, fromCur) : 'None'}
@@ -167,6 +201,10 @@ export function TransferForm({ common }: { common: FormCommon }) {
             />
           ) : null}
           <DateRow date={common.date} time={common.time} onChange={common.setDate} />
+          {schedule ? <EditScheduleRow scheduleId={schedule.id} /> : null}
+          {canRepeat ? (
+            <RepeatRows value={common.repeat} onChange={common.setRepeat} mode="transfer" toAccount={to} startDate={common.date} />
+          ) : null}
         </Card>
         {!edit ? (
           <View style={styles.toggle}>

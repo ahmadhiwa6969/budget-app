@@ -11,6 +11,7 @@ import type {
   Category,
   CategoryGroup,
   Payee,
+  ScheduledTransaction,
   Subtransaction,
   Transaction,
 } from '../domain/types';
@@ -70,7 +71,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
     });
   }
 
-  /** Moves transactions, subtransactions, assignments (summed per month) and payee defaults, then deletes. */
+  /** Moves transactions, subtransactions, assignments (summed per month), payee defaults and schedules, then deletes. */
   async function replaceCategory(sourceId: string, replacementId: string): Promise<void> {
     if (!replacementId || replacementId === sourceId)
       throw new Error('A different replacement category is required');
@@ -95,6 +96,9 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       }
       for (const p of await tx.list<Payee>('payees', { defaultCategoryId: sourceId }))
         await tx.upsert<Payee>('payees', { ...editable(p), defaultCategoryId: replacementId });
+      // Schedules too: a schedule left on a deleted category could never be entered again.
+      for (const s of await tx.list<ScheduledTransaction>('scheduled_transactions', { categoryId: sourceId }))
+        await tx.upsert<ScheduledTransaction>('scheduled_transactions', { ...editable(s), categoryId: replacementId });
       await tx.softDelete('categories', sourceId);
     });
   }
@@ -253,6 +257,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
             approved: true,
             categorySource: 'manual',
             flag: null,
+            scheduleId: null,
           });
         }
         return account;

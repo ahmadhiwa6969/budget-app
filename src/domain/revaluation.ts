@@ -62,6 +62,7 @@ export function computeRevaluation(
       approved: true,
       categorySource: 'manual',
       flag: null,
+      scheduleId: null,
     });
   }
   return out;

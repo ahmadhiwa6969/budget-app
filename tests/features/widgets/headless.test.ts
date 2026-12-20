@@ -1,7 +1,9 @@
 import { createMemoryRepository } from '../../../src/data/memoryRepository';
 import { createServices } from '../../../src/data/services';
 import { createSqliteRepository, setSetting } from '../../../src/data/sqliteRepository';
-import type { Account, Category, Transaction } from '../../../src/domain/types';
+import { today } from '../../../src/data/serviceUtils';
+import { shiftDays } from '../../../src/domain/schedule';
+import type { Account, Category, ScheduledTransaction, Transaction } from '../../../src/domain/types';
 import { testDeviceDb } from '../../support/sessionFakes';
 
 let mockQueue: any[] = [];
@@ -118,6 +120,60 @@ describe('runWidgetSave', () => {
     const rows = await createSqliteRepository(first, 'b1').list<Transaction>('transactions');
     expect(rows).toHaveLength(1);
     expect(mockSnapshots.at(-1)).toMatchObject({ budgetId: 'b1', ready: true });
+  });
+
+  test('bootstrapped run also enters due scheduled rows', async () => {
+    const yesterday = shiftDays(today(), -1);
+    const driver = testDeviceDb({ 'budget.id': 'b1' }, async (db) => {
+      const repo = createSqliteRepository(db, 'b1');
+      const { acc } = await seed(repo);
+      await repo.upsert<ScheduledTransaction>('scheduled_transactions', {
+        accountId: acc.id, transferAccountId: null, categoryId: null, payeeId: null, name: 'Gym', amount: -7_000,
+        rule: { freq: 'week', every: 1 }, anchorDay: Number(yesterday.slice(8, 10)), startDate: yesterday, endDate: null,
+        maxCount: null, enteredCount: 0, nextDate: yesterday, remind: false,
+      } as any);
+    });
+    const db = await driver.open();
+    mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
+    await runWidgetSave(); // no widget entries queued: the task still enters what is due
+    const rows = (await createSqliteRepository(db, 'b1').list<Transaction>('transactions')).filter((t) => t.name === 'Gym');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ date: yesterday, amount: -7_000, approved: false });
+    expect(mockSnapshots).toHaveLength(1);
+  });
+
+  test('a live drain does not auto-enter (the mounted app does, after its sync)', async () => {
+    const repo = createMemoryRepository('b1');
+    const { services, acc, food } = await seed(repo);
+    await repo.upsert<ScheduledTransaction>('scheduled_transactions', {
+      accountId: acc.id, transferAccountId: null, categoryId: null, payeeId: null, name: 'Gym', amount: -7_000,
+      rule: { freq: 'week', every: 1 }, anchorDay: 1, startDate: today(), endDate: null,
+      maxCount: null, enteredCount: 0, nextDate: today(), remind: false,
+    } as any);
+    const autoEnterDue = jest.spyOn(services, 'autoEnterDue');
+    registerLiveTarget({ repo, services, budgetId: 'b1', getRate: getRate as any, db: null });
+    mockQueue = [entry('b1', acc.id, food)];
+    await runWidgetSave();
+    expect(mockCompleted).toEqual([expect.objectContaining({ ok: true })]);
+    expect(autoEnterDue).not.toHaveBeenCalled();
+    expect((await repo.list<Transaction>('transactions')).filter((t) => t.name === 'Gym')).toHaveLength(0);
+    expect(mockSnapshots).toHaveLength(1);
+  });
+
+  test('widgets cleared while the bootstrapped run auto-enters: no snapshot is published', async () => {
+    const { bumpSnapshotGeneration } = require('../../../src/features/widgets/liveTarget');
+    const autoEnter = require('../../../src/features/schedules/autoEnter');
+    const driver = testDeviceDb({ 'budget.id': 'b1' }, async (db) => void (await seed(createSqliteRepository(db, 'b1'))));
+    const db = await driver.open();
+    mockDriver.current = { open: jest.fn(async () => db), destroy: jest.fn() };
+    const spy = jest.spyOn(autoEnter, 'autoEnterSafely').mockImplementation(async () => bumpSnapshotGeneration()); // a sign-out lands mid-run
+    try {
+      await runWidgetSave();
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(mockSnapshots).toHaveLength(0);
   });
 
   test('bootstrapTarget closes the db it opened when reading the budget or the rates throws', async () => {

@@ -17,7 +17,7 @@ let n = 0;
 const tx = (accountId: string, categoryId: string | null, date: string, amount = -1000, over: Partial<Transaction> = {}): Transaction => ({
   ...base, id: `t${n++}`, accountId, date, time: null, amount, amountIqd: amount, rateMilli: 1000, payeeId: null, categoryId,
   name: null, kind: 'normal', transferPeerId: null, transferAccountId: null, cleared: 'uncleared', approved: true,
-  categorySource: 'manual', flag: null, ...over,
+  categorySource: 'manual', flag: null, scheduleId: null, ...over,
 });
 const repeat = (k: number, f: () => Transaction) => Array.from({ length: k }, f);
 

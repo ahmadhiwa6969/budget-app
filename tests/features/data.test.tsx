@@ -49,6 +49,7 @@ jest.mock('../../src/data/sync/syncEngine', () => {
 
 import { fetchLiveRates } from '../../src/platform/fx';
 import {
+  BUDGET_TABLES,
   DataProvider,
   defaultRepoFactory,
   type RepoFactory,
@@ -63,7 +64,8 @@ import { SessionProvider } from '../../src/features/session';
 import { today } from '../../src/data/serviceUtils';
 import { createServices, type Services } from '../../src/data/services';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
-import type { Category } from '../../src/domain/types';
+import { shiftDays } from '../../src/domain/schedule';
+import type { Account, Category, ScheduledTransaction, Transaction } from '../../src/domain/types';
 
 const MONTH = today().slice(0, 7);
 
@@ -133,6 +135,49 @@ describe('data providers', () => {
       await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 350_000 });
     });
     await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('350000'));
+  });
+
+  test('useBudget reloads after a schedule write', async () => {
+    const reads = { accounts: 0 };
+    const counting: RepoFactory = (ctx) => {
+      const repo = defaultRepoFactory(ctx);
+      return {
+        ...repo,
+        async list(table: any, where?: any) {
+          if (table === 'accounts') reads.accounts++;
+          return repo.list(table, where);
+        },
+      } as Repository;
+    };
+    const out: Out = {};
+    await render(
+      <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+        <DataProvider repoFactory={counting}>
+          <Probe out={out} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('0'));
+    let accountId = '';
+    await act(async () => {
+      await out.services!.seedBudget('Home', []);
+      accountId = (await out.services!.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 })).id;
+    });
+    await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('0'));
+    // Let any reload queued by the writes above settle before counting.
+    await act(async () => {
+      await out.repo!.list('rates');
+    });
+    const before = reads.accounts;
+    await act(async () => {
+      await out.repo!.upsert('scheduled_transactions', {
+        accountId, transferAccountId: null, categoryId: null, payeeId: null, name: 'Rent', amount: -1,
+        rule: { freq: 'month', every: 1 }, anchorDay: 1, startDate: '2027-01-01', endDate: null, maxCount: null,
+        enteredCount: 0, nextDate: '2027-01-01', remind: false,
+      } as any);
+    });
+    await waitFor(() => expect(reads.accounts).toBeGreaterThan(before));
+    expect(BUDGET_TABLES).toContain('scheduled_transactions');
   });
 
   /** Wraps the real repository so a test can make list() fail for one table. */
@@ -331,5 +376,180 @@ describe('final review fixes: refresh paths', () => {
       await act(async () => mockEngine.emit('idle', new Date().toISOString()));
       await waitFor(async () => expect(await missing(out.repo!)).toBe(0));
     });
+  });
+});
+
+describe('auto-enter of due scheduled transactions', () => {
+  const YESTERDAY = shiftDays(today(), -1);
+  /** A schedule written straight to the store (as sync would), due since `date`. */
+  const dueSchedule = (repo: Repository, accountId: string, name: string, date = YESTERDAY) =>
+    repo.upsert<ScheduledTransaction>('scheduled_transactions', {
+      accountId, transferAccountId: null, categoryId: null, payeeId: null, name, amount: -7_000,
+      rule: { freq: 'month', every: 1 }, anchorDay: Number(date.slice(8, 10)), startDate: date, endDate: null,
+      maxCount: null, enteredCount: 0, nextDate: date, remind: false,
+    } as any);
+  /** Device data: a seeded budget, a Cash account and a monthly Gym schedule due yesterday. */
+  const withDueSchedule = async (db: any) => {
+    const repo = createSqliteRepository(db, 'b1');
+    const services = createServices(repo, () => 1000);
+    await services.seedBudget('Home', []);
+    const cash = await services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    await dueSchedule(repo, cash.id, 'Gym');
+  };
+  const scheduled = async (repo: Repository) =>
+    (await repo.list<Transaction>('transactions')).filter((t) => t.scheduleId !== null);
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
+
+  test('auto-enters due occurrences when the data loads (unsynced device)', async () => {
+    const out: Out = {};
+    await render(
+      <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' }, withDueSchedule)}>
+        <DataProvider>
+          <Probe out={out} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    await screen.findByTestId('rta');
+    await waitFor(async () => {
+      const rows = await scheduled(out.repo!);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ name: 'Gym', date: YESTERDAY, amount: -7_000, approved: false });
+    });
+  });
+
+  test('synced device waits for the first sync run to end', async () => {
+    mockEngine.listeners.clear();
+    mockEngine.status = 'idle';
+    mockEngine.lastSyncedAt = null;
+    const out: Out = {};
+    const client = fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } });
+    await render(
+      <SessionProvider client={client as any} deviceDb={testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, withDueSchedule)}>
+        <DataProvider>
+          <Probe out={out} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    await screen.findByTestId('rta');
+    await settle();
+    expect(await scheduled(out.repo!)).toHaveLength(0); // not on load
+    await act(async () => mockEngine.emit('syncing'));
+    await settle();
+    expect(await scheduled(out.repo!)).toHaveLength(0); // not while the run is in flight
+    await act(async () => mockEngine.emit('offline'));
+    await waitFor(async () => expect(await scheduled(out.repo!)).toHaveLength(1));
+  });
+
+  describe('synced device, back in the foreground', () => {
+    /** Captures AppState listeners, and the 10 s resume bound (other timers run for real). */
+    function captureResume() {
+      const appState: ((s: string) => void)[] = [];
+      const bounds: (() => void)[] = [];
+      const spyApp = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {
+        appState.push(cb);
+        return { remove: () => appState.splice(appState.indexOf(cb), 1) } as any;
+      });
+      // A plain wrapper, not a jest mock: Testing Library treats a mocked setTimeout as fake timers.
+      const realSetTimeout = global.setTimeout;
+      global.setTimeout = ((fn: () => void, ms?: number, ...rest: any[]) => {
+        if (ms !== 10_000) return realSetTimeout(fn, ms, ...rest);
+        bounds.push(fn);
+        return realSetTimeout(() => {}, 1e9);
+      }) as any;
+      return {
+        foreground: () => act(async () => appState.forEach((cb) => cb('active'))),
+        expireBound: () => act(async () => bounds.splice(0).forEach((fn) => fn())),
+        restore: () => {
+          spyApp.mockRestore();
+          global.setTimeout = realSetTimeout;
+        },
+      };
+    }
+
+    /** Mounts synced, lets the first run end (Gym entered), then adds Rent due today from "another device". */
+    async function mountSyncedPastFirstRun() {
+      mockEngine.listeners.clear();
+      mockEngine.status = 'idle';
+      mockEngine.lastSyncedAt = null;
+      const out: Out = {};
+      const client = fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } });
+      await render(
+        <SessionProvider client={client as any} deviceDb={testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, withDueSchedule)}>
+          <DataProvider>
+            <Probe out={out} />
+          </DataProvider>
+        </SessionProvider>,
+      );
+      await screen.findByTestId('rta');
+      await act(async () => mockEngine.emit('syncing'));
+      await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+      await waitFor(async () => expect(await scheduled(out.repo!)).toHaveLength(1));
+      const [cash] = await out.repo!.list<Account>('accounts');
+      await act(async () => void (await dueSchedule(out.repo!, cash.id, 'Rent', today())));
+      return out as Required<Out>;
+    }
+
+    test('waits for the sync run the resume starts to end', async () => {
+      const c = captureResume();
+      try {
+        const out = await mountSyncedPastFirstRun();
+        await c.foreground();
+        await settle();
+        expect(await scheduled(out.repo)).toHaveLength(1); // not before the pull
+        await act(async () => mockEngine.emit('syncing'));
+        await settle();
+        expect(await scheduled(out.repo)).toHaveLength(1); // not while it runs
+        await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+        await waitFor(async () => expect((await scheduled(out.repo)).map((r) => r.name).sort()).toEqual(['Gym', 'Rent']));
+      } finally {
+        c.restore();
+      }
+    });
+
+    test('runs anyway when no sync run starts within the bound', async () => {
+      const c = captureResume();
+      try {
+        const out = await mountSyncedPastFirstRun();
+        await c.foreground();
+        await settle();
+        expect(await scheduled(out.repo)).toHaveLength(1);
+        await c.expireBound();
+        await waitFor(async () => expect((await scheduled(out.repo)).map((r) => r.name).sort()).toEqual(['Gym', 'Rent']));
+      } finally {
+        c.restore();
+      }
+    });
+  });
+
+  test('foreground resume runs it again', async () => {
+    const appState: ((s: string) => void)[] = [];
+    const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {
+      appState.push(cb);
+      return { remove: () => appState.splice(appState.indexOf(cb), 1) } as any;
+    });
+    try {
+      const out: Out = {};
+      await render(
+        <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' }, withDueSchedule)}>
+          <DataProvider>
+            <Probe out={out} />
+          </DataProvider>
+        </SessionProvider>,
+      );
+      await screen.findByTestId('rta');
+      await waitFor(async () => expect(await scheduled(out.repo!)).toHaveLength(1));
+      // Another device's schedule arrives, due today; nothing enters it until the app comes back.
+      const [cash] = await out.repo!.list<Account>('accounts');
+      await act(async () => void (await dueSchedule(out.repo!, cash.id, 'Rent', today())));
+      await settle();
+      expect(await scheduled(out.repo!)).toHaveLength(1);
+      await act(async () => appState.forEach((cb) => cb('active')));
+      await waitFor(async () => {
+        const rows = await scheduled(out.repo!);
+        expect(rows.map((r) => r.name).sort()).toEqual(['Gym', 'Rent']);
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

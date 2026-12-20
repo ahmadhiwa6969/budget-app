@@ -264,6 +264,29 @@ describe('register', () => {
     expect(within(screen.getByRole('button', { name: /^Bread/ })).queryByText(glyph, { includeHiddenElements: true })).toBeNull();
   });
 
+  test('an unapproved scheduled row shows the Scheduled tag', async () => {
+    const ids: Record<string, string> = {};
+    await mount(
+      async (s, repo) => {
+        const cash = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+        ids.cash = cash.id;
+        const sch = await s.createSchedule({
+          accountId: cash.id, amount: -7_000, name: 'Gym', rule: { freq: 'week', every: 1 }, startDate: today(), remind: false,
+        });
+        ids.approved = (await repo.list<Transaction>('transactions', { scheduleId: sch.id }))[0].id;
+        ids.pending = (await s.addTransaction({ accountId: cash.id, date: today(), amount: -9_000, name: 'Rent', approved: false, scheduleId: sch.id })).id;
+        ids.plain = (await s.addTransaction({ accountId: cash.id, date: today(), amount: -1_000, name: 'Tea', approved: false })).id;
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await screen.findByRole('header', { name: 'Cash' });
+    const tag = within(screen.getByTestId(`tx-${ids.pending}`)).getByTestId('scheduled-tag');
+    expect(tag).toHaveTextContent('Scheduled');
+    // An approved scheduled row, and an unapproved row no schedule made, have no tag.
+    expect(within(screen.getByTestId(`tx-${ids.approved}`)).queryByTestId('scheduled-tag')).toBeNull();
+    expect(within(screen.getByTestId(`tx-${ids.plain}`)).queryByTestId('scheduled-tag')).toBeNull();
+  });
+
   test('cleared indicator toggles uncleared ↔ cleared; reconciled rows do not toggle', async () => {
     const { repo, services, ids } = await cashRegister();
     expect(screen.getByText('Cleared 100,000')).toBeTruthy();

@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { PERIODS } from '../../domain/reports';
+import type { ScheduledTransaction } from '../../domain/types';
 import { Chip } from '../../ui/components';
+import { useRows } from '../shared/useRows';
 import { theme } from '../../ui/theme';
 import { AgeOfMoneyCard } from './AgeOfMoneyCard';
 import { ForecastCard } from './ForecastCard';
@@ -19,6 +21,7 @@ export function ReportsScreen() {
   const { period, setPeriod } = useReportPeriod();
   const { horizon, setHorizon } = useForecastHorizon();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const schedules = useRows<ScheduledTransaction>('scheduled_transactions') ?? [];
   const todayIso = today();
   const currentMonth = todayIso.slice(0, 7);
   return (
@@ -37,7 +40,7 @@ export function ReportsScreen() {
             <SpendingCard input={input} period={period} />
             <IncomeSpendingCard input={input} month={currentMonth} />
             <NetWorthCard input={input} month={currentMonth} onOpen={() => setSheetOpen(true)} />
-            <ForecastCard input={input} month={currentMonth} horizon={horizon} onHorizon={setHorizon} />
+            <ForecastCard input={input} schedules={schedules} today={todayIso} month={currentMonth} horizon={horizon} onHorizon={setHorizon} />
             <AgeOfMoneyCard input={input} today={todayIso} />
           </>
         ) : null}

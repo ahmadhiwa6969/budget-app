@@ -45,6 +45,10 @@ describe('exportJson', () => {
     await svc.addTransaction({ accountId: a.id, date: '2026-12-01', amount: -5000, categoryId: await cat('Groceries'), payeeName: 'Shop' });
     const gone = await svc.addTransaction({ accountId: a.id, date: '2026-12-02', amount: -100, categoryId: await cat('Fuel') });
     await svc.deleteTransaction(gone.id);
+    const s = await svc.createSchedule(
+      { accountId: a.id, categoryId: await cat('Fuel'), amount: -2000, rule: { freq: 'month', every: 1 }, startDate: '2027-01-05', remind: false },
+      '2026-12-09',
+    );
     const now = new Date('2026-12-09T10:00:00.000Z');
     const parsed = JSON.parse(await exportJson(repo, now));
     expect(parsed.version).toBe(1);
@@ -53,6 +57,8 @@ describe('exportJson', () => {
     for (const t of EXPORT_TABLES) expect(parsed[t]).toHaveLength((await repo.list(t)).length);
     expect(parsed.transactions.some((t: Transaction) => t.id === gone.id)).toBe(false);
     expect(parsed.transactions.length).toBeGreaterThan(0);
+    expect(EXPORT_TABLES).toContain('scheduled_transactions');
+    expect(parsed.scheduled_transactions).toEqual([expect.objectContaining({ id: s.id, rule: { freq: 'month', every: 1 } })]);
   });
 });
 

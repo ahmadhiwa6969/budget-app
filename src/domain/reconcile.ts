@@ -38,6 +38,7 @@ export function reconcile(
           approved: true,
           categorySource: 'manual',
           flag: null,
+          scheduleId: null,
         };
   return { adjustment, toReconcile: mine.filter((t) => t.cleared === 'cleared').map((t) => t.id) };
 }

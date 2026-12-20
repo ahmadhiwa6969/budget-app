@@ -4,7 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { Repository } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
-import type { Account, Assignment, Category, CategoryGroup } from '../../src/domain/types';
+import { getSetting } from '../../src/data/sqliteRepository';
+import { shiftDays } from '../../src/domain/schedule';
+import type { Account, Assignment, Category, CategoryGroup, ScheduledTransaction, Transaction } from '../../src/domain/types';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
 import { SessionProvider } from '../../src/features/session';
 import { PlanScreen } from '../../src/features/plan/PlanScreen';
@@ -43,8 +45,9 @@ function Inner({ out }: { out: Out }) {
  */
 async function mount(seed = true) {
   const out: Out = {};
+  const deviceDb = testDeviceDb({ 'budget.id': 'b1' });
   await render(
-    <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+    <SessionProvider client={null} deviceDb={deviceDb}>
       <DataProvider>
         <Probe out={out} />
       </DataProvider>
@@ -68,7 +71,7 @@ async function mount(seed = true) {
       await services.addTransaction({ accountId: cash.id, date, amount: -10_000, categoryId: ids.Fuel });
     });
   }
-  return { services, repo, ids, setShow: out.setShow! };
+  return { services, repo, ids, setShow: out.setShow!, deviceDb };
 }
 
 const assigned = async (repo: Repository, id: string) =>
@@ -377,6 +380,122 @@ describe('plan screen', () => {
       expect(screen.queryByRole('button', { name: /^Fuel/ })).toBeNull();
       await fireEvent.press(screen.getByRole('button', { name: 'Overspent 1' }));
       expect(screen.getByRole('button', { name: /^Fuel/ })).toBeTruthy();
+    });
+  });
+
+  describe('Coming up', () => {
+    const T = today();
+    /** Gym −25,000 weekly from today+3 and Rent −400,000 monthly from today+40, both on Cash. */
+    async function withSchedules() {
+      const ctx = await mount();
+      const [cash] = await ctx.repo.list<Account>('accounts');
+      let gym = '';
+      let rent = '';
+      await act(async () => {
+        gym = (
+          await ctx.services.createSchedule({
+            accountId: cash.id,
+            amount: -25_000,
+            name: 'Gym',
+            categoryId: ctx.ids.Fuel,
+            rule: { freq: 'week', every: 1 },
+            startDate: shiftDays(T, 3),
+            remind: false,
+          })
+        ).id;
+        rent = (
+          await ctx.services.createSchedule({
+            accountId: cash.id,
+            amount: -400_000,
+            name: 'Rent',
+            rule: { freq: 'month', every: 1 },
+            startDate: shiftDays(T, 40),
+            remind: false,
+          })
+        ).id;
+      });
+      await screen.findByTestId('coming-up');
+      return { ...ctx, gym, rent };
+    }
+    const rowIds = () =>
+      within(screen.getByTestId('coming-up'))
+        .queryAllByTestId(/^upcoming-/)
+        .map((r) => r.props.testID);
+
+    test('Coming up lists the next 30 days soonest first with name, amount and account', async () => {
+      const { gym } = await withSchedules();
+      await waitFor(() =>
+        expect(rowIds()).toEqual([3, 10, 17, 24].map((n) => `upcoming-${gym}-${shiftDays(T, n)}`)),
+      );
+      const row = screen.getByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`);
+      expect(within(row).getByText('Gym')).toBeTruthy();
+      expect(within(row).getByText('IQD 25,000')).toBeTruthy();
+      expect(within(row).getByText('Cash')).toBeTruthy();
+      const [y, m, d] = shiftDays(T, 3).split('-').map(Number);
+      const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1];
+      expect(within(row).getByText(`${d} ${month} ${y}`)).toBeTruthy();
+      // Fuel's badge (truck icon by default) is shown.
+      expect(within(row).getByText(render_glyph('truck'), { includeHiddenElements: true })).toBeTruthy();
+    });
+
+    test("Enter now and Skip appear only on a schedule's next occurrence", async () => {
+      const { gym } = await withSchedules();
+      const next = await screen.findByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`);
+      expect(within(next).getByRole('button', { name: 'Enter now' })).toBeTruthy();
+      expect(within(next).getByRole('button', { name: 'Skip' })).toBeTruthy();
+      const later = screen.getByTestId(`upcoming-${gym}-${shiftDays(T, 10)}`);
+      expect(within(later).queryByRole('button', { name: 'Enter now' })).toBeNull();
+      expect(within(later).queryByRole('button', { name: 'Skip' })).toBeNull();
+    });
+
+    test('Enter now creates the row; Skip moves the next date', async () => {
+      const { gym, repo } = await withSchedules();
+      const next = await screen.findByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`);
+      await fireEvent.press(within(next).getByRole('button', { name: 'Enter now' }));
+      await waitFor(async () => {
+        const rows = await repo.list<Transaction>('transactions', { scheduleId: gym });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ date: T, amount: -25_000, approved: true });
+      });
+      await waitFor(() => expect(screen.queryByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`)).toBeNull());
+      const second = screen.getByTestId(`upcoming-${gym}-${shiftDays(T, 10)}`);
+      await fireEvent.press(within(second).getByRole('button', { name: 'Skip' }));
+      await waitFor(async () =>
+        expect((await repo.get<ScheduledTransaction>('scheduled_transactions', gym))!.nextDate).toBe(shiftDays(T, 17)),
+      );
+      await waitFor(() => expect(screen.queryByTestId(`upcoming-${gym}-${shiftDays(T, 10)}`)).toBeNull());
+      expect(await repo.list<Transaction>('transactions', { scheduleId: gym })).toHaveLength(1);
+    });
+
+    test('tapping a row opens /schedule/<id>', async () => {
+      const { gym } = await withSchedules();
+      const row = await screen.findByTestId(`upcoming-${gym}-${shiftDays(T, 10)}`);
+      await fireEvent.press(within(row).getByRole('button', { name: /^Gym/ }));
+      expect(mockPush).toHaveBeenCalledWith(`/schedule/${gym}`);
+    });
+
+    test('no schedules → no Coming up section', async () => {
+      await mount();
+      await screen.findByText('IQD 350,000');
+      expect(screen.queryByTestId('coming-up')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Coming up$/ })).toBeNull();
+    });
+
+    test('Coming up folds and stays folded', async () => {
+      const { gym, setShow, deviceDb } = await withSchedules();
+      await screen.findByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`);
+      await fireEvent.press(screen.getByRole('button', { name: 'Fold Coming up' }));
+      expect(screen.queryByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Unfold Coming up' })).toBeTruthy();
+      await waitFor(async () =>
+        expect(JSON.parse((await getSetting(deviceDb.opened[0], 'plan.folded')) ?? '[]')).toContain('coming-up'),
+      );
+      await act(async () => setShow(false));
+      await act(async () => setShow(true));
+      await screen.findByRole('button', { name: 'Unfold Coming up' });
+      expect(screen.queryByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`)).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Unfold Coming up' }));
+      expect(screen.getByTestId(`upcoming-${gym}-${shiftDays(T, 3)}`)).toBeTruthy();
     });
   });
 });

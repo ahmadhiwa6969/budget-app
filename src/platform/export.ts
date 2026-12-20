@@ -16,6 +16,7 @@ export const EXPORT_TABLES: TableName[] = [
   "category_groups",
   "categories",
   "payees",
+  "scheduled_transactions",
   "transactions",
   "subtransactions",
   "assignments",

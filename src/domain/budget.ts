@@ -1,5 +1,8 @@
 import type { Account, Assignment, Category, Subtransaction, Transaction } from './types';
 
+/** Display name: the Ready to Assign system category reads as "Ready to Assign". */
+export const categoryName = (c: Category) => (c.systemKey === 'rta' ? 'Ready to Assign' : c.name);
+
 export type BudgetInput = {
   /** Needed to tell off-budget ("I owe", type 'liability') accounts apart. */
   accounts: Account[];

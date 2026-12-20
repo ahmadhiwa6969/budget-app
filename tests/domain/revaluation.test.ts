@@ -7,7 +7,7 @@ const acc = (o: Partial<Account>): Account => ({
 const tx = (o: Partial<Transaction>): Transaction => ({
   id: 't1', budgetId: 'b', updatedAt: '', deleted: false, accountId: 'a1', date: '2026-12-09', time: null, amount: 42000,
   amountIqd: 609_000, rateMilli: 1_450_000, payeeId: null, categoryId: null, name: null, kind: 'normal', transferPeerId: null,
-  transferAccountId: null, cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, ...o,
+  transferAccountId: null, cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, scheduleId: null, ...o,
 });
 const D = '2026-12-09';
 

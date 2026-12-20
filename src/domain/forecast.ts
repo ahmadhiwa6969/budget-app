@@ -3,8 +3,9 @@ import type { CurrencyCode } from './currency';
 import { divRoundHalfAway, toIqd } from './money';
 import { effectiveRate } from './rates';
 import { addMonths, firstBudgetMonth, incomeVsSpending, moneyPicture, type ReportInput } from './reports';
+import { monthlyEquivalent, occurrencesBetween, shiftDays } from './schedule';
 import { monthlyNeed } from './targets';
-import type { Account } from './types';
+import type { Account, ScheduledTransaction } from './types';
 
 export type Horizon = 3 | 6 | 12;
 export const HORIZONS: Horizon[] = [3, 6, 12];
@@ -154,30 +155,105 @@ export type Forecast =
       runOutMonth: string | null;
       /** Only when the pace is positive and there are debts. */
       debts: DebtOutlook | null;
+      /** True when a live, unfinished schedule moves wallets in the window or changes the pace. */
+      scheduled: boolean;
     };
+
+export type ScheduledForecastInput = { schedules: ScheduledTransaction[]; today: string };
+
+/** The last day of `month` (YYYY-MM). */
+const monthEnd = (month: string) => shiftDays(`${addMonths(month, 1)}-01`, -1);
+
+/**
+ * Decision 18. `byPoint[n-1]` is the cumulative wallet IQD effect of scheduled occurrences dated after
+ * today through the end of month current+n. Per occurrence: a normal row on a wallet is its IQD value at
+ * the current rate; wallet → "I owe" is the amount (negative); "I owe" → wallet is +|amount|; wallet ↔
+ * wallet and rows on "I owe" accounts only are 0. `incomeEq` / `spendingEq` are monthly equivalents (IQD)
+ * of positive normal wallet rows / negative normal wallet rows plus wallet → "I owe" transfers.
+ * Schedules that cannot be entered or valued (deleted or closed account, foreign currency without a
+ * rate) are left out.
+ */
+export function scheduledEffects(
+  input: ReportInput,
+  sched: ScheduledForecastInput,
+  currentMonth: string,
+  horizon: Horizon,
+): { byPoint: number[]; incomeEq: number; spendingEq: number } {
+  // Decision 17: a schedule on a deleted or closed account cannot be entered, so it is left out.
+  const accounts = new Map(input.accounts.filter((a) => !a.deleted && !a.closed).map((a) => [a.id, a]));
+  const ends = Array.from({ length: horizon }, (_, i) => monthEnd(addMonths(currentMonth, i + 1)));
+  const perPoint = new Array<number>(horizon).fill(0);
+  let incomeEq = 0;
+  let spendingEq = 0;
+  for (const s of sched.schedules) {
+    if (s.deleted || s.nextDate === null) continue;
+    const account = accounts.get(s.accountId);
+    const peer = s.transferAccountId === null ? null : accounts.get(s.transferAccountId);
+    if (!account || peer === undefined) continue;
+    const rate = effectiveRate(account.currency, input.rates);
+    if (rate === null) continue;
+    const iqd = toIqd(s.amount, account.currency, rate);
+    const fromWallet = !isLiability(account);
+    let effect = 0;
+    if (peer === null) {
+      if (fromWallet) {
+        effect = iqd;
+        if (iqd > 0) incomeEq += monthlyEquivalent(iqd, s.rule);
+        else spendingEq += monthlyEquivalent(-iqd, s.rule);
+      }
+    } else if (fromWallet && isLiability(peer)) {
+      effect = -Math.abs(iqd);
+      spendingEq += monthlyEquivalent(Math.abs(iqd), s.rule);
+    } else if (!fromWallet && !isLiability(peer)) {
+      effect = Math.abs(iqd);
+    }
+    if (effect === 0) continue;
+    for (const o of occurrencesBetween(s, shiftDays(sched.today, 1), ends[horizon - 1])) {
+      perPoint[ends.findIndex((end) => o.date <= end)] += effect;
+    }
+  }
+
+  let sum = 0;
+  const byPoint = perPoint.map((v) => (sum += v));
+  return { byPoint, incomeEq, spendingEq };
+}
 
 /**
  * Month-end wallets for the next `horizon` months at the recent pace: income − max(history spending,
  * targets). Net worth holds people owe you flat and pays each debt down at its own pace, never below 0.
+ * With `scheduled`, the pace loses the monthly equivalent of scheduled income/spending (floor 0), each
+ * point adds the real scheduled occurrences up to its month end, and the shown income/spending add the
+ * equivalents back (Decision 18).
  */
-export function forecast(input: ReportInput, currentMonth: string, horizon: Horizon): Forecast {
+export function forecast(
+  input: ReportInput,
+  currentMonth: string,
+  horizon: Horizon,
+  scheduled?: ScheduledForecastInput,
+): Forecast {
   const months = paceMonths(input, currentMonth);
   if (months.length === 0) return { kind: 'needsHistory' };
   const k = months.length;
 
   const history = incomeVsSpending(input, addMonths(currentMonth, -1), k).months;
-  const income = divRoundHalfAway(history.reduce((s, m) => s + m.income, 0), k);
+  const historyIncome = divRoundHalfAway(history.reduce((s, m) => s + m.income, 0), k);
   const historySpending = divRoundHalfAway(history.reduce((s, m) => s + m.spending, 0), k);
   const targets = targetsMonthlyNeed(input, currentMonth);
   const basis = targets > historySpending ? 'targets' : 'history';
-  const spending = basis === 'targets' ? targets : historySpending;
+  const effects = scheduled
+    ? scheduledEffects(input, scheduled, currentMonth, horizon)
+    : { byPoint: new Array<number>(horizon).fill(0), incomeEq: 0, spendingEq: 0 };
+  const paceIncome = Math.max(historyIncome - effects.incomeEq, 0);
+  const paceSpending = Math.max((basis === 'targets' ? targets : historySpending) - effects.spendingEq, 0);
+  const income = paceIncome + effects.incomeEq;
+  const spending = paceSpending + effects.spendingEq;
   const net = income - spending;
 
   const picture = moneyPicture(input, currentMonth);
   const debts = debtLinesOver(input, months);
   const points: ForecastPoint[] = [];
   for (let n = 1; n <= horizon; n++) {
-    const wallets = picture.walletsTotal + n * net;
+    const wallets = picture.walletsTotal + n * (paceIncome - paceSpending) + effects.byPoint[n - 1];
     const owing = debts.reduce((s, d) => s + Math.max(d.owedIqd - n * d.paymentIqd, 0), 0);
     points.push({ month: addMonths(currentMonth, n), wallets, netWorth: wallets + picture.peopleOweYou - owing });
   }
@@ -201,5 +277,6 @@ export function forecast(input: ReportInput, currentMonth: string, horizon: Hori
     points,
     runOutMonth: points.find((p) => p.wallets < 0)?.month ?? null,
     debts: outlook,
+    scheduled: effects.incomeEq !== 0 || effects.spendingEq !== 0 || effects.byPoint.some((v) => v !== 0),
   };
 }

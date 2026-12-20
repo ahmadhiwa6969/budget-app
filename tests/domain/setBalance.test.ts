@@ -5,14 +5,14 @@ const account: Account = { id: 'a1', budgetId: 'b', updatedAt: '', deleted: fals
 const tx = (id: string, amount: number, extra: Partial<Transaction> = {}): Transaction => ({
   id, budgetId: 'b', updatedAt: '', deleted: false, accountId: 'a1', date: '2026-12-01', time: null, amount, amountIqd: 0,
   rateMilli: 1_310_000, payeeId: null, categoryId: null, name: null, kind: 'normal', transferPeerId: null, transferAccountId: null,
-  cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, ...extra,
+  cleared: 'uncleared', approved: true, categorySource: 'manual', flag: null, scheduleId: null, ...extra,
 });
 
 test('lower actual gives a negative adjustment in the chosen category', () => {
   const adj = balanceAdjustment(account, [tx('a', 10000), tx('b', 5000, { cleared: 'reconciled' })], 12000, '2026-12-09', 1_310_000, 'groc');
   expect(adj).toMatchObject({
     amount: -3000, amountIqd: -39_300, rateMilli: 1_310_000, categoryId: 'groc', name: 'Balance adjustment', kind: 'adjustment',
-    cleared: 'cleared', approved: true, categorySource: 'manual', flag: null, time: null, payeeId: null, date: '2026-12-09',
+    cleared: 'cleared', approved: true, categorySource: 'manual', flag: null, scheduleId: null, time: null, payeeId: null, date: '2026-12-09',
   });
 });
 

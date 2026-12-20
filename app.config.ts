@@ -25,6 +25,8 @@ const config: ExpoConfig = {
       monochromeImage: './assets/images/android-icon-monochrome.png',
     },
     predictiveBackGestureEnabled: false,
+    // Android 13+: bill reminders (expo-notifications) need the runtime notification permission.
+    permissions: ['android.permission.POST_NOTIFICATIONS'],
   },
   web: { output: 'single', favicon: './assets/images/favicon.png' },
   plugins: [
@@ -40,6 +42,7 @@ const config: ExpoConfig = {
       },
     ],
     './modules/budget-widgets/plugin/withBudgetWidgets',
+    ['expo-notifications', { icon: './assets/images/android-icon-monochrome.png', defaultChannel: 'bills' }],
   ],
   experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },
   ...(projectId ? { extra: { eas: { projectId } } } : {}),

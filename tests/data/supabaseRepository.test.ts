@@ -206,6 +206,22 @@ describe('supabaseRepository', () => {
     );
   });
 
+  test('getIncludingDeleted queries by id and budget without a deleted filter', async () => {
+    const stored = { id: 'a1', budget_id: BUDGET, updated_at: '2026-12-09T10:00:00+00:00', deleted: true, server_updated_at: 'x', name: 'Cash' };
+    const { client, calls } = fakeClient(() => ({ data: stored }));
+    const repo = createSupabaseRepository(client, BUDGET);
+    expect(await repo.getIncludingDeleted<Account>('accounts', 'a1')).toEqual({
+      id: 'a1', budgetId: BUDGET, updatedAt: '2026-12-09T10:00:00.000Z', deleted: true, name: 'Cash',
+    });
+    expect(calls[0].table).toBe('accounts');
+    expect(ops(calls[0], 'eq')).toEqual([
+      ['eq', 'id', 'a1'],
+      ['eq', 'budget_id', BUDGET],
+    ]);
+    const missing = fakeClient(() => ({ data: null }));
+    expect(await createSupabaseRepository(missing.client, BUDGET).getIncludingDeleted('accounts', 'nope')).toBeNull();
+  });
+
   test('softDelete sends deleted = true with a fresh updated_at', async () => {
     const { client, calls } = fakeClient();
     const repo = createSupabaseRepository(client, BUDGET);

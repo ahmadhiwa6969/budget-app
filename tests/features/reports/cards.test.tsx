@@ -10,6 +10,7 @@ import { FORECAST_HORIZON_KEY, useForecastHorizon } from '../../../src/features/
 import { REPORTS_PERIOD_KEY, useReportPeriod } from '../../../src/features/reports/useReportPeriod';
 import { TipStoreProvider, type TipStore } from '../../../src/ui/components/TipStore';
 import { theme } from '../../../src/ui/theme';
+import type { ScheduledTransaction } from '../../../src/domain/types';
 import type { ReportInput } from '../../../src/domain/reports';
 import type { Target } from '../../../src/domain/types';
 import { A, F, P, tx } from '../../support/reportFixtures';
@@ -89,7 +90,7 @@ const withTarget = (x: ReportInput, categoryId: string, target: Target): ReportI
 });
 
 test('ForecastCard: 6 months from the last 3 months', async () => {
-  await render(<ForecastCard input={P} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={P} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
   expect(screen.getByTestId('forecast-end')).toHaveTextContent('In 6 months: IQD 5,980,000');
   expect(style('fc-bar-2027-01')).toMatchObject({ height: 28, backgroundColor: theme.color.accent }); // 2,630,000/5,980,000×64 = 28.1
   expect(style('fc-bar-2027-06').height).toBe(64);
@@ -108,7 +109,7 @@ test('ForecastCard: 6 months from the last 3 months', async () => {
 });
 
 test('ForecastCard: 12 months label every other month; a negative bar says minus', async () => {
-  await render(<ForecastCard input={withTarget(P, 'rent', { type: 'monthly', amount: 1_500_000 })} month="2026-12" horizon={12} onHorizon={jest.fn()} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={withTarget(P, 'rent', { type: 'monthly', amount: 1_500_000 })} month="2026-12" horizon={12} onHorizon={jest.fn()} />);
   expect(screen.getByText('Jan')).toBeTruthy();
   expect(screen.queryByText('Feb')).toBeNull();
   expect(screen.getByText('Mar')).toBeTruthy();
@@ -119,7 +120,7 @@ test('ForecastCard: 12 months label every other month; a negative bar says minus
 });
 
 test('ForecastCard: targets above history, red bars and the run-out month', async () => {
-  await render(<ForecastCard input={withTarget(P, 'rent', { type: 'monthly', amount: 1_500_000 })} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={withTarget(P, 'rent', { type: 'monthly', amount: 1_500_000 })} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
   expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your targets');
   expect(screen.getByTestId('forecast-pace')).toHaveTextContent('−400,000 a month');
   expect(screen.getByTestId('forecast-runout')).toHaveTextContent('At this pace your wallets run out in May 2027.');
@@ -129,22 +130,22 @@ test('ForecastCard: targets above history, red bars and the run-out month', asyn
 
 test('ForecastCard: horizon chips call back; a young budget says last month; no history says so', async () => {
   const onHorizon = jest.fn();
-  await render(<ForecastCard input={P} month="2026-12" horizon={3} onHorizon={onHorizon} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={P} month="2026-12" horizon={3} onHorizon={onHorizon} />);
   expect(screen.getByTestId('forecast-end')).toHaveTextContent('In 3 months: IQD 3,970,000');
   expect(screen.getByRole('button', { name: 'Forecast 3 months', selected: true })).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Forecast 12 months' }));
   expect(onHorizon).toHaveBeenCalledWith(12);
   const young = { ...P, transactions: P.transactions.filter((t) => t.date >= '2026-11' || t.accountId === 'loan') };
-  await render(<ForecastCard input={young} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={young} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
   expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your last month');
-  await render(<ForecastCard input={{ ...P, transactions: [] }} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={{ ...P, transactions: [] }} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
   expect(screen.getByText('Forecast needs one full month of history.')).toBeTruthy();
   expect(screen.queryByTestId('forecast-end')).toBeNull();
 });
 
 test('ForecastCard: a debt with no payments gets the no-payments line', async () => {
   const unpaid = { ...P, transactions: P.transactions.filter((t) => t.kind !== 'transfer') };
-  await render(<ForecastCard input={unpaid} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  await render(<ForecastCard schedules={[]} today="2026-12-15" input={unpaid} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
   expect(screen.getByTestId('forecast-pace').props.children).toMatch(/^\+/);
   expect(screen.getByTestId('forecast-debts')).toHaveTextContent('Some debts have no payments yet.');
 });
@@ -176,4 +177,16 @@ describe('useForecastHorizon', () => {
     expect(result.current.horizon).toBe(3);
     expect(store.set).toHaveBeenCalledWith(FORECAST_HORIZON_KEY, '3');
   });
+});
+
+test('ForecastCard: basis line reads "based on your last 3 months + your scheduled items" when scheduled', async () => {
+  const rent: ScheduledTransaction = {
+    id: 'sch1', budgetId: 'b', updatedAt: '2026-01-01T00:00:00.000Z', deleted: false, accountId: 'cash', transferAccountId: null,
+    categoryId: 'rent', payeeId: null, name: 'Rent', amount: -400_000, rule: { freq: 'month', every: 1 }, anchorDay: 1,
+    startDate: '2027-01-01', endDate: null, maxCount: null, enteredCount: 0, nextDate: '2027-01-01', remind: true,
+  };
+  await render(<ForecastCard schedules={[rent]} today="2026-12-15" input={P} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByTestId('forecast-basis')).toHaveTextContent('based on your last 3 months + your scheduled items');
+  await render(<ForecastCard schedules={[{ ...rent, nextDate: null }]} today="2026-12-15" input={P} month="2026-12" horizon={6} onHorizon={jest.fn()} />);
+  expect(screen.getByTestId('forecast-basis')).toHaveTextContent(/^based on your last 3 months$/);
 });

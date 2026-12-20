@@ -17,6 +17,7 @@ import { RTA_TIP } from '../onboarding';
 import { AssignSheet } from './AssignSheet';
 import { AUTO_CHOICES, AutoAssignSheet } from './AutoAssignSheet';
 import { CategoryRow, type PlanRow } from './CategoryRow';
+import { ComingUp } from './ComingUp';
 import { MoveMoneySheet } from './MoveMoneySheet';
 import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
@@ -196,6 +197,7 @@ export function PlanScreen() {
             <View style={styles.tip}>
               <Tip {...RTA_TIP} />
             </View>
+            <ComingUp folded={folded.has('coming-up')} onToggle={() => toggle('coming-up')} />
             <View style={styles.chips}>
               <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
               <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />

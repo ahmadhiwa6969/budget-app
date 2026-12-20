@@ -4,7 +4,8 @@ import AddRoute from '../../app/add';
 import type { Repository } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
-import type { Account, Category, CategoryGroup, Payee, Subtransaction, Transaction } from '../../src/domain/types';
+import type { Account, Category, CategoryGroup, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
+import { addDays } from '../../src/features/transactions/format';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
 import { SessionProvider } from '../../src/features/session';
 import { testDeviceDb } from '../support/sessionFakes';
@@ -16,9 +17,10 @@ let mockParams: Record<string, string | undefined> = {};
 let mockCanGoBack = true;
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
+const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
-  useRouter: () => ({ back: mockBack, replace: mockReplace, push: jest.fn(), canGoBack: () => mockCanGoBack }),
+  useRouter: () => ({ back: mockBack, replace: mockReplace, push: mockPush, canGoBack: () => mockCanGoBack }),
   useLocalSearchParams: () => mockParams,
 }));
 
@@ -695,5 +697,372 @@ describe('quick add: fix round 1', () => {
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
     expect(update).not.toHaveBeenCalled();
     expect(replace).toHaveBeenCalledWith(id, expect.objectContaining({ amount: -9_008, name: 'Shop' }));
+  });
+});
+
+describe('quick add: repeat', () => {
+  const schedules = (repo: Repository) => repo.list<ScheduledTransaction>('scheduled_transactions');
+  const repeatRow = () => screen.getByRole('button', { name: /^Repeat, / });
+  const pickRepeat = async (label: string) => {
+    await fireEvent.press(repeatRow());
+    await fireEvent.press(within(await screen.findByTestId('repeat-sheet')).getByRole('button', { name: label }));
+  };
+  const remindMe = () => screen.getByLabelText('Remind me');
+  const debtSetup = async (s: Services, repo: Repository) => {
+    await cash(s);
+    await s.createAccount({ name: 'Ali loan', type: 'liability', currency: 'IQD', startingBalance: 250_000 });
+    const owed = (await repo.list<CategoryGroup>('category_groups')).find((g) => g.name === 'Money owed')!;
+    await s.createCategory({ groupId: owed.id, name: 'Debt payments' });
+    return { mode: 'transfer' };
+  };
+
+  test('Repeat row offers the spec options', async () => {
+    await mount(async (s) => void (await cash(s)));
+    expect(repeatRow()).toHaveProperty('props.accessibilityLabel', 'Repeat, Never');
+    expect(screen.queryByLabelText('Remind me')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Ends/ })).toBeNull();
+    await fireEvent.press(repeatRow());
+    const sheet = await screen.findByTestId('repeat-sheet');
+    expect(within(sheet).getAllByRole('button').map((b) => b.props.accessibilityLabel)).toEqual([
+      'Never',
+      'Every week',
+      'Every 2 weeks',
+      'Every month',
+      'Every 3 months',
+      'Every year',
+      'Custom',
+    ]);
+  });
+
+  test("saving a repeating expense creates the schedule and today's row", async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await type('4', '0', '0', '000');
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Rent');
+    await pickRepeat('Every month');
+    expect(screen.queryByTestId('repeat-sheet')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Repeat, Every month' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ends, Never' })).toBeTruthy();
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const all = await schedules(repo);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      amount: -400_000,
+      name: 'Rent',
+      rule: { freq: 'month', every: 1 },
+      startDate: today(),
+      endDate: null,
+      maxCount: null,
+      remind: true,
+      enteredCount: 1,
+    });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: -400_000, date: today(), scheduleId: all[0].id, approved: true });
+  });
+
+  test('Custom every 10 days and Ends after 3 times', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await type('9');
+    await pickRepeat('Custom');
+    const sheet = screen.getByTestId('repeat-sheet');
+    await fireEvent.changeText(within(sheet).getByLabelText('Every'), '10');
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'days' }));
+    await fireEvent.press(within(sheet).getByRole('button', { name: 'Done' }));
+    expect(screen.getByRole('button', { name: 'Repeat, Every 10 days' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Ends, Never' }));
+    const ends = await screen.findByTestId('ends-sheet');
+    await fireEvent.press(within(ends).getByRole('button', { name: 'After N times' }));
+    await fireEvent.changeText(within(ends).getByLabelText('Times'), '3');
+    await fireEvent.press(within(ends).getByRole('button', { name: 'Done' }));
+    expect(screen.getByRole('button', { name: 'Ends, After 3 times' })).toBeTruthy();
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await schedules(repo))[0]).toMatchObject({ rule: { freq: 'day', every: 10 }, maxCount: 3, endDate: null });
+  });
+
+  test('Custom rejects an Every outside 1–99', async () => {
+    await mount(async (s) => void (await cash(s)));
+    await pickRepeat('Custom');
+    const sheet = screen.getByTestId('repeat-sheet');
+    await fireEvent.changeText(within(sheet).getByLabelText('Every'), '100');
+    expect(within(sheet).getByRole('button', { name: 'Done' })).toBeDisabled();
+    await fireEvent.changeText(within(sheet).getByLabelText('Every'), '0');
+    expect(within(sheet).getByRole('button', { name: 'Done' })).toBeDisabled();
+  });
+
+  test('Ends on a date', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    const yesterday = addDays(today(), -1);
+    await type('9');
+    await pickRepeat('Every week');
+    await fireEvent.press(screen.getByRole('button', { name: 'Yesterday' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Ends, Never' }));
+    await fireEvent.press(within(await screen.findByTestId('ends-sheet')).getByRole('button', { name: 'On a date' }));
+    await fireEvent.press(within(await screen.findByTestId('date-sheet')).getByRole('button', { name: yesterday }));
+    expect(screen.queryByTestId('date-sheet')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Ends, On / })).toBeTruthy();
+    expect(save('Save expense')).toBeEnabled();
+    // The first date moves after the end date: Save is off until it is fixed.
+    await fireEvent.press(screen.getByRole('button', { name: 'Today' }));
+    expect(screen.getByText('Ends before it starts')).toBeTruthy();
+    expect(save('Save expense')).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Yesterday' }));
+    expect(screen.queryByText('Ends before it starts')).toBeNull();
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await schedules(repo))[0]).toMatchObject({ startDate: yesterday, endDate: yesterday, maxCount: null });
+  });
+
+  test('income defaults Remind me off; expense on', async () => {
+    const { repo } = await mount(async (s) => void (await cash(s)));
+    await pickRepeat('Every month');
+    expect(remindMe()).toHaveProp('value', true);
+    await fireEvent.press(screen.getByRole('tab', { name: 'Income' }));
+    expect(screen.getByRole('button', { name: 'Repeat, Every month' })).toBeTruthy(); // kept across tabs
+    expect(remindMe()).toHaveProp('value', false);
+    await fireEvent(remindMe(), 'valueChange', true);
+    expect(remindMe()).toHaveProp('value', true);
+    await type('5');
+    await fireEvent.press(save('Save income'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect((await schedules(repo))[0]).toMatchObject({ amount: 5, remind: true });
+  });
+
+  test('Repeat is hidden while splitting and for a cross-currency transfer; the Fee row is hidden while repeating', async () => {
+    await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      await cash(s);
+      await s.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+      await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    });
+    expect(repeatRow()).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Split' }));
+    await screen.findByTestId('split-editor');
+    expect(screen.queryByRole('button', { name: /^Repeat, / })).toBeNull();
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'Transfer' }));
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'Dollars' }));
+    expect(screen.queryByRole('button', { name: /^Repeat, / })).toBeNull();
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'FIB' }));
+    expect(screen.getByRole('button', { name: 'Fee, None' })).toBeTruthy();
+    await pickRepeat('Every week');
+    expect(screen.queryByRole('button', { name: /^Fee/ })).toBeNull();
+  });
+
+  test('a fee typed before Repeat was turned on is not saved onto the transfer shortcut', async () => {
+    const { repo } = await mount(async (s) => {
+      await cash(s);
+      await s.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+      return { mode: 'transfer' };
+    });
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'FIB' }));
+    await type('4', '0', '000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Fee, None' }));
+    await type('5', '0', '0');
+    expect(screen.getByRole('button', { name: 'Fee, 500' })).toBeTruthy();
+    await pickRepeat('Every month');
+    expect(screen.queryByRole('button', { name: /^Fee/ })).toBeNull();
+    await fireEvent(screen.getByLabelText('Save as shortcut'), 'valueChange', true);
+    await fireEvent.press(save('Save transfer'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sc] = await repo.list<any>('transfer_shortcuts');
+    expect(sc).toMatchObject({ name: 'Cash → FIB', amount: 40_000, fee: null });
+    expect((await userTxs(repo)).map((t) => t.amount).sort((a, b) => a - b)).toEqual([-40_000, 40_000]); // no fee row
+  });
+
+  test('repeating transfer to an I owe account saves transferAccountId and category, Remind me on', async () => {
+    const { repo } = await mount(debtSetup);
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'Ali loan' }));
+    await type('4', '0', '000');
+    await fireEvent.press(screen.getByRole('button', { name: 'Category, Choose' }));
+    await chooseCategory(await screen.findByTestId('category-picker'), 'Debt payments');
+    await pickRepeat('Every month');
+    expect(remindMe()).toHaveProp('value', true);
+    await fireEvent.press(save('Save transfer'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const accounts = await repo.list<Account>('accounts');
+    const id = (n: string) => accounts.find((a) => a.name === n)!.id;
+    const [sch] = await schedules(repo);
+    expect(sch).toMatchObject({
+      accountId: id('Cash'),
+      transferAccountId: id('Ali loan'),
+      categoryId: (await cat(repo, 'Debt payments')).id,
+      amount: -40_000,
+      remind: true,
+      enteredCount: 1,
+    });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((t) => t.kind === 'transfer' && t.scheduleId === sch.id)).toBe(true);
+  });
+
+  test('a repeating transfer between two wallets defaults Remind me off', async () => {
+    await mount(async (s) => {
+      await cash(s);
+      await s.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+      return { mode: 'transfer' };
+    });
+    await fireEvent.press(within(screen.getByTestId('from-accounts')).getByRole('button', { name: 'Cash' }));
+    await fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'FIB' }));
+    await pickRepeat('Every month');
+    expect(remindMe()).toHaveProp('value', false);
+  });
+
+  test('editing a plain row with Repeat makes it the first occurrence', async () => {
+    let id = '';
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, name: 'Gym' })).id;
+      return { id };
+    });
+    await pickRepeat('Every month');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sch] = await schedules(repo);
+    expect(sch).toMatchObject({ amount: -7_000, name: 'Gym', enteredCount: 1, startDate: today() });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id, scheduleId: sch.id });
+  });
+
+  test('a repeating USD entry with a typed rate saves today\'s row at that rate, linked to the schedule', async () => {
+    const { repo } = await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      await cash(s);
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    await type('1', '2', '.', '5', '0');
+    await fireEvent.press(screen.getByRole('button', { name: 'Rate, 1 USD = 1,500 IQD' }));
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1480');
+    await pickRepeat('Every month');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sch] = await schedules(repo);
+    expect(sch).toMatchObject({ amount: -1_250, enteredCount: 1, startDate: today() });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: -1_250, rateMilli: 1_480_000, amountIqd: -18_500, scheduleId: sch.id });
+    expect(rows[0].time).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  test('a repeating USD entry with no stored rate saves with the typed one', async () => {
+    const { repo } = await mount(async (s) => {
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    await type('5');
+    await fireEvent.press(screen.getByRole('button', { name: 'Rate, Set rate' }));
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1,310');
+    await pickRepeat('Every week');
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [sch] = await schedules(repo);
+    expect(sch).toMatchObject({ amount: -500, enteredCount: 1 });
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: -500, rateMilli: 1_310_000, scheduleId: sch.id });
+  });
+
+  test('a failed schedule save keeps the row, says so, and a retry links it without adding it again', async () => {
+    const { services, repo } = await mount(async (s, repo) => {
+      await manualRate(s, repo, 1_500_000);
+      const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      return { accountId: usd.id };
+    });
+    const create = jest.spyOn(services, 'createSchedule').mockRejectedValueOnce(new Error('boom'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await type('5');
+    await pickRepeat('Every week');
+    await fireEvent.press(save('Save expense'));
+    expect(await screen.findByText("Transaction saved, but the schedule couldn't be saved. Try again.")).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(await userTxs(repo)).toHaveLength(1);
+    await fireEvent.press(save('Save expense'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledTimes(2);
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].scheduleId).toBe((await schedules(repo))[0].id);
+    warn.mockRestore();
+  });
+
+  test('editing a scheduled row shows Edit schedule, not Repeat', async () => {
+    let scheduleId = '';
+    await mount(async (s, repo) => {
+      const c = await cash(s);
+      scheduleId = (
+        await s.createSchedule({ accountId: c.id, amount: -5_000, name: 'Gym', rule: { freq: 'week', every: 1 }, startDate: today(), remind: true })
+      ).id;
+      const [row] = await repo.list<Transaction>('transactions', { scheduleId });
+      return { id: row.id };
+    });
+    expect(screen.queryByRole('button', { name: /^Repeat, / })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Schedule, Edit schedule' }));
+    expect(mockPush).toHaveBeenCalledWith(`/schedule/${scheduleId}`);
+  });
+});
+
+describe('quick add: approving scheduled rows', () => {
+  /** A Gym schedule and one of its rows entered unapproved (as auto-enter does). */
+  async function unapproved(s: Services, repo: Repository, transfer = false) {
+    const c = await cash(s);
+    if (transfer) {
+      const bank = await s.createAccount({ name: 'Bank', type: 'card', currency: 'IQD', startingBalance: 0 });
+      const sch = await s.createSchedule({
+        accountId: c.id, transferAccountId: bank.id, amount: -50_000, rule: { freq: 'month', every: 1 },
+        startDate: addDays(today(), 5), remind: false,
+      });
+      const [from] = await s.addTransfer({
+        fromAccountId: c.id, toAccountId: bank.id, amount: 50_000, fee: 0, date: today(), approved: false, scheduleId: sch.id,
+      });
+      return { id: from.id };
+    }
+    const sch = await s.createSchedule({
+      accountId: c.id, amount: -5_000, name: 'Gym', rule: { freq: 'week', every: 1 }, startDate: addDays(today(), 5), remind: false,
+    });
+    const row = await s.addTransaction({ accountId: c.id, date: today(), amount: -5_000, name: 'Gym', approved: false, scheduleId: sch.id });
+    return { id: row.id };
+  }
+
+  test('Approve on an unapproved row approves it and its transfer peer', async () => {
+    const { repo } = await mount((s, repo) => unapproved(s, repo, true));
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => !r.approved)).toBe(true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(async () => expect((await userTxs(repo)).every((r) => r.approved)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull());
+    expect(mockBack).not.toHaveBeenCalled(); // approving does not close the editor
+  });
+
+  test('an approved row has no Approve button', async () => {
+    await mount(async (s) => {
+      const c = await cash(s);
+      return { id: (await s.addTransaction({ accountId: c.id, date: today(), amount: -5_000 })).id };
+    });
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  test('saving an edit approves the row', async () => {
+    const { repo } = await mount((s, repo) => unapproved(s, repo));
+    await type('back', '6');
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const [row] = (await userTxs(repo)).filter((t) => t.name === 'Gym');
+    expect(row).toMatchObject({ amount: -5_006, approved: true });
+  });
+
+  test('saving an edited transfer approves both sides', async () => {
+    const { repo } = await mount((s, repo) => unapproved(s, repo, true));
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const rows = await userTxs(repo);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.approved)).toBe(true);
   });
 });
