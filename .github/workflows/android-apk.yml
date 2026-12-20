@@ -1,0 +1,57 @@
+name: Android APK
+
+# Builds the "preview" APK on GitHub's own machines with `eas build --local`,
+# so it does not use the Expo plan's monthly cloud-build quota.
+# Run it from the Actions tab → "Android APK" → "Run workflow" (pick the branch).
+# Needs one repository secret, EXPO_TOKEN (an Expo access token): EAS uses it to
+# fetch the app's signing key and its "preview" environment variables, so the APK
+# installs over the one already on the phone.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # to publish the APK as a release
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check the Expo token is set
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Add the EXPO_TOKEN repository secret first (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm test -- --ci
+      - name: Build APK
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx --yes eas-cli@latest build --platform android --profile preview --local --non-interactive --output budget.apk
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "apk-${{ github.run_number }}" budget.apk \
+            --prerelease --target "${{ github.sha }}" \
+            --title "APK ${{ github.run_number }} (${{ github.ref_name }})" \
+            --notes "Built from ${{ github.ref_name }} at ${{ github.sha }}. Open this page on the phone and tap budget.apk to install."
