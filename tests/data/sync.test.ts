@@ -9,11 +9,13 @@ import {
   createSyncEngine,
   supabaseRemote,
   type RemoteStore,
+  SYNC_ORDER,
   type SyncStatus,
 } from '../../src/data/sync/syncEngine';
 import { backfillLooksAfterFirstSync } from '../../src/data/sync/lookBackfill';
 import { createServices } from '../../src/data/services';
-import type { Account, Assignment, Budget, Category, Payee } from '../../src/domain/types';
+import type { Account, Assignment, Budget, BudgetSetting, Category, Payee } from '../../src/domain/types';
+import { budgetSettingId } from '../../src/domain/budgetSettings';
 
 const BUDGET = '01900000-0000-7000-8000-0000000000b1';
 const ALL: TableName[] = [
@@ -27,6 +29,7 @@ const ALL: TableName[] = [
   'subtransactions',
   'assignments',
   'transfer_shortcuts',
+  'budget_settings',
 ];
 const acct = { name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
 type Row = Record<string, any>;
@@ -209,6 +212,26 @@ describe('syncEngine', () => {
     remote.pushes = [];
     await engine.syncNow();
     expect(remote.pushes.map((p) => p.rows.map((r) => r.deleted))).toEqual([[true], [false]]);
+  });
+
+  test('SYNC_ORDER ends with budget_settings', () => {
+    expect(SYNC_ORDER[SYNC_ORDER.length - 1]).toBe('budget_settings');
+    expect(SYNC_ORDER.slice(-2)).toEqual(['rates', 'budget_settings']);
+  });
+
+  test('a budget_settings row pushes from one device and pulls into another', async () => {
+    const remote = new FakeRemote();
+    const a = device(remote);
+    const b = device(remote);
+    const row = await a.repo.upsert<BudgetSetting>('budget_settings', {
+      id: budgetSettingId(BUDGET, 'bill-dismissed:k'),
+      key: 'bill-dismissed:k',
+      value: '1',
+    });
+    await a.engine.syncNow();
+    expect(remote.get('budget_settings', row.id)).toEqual(row);
+    await b.engine.syncNow();
+    expect(await b.repo.get<BudgetSetting>('budget_settings', row.id)).toEqual(row);
   });
 
   test('retry push is idempotent', async () => {

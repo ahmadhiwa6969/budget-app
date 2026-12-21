@@ -59,6 +59,7 @@ describe('exportJson', () => {
     expect(parsed.transactions.some((t: Transaction) => t.id === gone.id)).toBe(false);
     expect(parsed.transactions.length).toBeGreaterThan(0);
     expect(EXPORT_TABLES).toContain('scheduled_transactions');
+    expect(EXPORT_TABLES).toContain('budget_settings');
     expect(parsed.scheduled_transactions).toEqual([expect.objectContaining({ id: s.id, rule: { freq: 'month', every: 1 } })]);
   });
 });

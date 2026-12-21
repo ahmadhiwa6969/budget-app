@@ -1,7 +1,8 @@
+import { billSettingKey, budgetSettingId } from '../domain/budgetSettings';
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
-import type { Account, Assignment, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
+import type { Account, Assignment, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
 import { createCategoryServices } from './categoryServices';
 import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
@@ -206,6 +207,12 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
 
   const categoryServices = createCategoryServices(repo, rateFor);
 
+  /** Writes a synced per-budget setting; one row per (budget, key) via a deterministic id. */
+  async function setBudgetSetting(key: string, value: string): Promise<BudgetSetting> {
+    const { budgetId } = await systemCategory(repo, 'rta');
+    return repo.upsert<BudgetSetting>('budget_settings', { id: budgetSettingId(budgetId, key), key, value });
+  }
+
   return {
     ...categoryServices,
     ...createRateServices(repo),
@@ -216,6 +223,13 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       createCategory: categoryServices.createCategory,
       createAccount: categoryServices.createAccount,
     }),
+
+    setBudgetSetting,
+
+    /** "Not a bill": hides a detected bill suggestion on every device. */
+    async dismissBill(billKey: string): Promise<void> {
+      await setBudgetSetting(billSettingKey(billKey), '1');
+    },
 
     addTransaction(input: AddTransactionInput): Promise<Transaction> {
       return repo.transaction((tx) => writeTransaction(tx, input));

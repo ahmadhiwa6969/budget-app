@@ -145,6 +145,12 @@ export const rates = sqliteTable('rates', {
   cleared: integer('cleared', { mode: 'boolean' }).notNull().default(false),
 });
 
+export const budgetSettings = sqliteTable('budget_settings', {
+  ...base,
+  key: text('key').notNull(),
+  value: text('value').notNull(),
+});
+
 // Local-only tables (not synced, not TableName members).
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
@@ -173,4 +179,5 @@ export const tables = {
   assignments,
   transfer_shortcuts: transferShortcuts,
   rates,
+  budget_settings: budgetSettings,
 } as const;

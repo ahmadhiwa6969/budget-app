@@ -25,6 +25,7 @@ export const EXPORT_TABLES: TableName[] = [
   "assignments",
   "transfer_shortcuts",
   "rates",
+  "budget_settings",
 ];
 
 /** Every table (live rows only) plus `{version, exportedAt, budget}`, as pretty JSON. */

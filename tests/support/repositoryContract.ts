@@ -1,5 +1,6 @@
 import type { Repository } from '../../src/data/repository';
-import type { Account, Assignment, Budget, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
+import { budgetSettingId } from '../../src/domain/budgetSettings';
+import type { Account, Assignment, Budget, BudgetSetting, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
 
 export const CONTRACT_BUDGET = 'b1';
 const editableOf = ({ updatedAt: _u, deleted: _d, budgetId: _b, ...rest }: Account) => rest;
@@ -93,6 +94,17 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       expect(await repo.get('scheduled_transactions', s.id)).toEqual(s);
       expect(s).toMatchObject({ rule: { freq: 'month', every: 1 }, remind: true, endDate: null, maxCount: null });
       expect(await repo.list<ScheduledTransaction>('scheduled_transactions', { remind: true })).toEqual([s]);
+    });
+
+    test('budget_settings round-trips with a caller-chosen id', async () => {
+      const repo = make();
+      const id = budgetSettingId('b', 'k');
+      const s = await repo.upsert<BudgetSetting>('budget_settings', { id, key: 'k', value: '1' });
+      expect(s).toMatchObject({ id, key: 'k', value: '1', deleted: false });
+      expect(await repo.get('budget_settings', id)).toEqual(s);
+      const s2 = await repo.upsert<BudgetSetting>('budget_settings', { id, key: 'k', value: '2' });
+      expect(await repo.list<BudgetSetting>('budget_settings')).toEqual([s2]);
+      expect(s2.value).toBe('2');
     });
 
     test('transactions.scheduleId defaults to null', async () => {

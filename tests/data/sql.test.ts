@@ -7,6 +7,7 @@ import { startPglite, type TestPg } from '../support/pglite';
 
 const MIGRATION = readFileSync(join(__dirname, '../../supabase/migrations/0001_init.sql'), 'utf8');
 const MIGRATION_2 = readFileSync(join(__dirname, '../../supabase/migrations/0002_scheduled.sql'), 'utf8');
+const MIGRATION_3 = readFileSync(join(__dirname, '../../supabase/migrations/0003_budget_settings.sql'), 'utf8');
 
 // Minimal stand-in for what Supabase provides before migrations run, including its default
 // privileges (ALL on new public tables/sequences/functions for anon and authenticated).
@@ -61,6 +62,7 @@ beforeEach(async () => {
   await db.exec(AUTH_STUB);
   await db.exec(MIGRATION);
   await db.exec(MIGRATION_2);
+  await db.exec(MIGRATION_3);
   await db.query('insert into auth.users (id) values ($1), ($2)', [ALICE, BOB]);
   await as(ALICE);
   await db.query('select create_budget($1, $2)', [B_ALICE, 'Alice']);
@@ -137,13 +139,14 @@ describe('supabase migration', () => {
           p,
         ])
       ).rows[0].ok;
-    for (const table of ['public.accounts', 'public.scheduled_transactions']) {
+    for (const table of ['public.accounts', 'public.scheduled_transactions', 'public.budget_settings']) {
       for (const p of ['SELECT', 'INSERT', 'UPDATE']) expect(await priv('authenticated', table, p)).toBe(true);
       for (const p of ['DELETE', 'TRUNCATE']) expect(await priv('authenticated', table, p)).toBe(false);
     }
     for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
       expect(await priv('anon', 'public.accounts', p)).toBe(false);
       expect(await priv('anon', 'public.scheduled_transactions', p)).toBe(false);
+      expect(await priv('anon', 'public.budget_settings', p)).toBe(false);
       expect(await priv('anon', 'public.budget_members', p)).toBe(false);
     }
     expect(await priv('authenticated', 'public.budget_members', 'SELECT')).toBe(true);
@@ -212,8 +215,9 @@ describe('supabase migration', () => {
       `select relname, relrowsecurity from pg_class
        where relnamespace = 'public'::regnamespace and relkind = 'r' order by relname`,
     );
-    expect(rls.rows).toHaveLength(12);
+    expect(rls.rows).toHaveLength(13);
     expect(rls.rows.map((r) => r.relname)).toContain('scheduled_transactions');
+    expect(rls.rows.map((r) => r.relname)).toContain('budget_settings');
     expect(rls.rows.every((r) => r.relrowsecurity)).toBe(true);
     const del = await db.query(
       `select * from pg_policies where schemaname = 'public' and cmd in ('DELETE', 'ALL')`,
@@ -311,6 +315,60 @@ describe('supabase migration', () => {
     await db.exec('reset role');
     await db.exec(MIGRATION_2);
     const p = await db.query(`select policyname from pg_policies where tablename = 'scheduled_transactions'`);
+    expect(p.rows).toHaveLength(3);
+  });
+
+  const SETTING = '01900000-0000-7000-8000-0000000000f2';
+  async function upsertSetting(updatedAt: string, value: string, budget = B_ALICE) {
+    await db.query(
+      `insert into budget_settings (id, budget_id, updated_at, key, value)
+       values ($1, $2, $3, 'bill-dismissed:k', $4)
+       on conflict (id) do update set updated_at = excluded.updated_at, value = excluded.value`,
+      [SETTING, budget, updatedAt, value],
+    );
+  }
+  const settingValue = async () =>
+    (await db.query<{ value: string }>('select value from budget_settings where id = $1', [SETTING])).rows[0]?.value;
+
+  test("rls hides other users' budget_settings", async () => {
+    await db.exec('reset role');
+    await upsertSetting('2026-12-09T10:00:00.000Z', '1');
+    const count = async () =>
+      Number((await db.query<{ n: string }>('select count(*) as n from budget_settings')).rows[0].n);
+    await as(BOB);
+    expect(await count()).toBe(0);
+    await as(ALICE);
+    expect(await count()).toBe(1);
+  });
+
+  test('budget_settings has select/insert/update policies, RLS on, lww_guard, pull index', async () => {
+    const p = await db.query<{ policyname: string }>(
+      `select policyname from pg_policies where tablename = 'budget_settings' order by 1`,
+    );
+    expect(p.rows.map((r) => r.policyname)).toEqual([
+      'budget_settings_insert',
+      'budget_settings_select',
+      'budget_settings_update',
+    ]);
+    const rls = await db.query<{ relrowsecurity: boolean }>(
+      `select relrowsecurity from pg_class where oid = 'public.budget_settings'::regclass`,
+    );
+    expect(rls.rows[0].relrowsecurity).toBe(true);
+    const idx = await db.query(
+      `select 1 from pg_indexes where tablename = 'budget_settings' and indexname = 'budget_settings_pull_idx'`,
+    );
+    expect(idx.rows).toHaveLength(1);
+
+    await as(ALICE);
+    await upsertSetting('2026-12-09T10:00:00.000Z', 'newer');
+    await upsertSetting('2026-12-09T09:00:00.000Z', 'older');
+    expect(await settingValue()).toBe('newer');
+  });
+
+  test('0003 can be applied twice', async () => {
+    await db.exec('reset role');
+    await db.exec(MIGRATION_3);
+    const p = await db.query(`select policyname from pg_policies where tablename = 'budget_settings'`);
     expect(p.rows).toHaveLength(3);
   });
 
