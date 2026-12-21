@@ -39,6 +39,8 @@ function prevMonth(m: string): string {
 }
 
 export type BudgetLine = {
+  /** The parent transaction's id (split subs carry their parent's). */
+  transactionId: string;
   date: string;
   categoryId: string | null;
   amountIqd: number;
@@ -57,7 +59,7 @@ export type BudgetLine = {
 export function forEachBudgetLine(input: BudgetInput, visit: (l: BudgetLine) => void): void {
   const offBudget = new Set(input.accounts.filter((a) => a.type === 'liability').map((a) => a.id));
   const emit = (t: Transaction, categoryId: string | null, amountIqd: number, kind: Transaction['kind']) =>
-    visit({ date: t.date, categoryId, amountIqd, kind, accountId: t.accountId, payeeId: t.payeeId });
+    visit({ transactionId: t.id, date: t.date, categoryId, amountIqd, kind, accountId: t.accountId, payeeId: t.payeeId });
 
   const liveParents = new Map<string, Transaction>();
   const subSums = new Map<string, number>();

@@ -1,4 +1,4 @@
-import { computeBudget } from '../../src/domain/budget';
+import { computeBudget, forEachBudgetLine, type BudgetLine } from '../../src/domain/budget';
 import type { Account, Assignment, Category, Subtransaction, Transaction } from '../../src/domain/types';
 
 const base = { budgetId: 'b', updatedAt: '2026-01-01T00:00:00.000Z', deleted: false };
@@ -64,6 +64,20 @@ test('split lines hit each category; transfers ignored', () => {
   expect(v.rows.eatingOut.activity).toBe(-3000);
   expect(v.needsCategory).toBe(0);
   expect(v.readyToAssign).toBe(20000);
+});
+
+test('budget lines carry the parent transactionId, split subs and remainder included', () => {
+  const parent = tx({ cat: null, date: '2026-12-02', iqd: -9000, kind: 'split', id: 'p' });
+  const plain = tx({ cat: 'groceries', date: '2026-12-03', iqd: -100, id: 'q' });
+  const data = { ...empty, transactions: [parent, plain], subtransactions: [sub('p', 'groceries', -6000), sub('p', 'eatingOut', -2000)] };
+  const lines: BudgetLine[] = [];
+  forEachBudgetLine(data, (l) => lines.push(l));
+  expect(lines.map((l) => [l.transactionId, l.categoryId, l.amountIqd])).toEqual([
+    ['q', 'groceries', -100],
+    ['p', 'groceries', -6000],
+    ['p', 'eatingOut', -2000],
+    ['p', null, -1000],
+  ]);
 });
 
 test('subtransactions of a deleted parent and deleted transactions are ignored', () => {
