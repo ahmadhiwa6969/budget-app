@@ -18,7 +18,9 @@ export function Chip({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: !!selected }}
-      aria-selected={!!selected}
+      // A toggle button: native reads accessibilityState.selected; the web gets aria-pressed (the ARIA
+      // state allowed on role=button; aria-selected is not).
+      aria-pressed={!!selected}
       onPress={onPress}
       style={[styles.chip, selected && styles.selected]}
     >

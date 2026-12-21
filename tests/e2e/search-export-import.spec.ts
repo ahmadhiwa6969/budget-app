@@ -70,6 +70,6 @@ test('search, filter, export and Money Lover import on web', async ({ page, base
   await onboard(page);
   await tab('Accounts').click();
   await page.getByRole('button', { name: 'Search transactions' }).click();
-  await expect(page.getByRole('button', { name: 'Income', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Income', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(errors).toEqual([]);
 });
