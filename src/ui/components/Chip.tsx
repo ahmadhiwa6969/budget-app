@@ -18,6 +18,7 @@ export function Chip({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: !!selected }}
+      aria-selected={!!selected}
       onPress={onPress}
       style={[styles.chip, selected && styles.selected]}
     >

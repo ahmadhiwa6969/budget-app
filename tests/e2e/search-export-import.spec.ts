@@ -50,7 +50,7 @@ test('search, filter, export and Money Lover import on web', async ({ page, base
   // 4. Income chip.
   await input.fill('');
   await page.getByRole('button', { name: 'Income', exact: true }).click();
-  await expect(page.getByTestId('search-summary')).toContainText('1 transaction');
+  await expect(page.getByTestId('search-summary')).toHaveText('1 transaction · net IQD 1,000,000');
 
   // 5. Export the results.
   const download = page.waitForEvent('download');
@@ -60,6 +60,9 @@ test('search, filter, export and Money Lover import on web', async ({ page, base
   const csv = readFileSync((await file.path())!, 'utf8');
   expect(csv.startsWith(`\uFEFF${HEADER}\r\n`)).toBe(true);
   expect(csv).toContain('Salary');
+  expect(csv).not.toContain('Food');
+  expect(csv.endsWith('\r\n')).toBe(true);
+  expect(csv.split('\r\n').filter((l) => l !== '')).toHaveLength(2); // header + the one Income row
 
   // 6. Reload (the test build's data is in memory, so it starts empty and onboarding runs again):
   // the Income filter is remembered on the device.
@@ -67,10 +70,6 @@ test('search, filter, export and Money Lover import on web', async ({ page, base
   await onboard(page);
   await tab('Accounts').click();
   await page.getByRole('button', { name: 'Search transactions' }).click();
-  // react-native-web exposes no aria-selected on a button, so compare the chip's fill with an unselected one.
-  const fill = (name: string) =>
-    page.getByRole('button', { name, exact: true }).evaluate((el) => getComputedStyle(el).backgroundColor);
-  await expect(page.getByRole('button', { name: 'Income', exact: true })).toBeVisible();
-  expect(await fill('Income')).not.toBe(await fill('Expense'));
+  await expect(page.getByRole('button', { name: 'Income', exact: true })).toHaveAttribute('aria-selected', 'true');
   expect(errors).toEqual([]);
 });
