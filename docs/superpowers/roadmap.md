@@ -39,6 +39,7 @@ reviews → APK → merge to main after tests pass.
   schedule, widget-task auto-enter while the app is closed.
 - 4b: the Money Lover format is only partly confirmed (verify against the owner's real file); USD
   history is valued at today's rate; the search payee net may differ from the payee card (refunds).
+- 4b: IQD↔USD exchange transfers in a Money Lover file never pair (each side imports uncategorised); Search/Reports minors (payee amount has no currency code, from>to dates from links not swapped).
 - 4b needs a device check: the file picker cancel; a CSV from Downloads and one from Drive; one over
   10 MB; opening an exported CSV in Excel to confirm Arabic text and the BOM.
 
