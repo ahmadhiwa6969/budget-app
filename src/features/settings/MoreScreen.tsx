@@ -152,6 +152,12 @@ export function MoreScreen() {
           right={icon("download")}
           onPress={() => goto("/settings/export")}
         />
+        <ListRow
+          title="Import from Money Lover"
+          subtitle="Transactions from a Money Lover CSV"
+          right={icon("upload")}
+          onPress={() => goto("/settings/import")}
+        />
       </Group>
       <Group title="Help">
         <ListRow

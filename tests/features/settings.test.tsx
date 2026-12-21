@@ -225,6 +225,12 @@ describe('more screen', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/settings/export');
   });
 
+  test('More → Data has Import from Money Lover, which pushes /settings/import', async () => {
+    await mount(async () => undefined, () => <MoreScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: /^Import from Money Lover/ }));
+    expect(mockPush).toHaveBeenLastCalledWith('/settings/import');
+  });
+
   test('More has a Search row that pushes /search', async () => {
     await mount(async () => undefined, () => <MoreScreen />);
     await fireEvent.press(await screen.findByRole('button', { name: /^Search/ }));

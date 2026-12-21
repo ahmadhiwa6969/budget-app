@@ -7,15 +7,19 @@ export function ListRow({
   subtitle,
   right,
   onPress,
+  accessibilityLabel,
 }: {
   title: string;
   subtitle?: string;
   right?: React.ReactNode;
   onPress?: () => void;
+  /** Accessible name; defaults to the row's text. */
+  accessibilityLabel?: string;
 }) {
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={accessibilityLabel}
       disabled={!onPress}
       onPress={onPress}
       style={styles.row}
