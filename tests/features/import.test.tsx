@@ -305,6 +305,33 @@ describe('import screen', () => {
     expect(screen.queryByTestId('import-preview')).toBeNull();
   });
 
+  test('while a pick or read is in progress the button says "Reading file…" and is disabled', async () => {
+    const gate = deferred<{ name: string; bytes: Uint8Array } | null>();
+    (pickFile as jest.Mock).mockReturnValue(gate.promise);
+    await mount();
+    await press('Choose a Money Lover CSV');
+    const busy = await screen.findByRole('button', { name: 'Reading file…' });
+    expect(busy).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Choose a Money Lover CSV' })).toBeNull();
+    await fireEvent.press(busy);
+    expect(pickFile).toHaveBeenCalledTimes(1);
+    await act(async () => gate.resolve({ name: 'semicolon-dmy.csv', bytes: fixture('semicolon-dmy.csv') }));
+    expect(await screen.findByTestId('import-preview')).toBeTruthy();
+    await press('Back');
+    expect(screen.getByRole('button', { name: 'Choose a Money Lover CSV' })).not.toBeDisabled();
+  });
+
+  test('after a failed or cancelled pick the button is ready again', async () => {
+    (pickFile as jest.Mock).mockRejectedValueOnce(new Error('Different document picking in progress')).mockResolvedValueOnce(null);
+    await mount();
+    await press('Choose a Money Lover CSV');
+    expect(await screen.findByText('Different document picking in progress')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Choose a Money Lover CSV' })).not.toBeDisabled();
+    await press('Choose a Money Lover CSV');
+    await waitFor(() => expect(pickFile).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole('button', { name: 'Choose a Money Lover CSV' })).not.toBeDisabled();
+  });
+
   test('a cancelled pick stays on Pick without a message', async () => {
     (pickFile as jest.Mock).mockResolvedValue(null);
     await mount();

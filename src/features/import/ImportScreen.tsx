@@ -43,6 +43,8 @@ export function ImportScreen() {
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [running, setRunning] = useState(false);
+  /** A pick or read is in progress: a second tap would make the native picker throw. */
+  const [reading, setReading] = useState(false);
   const [progress, setProgress] = useState<{ written: number; total: number } | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const locked = syncing || running;
@@ -74,7 +76,9 @@ export function ImportScreen() {
   }, []);
 
   async function choose() {
+    if (reading) return;
     setError(null);
+    setReading(true);
     try {
       const picked = await pickFile();
       if (!picked) return;
@@ -88,6 +92,8 @@ export function ImportScreen() {
       go('preview');
     } catch (e) {
       setError(e instanceof MlFormatError ? e.message : message(e));
+    } finally {
+      setReading(false);
     }
   }
 
@@ -133,7 +139,12 @@ export function ImportScreen() {
           Export your transactions from Money Lover as a CSV file, then choose it here. You can check everything
           before anything is saved, and importing the same file again never adds duplicates.
         </Text>
-        <Button variant="dark" label="Choose a Money Lover CSV" onPress={() => void choose()} />
+        <Button
+          variant="dark"
+          label={reading ? 'Reading file…' : 'Choose a Money Lover CSV'}
+          disabled={reading}
+          onPress={() => void choose()}
+        />
         {errorLine}
       </View>
     );
