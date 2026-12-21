@@ -56,6 +56,8 @@ function stamp(s: ClientState, stored?: string | null): string {
 
 /** PostgREST's default "Max rows": a response never holds more, so list() pages by this size. */
 export const PAGE_SIZE = 1000;
+/** Ids per `.in('id', …)` filter: 200 uuids keep the URL near 8 KB. */
+export const ID_CHUNK = 200;
 
 export function createSupabaseRepository(client: SupabaseClient, budgetId: string): Repository {
   return makeRepo(client, budgetId, null);
@@ -73,12 +75,22 @@ function makeRepo(
     else for (const cb of [...s.listeners]) cb(t);
   };
 
+  /**
+   * Rows by id (deleted rows included), `columns` selected, in chunks of ID_CHUNK ids so the
+   * `.in('id', …)` filter keeps the request URL short.
+   */
+  async function rowsByIds(table: TableName, columns: string, ids: string[]): Promise<Row[]> {
+    const out: Row[] = [];
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const chunk = ids.slice(i, i + ID_CHUNK);
+      out.push(...((check(await client.from(table).select(columns).eq('budget_id', budgetId).in('id', chunk)) ?? []) as Row[]));
+    }
+    return out;
+  }
+
   /** Stored updated_at by id (deleted rows included) for the rows about to be written. */
   async function storedStamps(table: TableName, ids: string[]): Promise<Map<string, string>> {
-    if (ids.length === 0) return new Map();
-    const rows = (check(
-      await client.from(table).select('id, updated_at').eq('budget_id', budgetId).in('id', ids),
-    ) ?? []) as Row[];
+    const rows = await rowsByIds(table, 'id, updated_at', ids);
     return new Map(rows.map((r) => [r.id as string, r.updated_at as string]));
   }
 
@@ -148,6 +160,10 @@ function makeRepo(
     async getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null> {
       const row = check(await client.from(table).select('*').eq('id', id).eq('budget_id', budgetId).maybeSingle());
       return row ? fromDb<T>(row as Row) : null;
+    },
+
+    async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
+      return new Set((await rowsByIds(table, 'id', ids)).map((r) => r.id as string));
     },
 
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {

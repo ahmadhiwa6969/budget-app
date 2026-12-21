@@ -1,5 +1,5 @@
 import type { Repository } from '../../src/data/repository';
-import type { Account, Assignment, Budget, Category, ScheduledTransaction, Transaction } from '../../src/domain/types';
+import type { Account, Assignment, Budget, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
 
 export const CONTRACT_BUDGET = 'b1';
 const editableOf = ({ updatedAt: _u, deleted: _d, budgetId: _b, ...rest }: Account) => rest;
@@ -207,6 +207,17 @@ export function describeRepositoryContract(name: string, make: () => Repository)
         }),
       ).rejects.toThrow('boom');
       expect(await repo.list<Account>('accounts')).toHaveLength(3);
+    });
+
+    test('existingIds returns live and soft-deleted ids, not missing ones', async () => {
+      const repo = make();
+      const a = await repo.upsert<Payee>('payees', { id: 'aaaaaaaa-0000-4000-8000-000000000001', name: 'A', defaultCategoryId: null });
+      const b = await repo.upsert<Payee>('payees', { id: 'aaaaaaaa-0000-4000-8000-000000000002', name: 'B', defaultCategoryId: null });
+      await repo.softDelete('payees', b.id);
+      expect(await repo.existingIds('payees', [a.id, b.id, 'aaaaaaaa-0000-4000-8000-000000000003'])).toEqual(new Set([a.id, b.id]));
+      expect(await repo.existingIds('payees', [])).toEqual(new Set());
+      // Another table with the same ids knows nothing of them.
+      expect(await repo.existingIds('accounts', [a.id])).toEqual(new Set());
     });
 
     test('two concurrent transactions serialize', async () => {

@@ -324,6 +324,43 @@ describe('supabaseRepository', () => {
     expect(seen).toEqual(['accounts']);
   });
 
+  test('existingIds chunks 450 ids into 3 requests filtered by budget, without a deleted filter', async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => `id${i}`);
+    const { client, calls } = fakeClient((c) => {
+      const asked: string[] = op(c, 'in')![2];
+      return { data: asked.filter((id) => Number(id.slice(2)) % 2 === 0).map((id) => ({ id })) };
+    });
+    const repo = createSupabaseRepository(client, BUDGET);
+    const found = await repo.existingIds('transactions', ids);
+    expect(found).toEqual(new Set(ids.filter((_, i) => i % 2 === 0)));
+    expect(calls).toHaveLength(3);
+    expect(calls.map((c) => op(c, 'in')![2].length)).toEqual([200, 200, 50]);
+    for (const c of calls) {
+      expect(c.table).toBe('transactions');
+      expect(op(c, 'select')).toEqual(['select', 'id']);
+      expect(ops(c, 'eq')).toEqual([['eq', 'budget_id', BUDGET]]);
+      expect(op(c, 'in')![1]).toBe('id');
+    }
+    expect(await repo.existingIds('transactions', [])).toEqual(new Set());
+    expect(calls).toHaveLength(3);
+  });
+
+  test('upsertMany of 500 caller-chosen ids looks up stamps in chunks of 200, then writes once', async () => {
+    const { client, calls } = fakeClient((c) => {
+      const up = op(c, 'upsert');
+      return up ? { data: up[1] } : { data: [] };
+    });
+    const repo = createSupabaseRepository(client, BUDGET);
+    const rows = Array.from({ length: 500 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, defaultCategoryId: null }));
+    await repo.upsertMany('payees', rows);
+    const lookups = calls.filter((c) => op(c, 'in'));
+    expect(lookups.map((c) => op(c, 'in')![2].length)).toEqual([200, 200, 100]);
+    expect(lookups.every((c) => op(c, 'select')![1] === 'id, updated_at')).toBe(true);
+    const writes = calls.filter((c) => op(c, 'upsert'));
+    expect(writes).toHaveLength(1);
+    expect(op(writes[0], 'upsert')![1]).toHaveLength(500);
+  });
+
   test('refresh() announces every table so views re-read', async () => {
     const { client } = fakeClient();
     const repo = createSupabaseRepository(client, BUDGET);

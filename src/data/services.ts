@@ -3,6 +3,7 @@ import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
 import type { Account, Assignment, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
 import { createCategoryServices } from './categoryServices';
+import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
 import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices } from './scheduleServices';
@@ -10,6 +11,7 @@ import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
 export type { ScheduleInput, SchedulePatch } from './scheduleServices';
+export type { ImportResult } from './importServices';
 
 export type AddTransactionInput = {
   /** Caller-chosen row id (e.g. a widget's clientId); generated when omitted. */
@@ -202,10 +204,18 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
   }
 
+  const categoryServices = createCategoryServices(repo, rateFor);
+
   return {
-    ...createCategoryServices(repo, rateFor),
+    ...categoryServices,
     ...createRateServices(repo),
     ...createScheduleServices(repo, { writeTransaction, writeTransfer, resolvePayee }),
+    ...createImportServices(repo, {
+      rateFor,
+      createGroup: categoryServices.createGroup,
+      createCategory: categoryServices.createCategory,
+      createAccount: categoryServices.createAccount,
+    }),
 
     addTransaction(input: AddTransactionInput): Promise<Transaction> {
       return repo.transaction((tx) => writeTransaction(tx, input));

@@ -23,6 +23,8 @@ export interface Repository {
   get<T>(table: TableName, id: string): Promise<T | null>;
   /** The row as stored, soft-deleted ones included (scoped to the budget like list); null if absent. */
   getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null>;
+  /** The subset of `ids` stored in the budget, live or soft-deleted (missing ids are left out). */
+  existingIds(table: TableName, ids: string[]): Promise<Set<string>>;
   /**
    * Always sets updatedAt = max(now, last stamp + 1 ms, stored row's updatedAt + 1 ms) — strictly
    * increasing per client and per row, so a device whose clock runs behind still wins with a later

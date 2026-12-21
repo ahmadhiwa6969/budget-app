@@ -70,6 +70,9 @@ const enqueue = (d: any, table: TableName, rowId: string, updatedAt: string) =>
     .values({ tableName: table, rowId, updatedAt })
     .onConflictDoUpdate({ target: [outbox.tableName, outbox.rowId], set: { updatedAt } });
 
+/** Ids per `existingIds` query. */
+const EXISTING_IDS_CHUNK = 500;
+
 export function createSqliteRepository(db: Db, budgetId: string): Repository {
   const outer = makeRepo(db, budgetId, null);
   return outer;
@@ -139,6 +142,18 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
         .where(and(...conds))
         .limit(1);
       return (rows[0] as T) ?? null;
+    },
+
+    async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
+      const t = tbl(table);
+      const found = new Set<string>();
+      // Chunked to stay well under SQLite's bound-parameter limit.
+      for (let i = 0; i < ids.length; i += EXISTING_IDS_CHUNK) {
+        const conds = [inArray(t.id, ids.slice(i, i + EXISTING_IDS_CHUNK))];
+        if (table !== 'budgets') conds.push(eq(t.budgetId, budgetId));
+        for (const r of await d.select({ id: t.id }).from(t).where(and(...conds))) found.add(r.id);
+      }
+      return found;
     },
 
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {

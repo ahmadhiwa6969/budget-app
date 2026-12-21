@@ -70,6 +70,15 @@ export function createMemoryRepository(budgetId: string): Repository {
         return r && (table === 'budgets' || r.budgetId === budgetId) ? (copy(r) as T) : null;
       },
 
+      async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
+        const t = rows(table);
+        const stored = (id: string) => {
+          const r = t.get(id);
+          return r !== undefined && (table === 'budgets' || r.budgetId === budgetId);
+        };
+        return new Set(ids.filter(stored));
+      },
+
       async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
         if (!touched) return repo.transaction((tx) => tx.upsert<T>(table, row));
         const input = copy(row) as Row;
