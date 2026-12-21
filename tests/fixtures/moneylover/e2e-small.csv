@@ -1,0 +1,4 @@
+"Id";"Date";"Category";"Amount";"Currency";"Note";"Wallet";"With"
+1;"01/01/2026";"Food & Beverage";"-25.000";"IQD";"غداء";"Cash";""
+2;"02/01/2026";"Salary";"1.000.000";"IQD";"Salary";"Cash";""
+3;"03/01/2026";"Outgoing Transfer";"-50.000";"IQD";"";"Cash";""
