@@ -89,7 +89,10 @@ export type PlanInput = {
 
 export type PlannedRow = UpsertInput<Transaction> & { id: string };
 export type ImportPlan = {
-  /** Adjustment rows first, then the imported rows in file order. */
+  /**
+   * Adjustment rows first, then the imported rows in file order, except that the two legs of a
+   * transfer sit together (out, then in) at the first leg's position.
+   */
   rows: PlannedRow[];
   imported: number;
   alreadyImported: number;
@@ -127,21 +130,20 @@ export function buildImportPlan(p: PlanInput): ImportPlan {
 
   const planned: PlannedRow[] = [];
   let alreadyImported = 0;
+  const done = new Set<{ out: MlRow; in: MlRow }>();
   for (const r of file.rows) {
     const id = idOf.get(r)!;
     const pair = peerOf.get(r);
     if (pair) {
-      const outId = idOf.get(pair.out)!;
-      const inId = idOf.get(pair.in)!;
-      if (p.existing.has(outId) || p.existing.has(inId)) {
-        alreadyImported++;
-        continue;
-      }
-      if (r !== pair.out) continue; // the in leg is written with its out leg below
+      // Both legs at the first leg's position, out then in, so they stay adjacent (the writer never
+      // splits adjacent legs across chunks). A leg already stored is skipped; if only one leg is
+      // stored (an interrupted web import), the missing leg is written so the transfer heals.
+      if (done.has(pair)) continue;
+      done.add(pair);
       const from = accountOf(pair.out);
       const legs = buildTransfer({
-        id: outId,
-        peerId: inId,
+        id: idOf.get(pair.out)!,
+        peerId: idOf.get(pair.in)!,
         from,
         to: accountOf(pair.in),
         amount: Math.abs(pair.out.amount),
@@ -151,7 +153,10 @@ export function buildImportPlan(p: PlanInput): ImportPlan {
         rateMilliFrom: p.rateFor(from.currency),
         categoryId: null,
       });
-      for (const { budgetId: _b, updatedAt: _u, deleted: _d, ...leg } of legs) planned.push({ ...leg, ...HISTORY });
+      for (const { budgetId: _b, updatedAt: _u, deleted: _d, ...leg } of legs) {
+        if (p.existing.has(leg.id)) alreadyImported++;
+        else planned.push({ ...leg, ...HISTORY });
+      }
       continue;
     }
     if (p.existing.has(id)) {
@@ -178,10 +183,6 @@ export function buildImportPlan(p: PlanInput): ImportPlan {
       ...HISTORY,
     });
   }
-  // Keep file order: an in leg was emitted next to its out leg, which may come later in the file.
-  const order = new Map(file.rows.map((r, i) => [idOf.get(r)!, i]));
-  planned.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-
   const adjustments = p.keepBalances ? adjustmentRows(p, planned, accountById, new Set(idOf.values())) : [];
   return { rows: [...adjustments, ...planned], imported: planned.length, alreadyImported, adjustments: adjustments.length };
 }
@@ -205,7 +206,7 @@ function adjustmentRows(p: PlanInput, planned: PlannedRow[], accountById: Map<st
   const out: PlannedRow[] = [];
   for (const [accountId, s] of byAccount) {
     const id = adjustmentId(p.budgetId, accountId, p.file.digest);
-    if (p.newAccountIds.has(accountId) || !withOtherData.has(accountId) || p.existing.has(id) || s.amount === 0) continue;
+    if (p.newAccountIds.has(accountId) || !withOtherData.has(accountId) || p.existing.has(id) || (s.amount === 0 && s.iqd === 0)) continue;
     const account = accountById.get(accountId)!;
     out.push({
       id,

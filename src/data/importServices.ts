@@ -24,6 +24,18 @@ export const IMPORT_CHUNK = 500;
 const count = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const lower = (s: string) => s.trim().toLowerCase();
 
+/**
+ * End (exclusive) of the chunk starting at `start`: `size` rows, plus one when the chunk would
+ * otherwise end between the two legs of a transfer. A web chunk is one statement, so a pair is
+ * then always written together.
+ */
+export function chunkEnd(rows: Pick<Transaction, 'id' | 'transferPeerId'>[], start: number, size: number): number {
+  const end = Math.min(start + size, rows.length);
+  return end < rows.length && rows[end - 1].transferPeerId !== null && rows[end - 1].transferPeerId === rows[end].id
+    ? end + 1
+    : end;
+}
+
 /** Money Lover import (spec Rulings 34–36); spread into createServices. */
 export function createImportServices(repo: Repository, deps: ImportDeps) {
   /** The Imported group, the new categories, and Money Lover category name → category id (Decision 7). */
@@ -137,21 +149,23 @@ export function createImportServices(repo: Repository, deps: ImportDeps) {
 
       const total = plan.rows.length;
       let written = 0;
+      let attempted = 0;
       if (total > 0) {
         try {
           await repo.transaction(async (tx) => {
-            for (let i = 0; i < total; i += chunkSize) {
-              const chunk = plan.rows.slice(i, i + chunkSize);
-              await tx.upsertMany<Transaction>('transactions', chunk);
-              written += chunk.length;
+            while (written < total) {
+              attempted = chunkEnd(plan.rows, written, chunkSize);
+              await tx.upsertMany<Transaction>('transactions', plan.rows.slice(written, attempted));
+              written = attempted;
               opts.onProgress?.(written, total);
             }
           });
         } catch (e) {
-          // Count what is really stored: nothing after a rollback, the finished chunks on the web.
+          // Count what is really stored (none of these rows was before this run): nothing after a
+          // rollback, the finished chunks on the web.
           let done = written;
           try {
-            done = (await repo.existingIds('transactions', plan.rows.slice(0, written).map((r) => r.id))).size;
+            done = (await repo.existingIds('transactions', plan.rows.slice(0, attempted).map((r) => r.id))).size;
           } catch {
             /* keep the chunk count */
           }

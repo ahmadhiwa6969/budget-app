@@ -4,14 +4,16 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import fs from 'fs';
 import { createMemoryRepository } from '../../src/data/memoryRepository';
 import type { Repository, TableName, UpsertInput } from '../../src/data/repository';
+import { chunkEnd } from '../../src/data/importServices';
 import { createServices } from '../../src/data/services';
 import { editable } from '../../src/data/serviceUtils';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
+import { computeBudget } from '../../src/domain/budget';
 import { rowId, suggestMapping } from '../../src/domain/importPlan';
 import { parseMoneyLover, type MlFile } from '../../src/domain/moneyLover';
 import { rateGetter } from '../../src/domain/rates';
 import { decodeText } from '../../src/domain/textDecode';
-import type { Account, Category, CategoryGroup, Payee, RateEntry, Transaction } from '../../src/domain/types';
+import type { Account, Assignment, Category, CategoryGroup, Payee, RateEntry, Subtransaction, Transaction } from '../../src/domain/types';
 
 const text = decodeText(new Uint8Array(fs.readFileSync('tests/fixtures/moneylover/semicolon-dmy.csv')));
 const file = parseMoneyLover(text);
@@ -134,6 +136,89 @@ test('a failed non-atomic import finishes on re-run with one adjustment', async 
   expect(await balance('FIB')).toBe(1_300_000);
   expect((await repo.list<Transaction>('transactions')).filter((t) => t.name === 'Balance adjustment before import')).toHaveLength(1);
   expect((await repo.list<Account>('accounts')).filter((a) => a.name === 'FIB')).toHaveLength(1);
+});
+
+test('a chunk never ends between the two legs of a transfer', () => {
+  const rows = [
+    { id: 'a', transferPeerId: null },
+    { id: 'o', transferPeerId: 'i' },
+    { id: 'i', transferPeerId: 'o' },
+    { id: 'b', transferPeerId: null },
+  ];
+  expect(chunkEnd(rows, 0, 2)).toBe(3); // would split o | i → grows to 3
+  expect(chunkEnd(rows, 0, 3)).toBe(3);
+  expect(chunkEnd(rows, 1, 1)).toBe(3);
+  expect(chunkEnd(rows, 2, 1)).toBe(3); // i then b: not a pair
+  expect(chunkEnd(rows, 3, 500)).toBe(4);
+});
+
+test('a pair at a failing chunk boundary is written whole, and the re-run completes the import', async () => {
+  const repo = flakyRepo(2);
+  const { svc, mapping, balance } = await setup(repo);
+  const m = await mapping();
+  // Rows: adj, 2, 3, 4, 5(out), 6(in), 9. A 5-row chunk would end between 5 and 6, so it takes 6 rows.
+  await expect(svc.runImport(file, m, { chunkSize: 5 })).rejects.toThrow(STOPPED(6, 7));
+  for (const l of [5, 6]) expect(await repo.get<Transaction>('transactions', idOfLine(file, l))).not.toBeNull();
+  expect(await svc.runImport(file, m, { chunkSize: 5 })).toMatchObject({ imported: 1, alreadyImported: 5, adjustments: 0 });
+  expect(await balance('Cash')).toBe(100_000);
+  expect(await balance('FIB')).toBe(1_300_000);
+});
+
+test('a re-run writes the missing leg of a transfer that an interrupted import left one-sided', async () => {
+  // The first write stores rows up to and including the out leg (line 5), then fails: the in leg is missing.
+  const inner = createMemoryRepository('b1');
+  let armed = true;
+  const repo: Repository = {
+    ...inner,
+    transaction: (fn) => fn(repo),
+    async upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]> {
+      if (table === 'transactions' && armed && rows.length > 1) {
+        armed = false;
+        const cut = rows.findIndex((r) => (r as { id?: string }).id === idOfLine(file, 5)) + 1;
+        await inner.upsertMany<T>(table, rows.slice(0, cut));
+        throw new Error('network down');
+      }
+      return inner.upsertMany<T>(table, rows);
+    },
+  };
+  const { svc, mapping, balance } = await setup(repo);
+  const m = await mapping();
+  await expect(svc.runImport(file, m)).rejects.toThrow(STOPPED(5, 7));
+  expect(await repo.getIncludingDeleted('transactions', idOfLine(file, 6))).toBeNull();
+  expect(await svc.runImport(file, m)).toMatchObject({ imported: 2, alreadyImported: 4, adjustments: 0 });
+  expect(await repo.get<Transaction>('transactions', idOfLine(file, 6))).toMatchObject({
+    kind: 'transfer',
+    amount: 200_000,
+    transferPeerId: idOfLine(file, 5),
+  });
+  expect(await balance('Cash')).toBe(100_000);
+  expect(await balance('FIB')).toBe(1_300_000);
+});
+
+test('an import keeps wallet balances; Ready to Assign moves by the never-budgeted categorised activity', async () => {
+  const { repo, svc, mapping, balance } = await setup(createMemoryRepository('b1'));
+  await svc.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 50_000 });
+  const view = async (month: string) =>
+    computeBudget(
+      {
+        accounts: await repo.list<Account>('accounts'),
+        categories: await repo.list<Category>('categories'),
+        transactions: await repo.list<Transaction>('transactions'),
+        subtransactions: await repo.list<Subtransaction>('subtransactions'),
+        assignments: await repo.list<Assignment>('assignments'),
+      },
+      month,
+    );
+  expect((await view('2026-12')).readyToAssign).toBe(150_000);
+  expect(await svc.runImport(file, await mapping())).toMatchObject({ imported: 6, adjustments: 2 });
+  expect(await balance('Cash')).toBe(100_000);
+  expect(await balance('FIB')).toBe(50_000);
+  const dec = await view('2026-12');
+  const food = (await repo.list<Category>('categories')).find((c) => c.name === 'Food & Beverage')!;
+  // Food & Beverage spent 50,000 that was never assigned; line 9 (−75,000) waits under Needs a category.
+  expect(dec.rows[food.id].activity).toBe(-50_000);
+  expect(dec.needsCategory).toBe(-75_000);
+  expect(dec.readyToAssign).toBe(150_000 + 50_000);
 });
 
 test('a failed atomic memory import reports 0 written and leaves no imported rows', async () => {

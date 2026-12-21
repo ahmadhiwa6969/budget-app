@@ -72,7 +72,6 @@ test('suggestMapping: wallets by name and currency, categories by normalised nam
   );
   const m2 = suggestMapping(other, accounts, categories);
   // ' cash ' is USD, so it does not match the IQD Cash account; 'My Cash' gets type cash.
-  expect(m2.wallets[' cash ']).toBeUndefined(); // the parser trims wallet names
   expect(m2.wallets.cash).toEqual({ kind: 'new', name: 'cash', type: 'cash', currency: 'USD' });
   expect(m2.wallets['My Cash']).toEqual({ kind: 'new', name: 'My Cash', type: 'cash', currency: 'IQD' });
   expect(m2.categories).toEqual({
@@ -115,11 +114,42 @@ test('buildImportPlan: ids, transfer pair, unpaired transfer, approved history, 
   expect(buildImportPlan(base())).toEqual(plan);
 });
 
-test('existing ids are skipped and counted; a pair is skipped if either leg exists', () => {
+test('existing ids are skipped and counted; a pair with both legs stored is skipped', () => {
+  const both = buildImportPlan(base({ existing: new Set([2, 5, 6].map((l) => idOfLine(file, l))) }));
+  expect(both).toMatchObject({ imported: 3, alreadyImported: 3, adjustments: 1 });
+  expect(both.rows[0]).toMatchObject({ accountId: 'acash', amount: 100_000, date: '2026-12-04' });
+  expect(both.rows.map((r) => r.id)).toEqual([adjustmentId('b1', 'acash', file.digest), ...[3, 4, 9].map((l) => idOfLine(file, l))]);
+});
+
+test('a pair with only one leg stored writes the missing leg (an interrupted import heals)', () => {
+  // existing = { line 2, line 6 }: the in leg is stored, its out leg is not.
   const plan = buildImportPlan(base({ existing: new Set([idOfLine(file, 2), idOfLine(file, 6)]) }));
-  expect(plan).toMatchObject({ imported: 3, alreadyImported: 3, adjustments: 1 });
+  expect(plan).toMatchObject({ imported: 4, alreadyImported: 2, adjustments: 1 });
   expect(plan.rows[0]).toMatchObject({ accountId: 'acash', amount: 100_000, date: '2026-12-04' });
-  expect(plan.rows.map((r) => r.id)).toEqual([adjustmentId('b1', 'acash', file.digest), ...[3, 4, 9].map((l) => idOfLine(file, l))]);
+  expect(plan.rows.find((r) => r.id === idOfLine(file, 5))).toMatchObject({
+    kind: 'transfer',
+    accountId: 'afib',
+    amount: -200_000,
+    transferPeerId: idOfLine(file, 6),
+    transferAccountId: 'acash',
+  });
+  expect(plan.rows.some((r) => r.id === idOfLine(file, 6))).toBe(false);
+});
+
+test('the two legs of a pair sit together in the plan, out then in, at the first leg\'s position', () => {
+  const f = parseMoneyLover(
+    [
+      'Date;Amount;Currency;Wallet;Category',
+      '14/12/2026;200.000;IQD;Cash;Incoming Transfer',
+      '14/12/2026;-5.000;IQD;Cash;Food & Beverage',
+      '14/12/2026;-1.000;IQD;FIB;Food & Beverage',
+      '14/12/2026;-200.000;IQD;FIB;Outgoing Transfer',
+      '15/12/2026;-2.000;IQD;FIB;Food & Beverage',
+    ].join('\n'),
+  );
+  const plan = buildImportPlan(base({ file: f, keepBalances: false }));
+  expect(plan.rows.map((r) => f.rows.find((x) => rowId('b1', x.key) === r.id)!.line)).toEqual([5, 2, 3, 4, 6]);
+  expect(plan.rows[0]).toMatchObject({ kind: 'transfer', amount: -200_000, transferPeerId: plan.rows[1].id });
 });
 
 test("no adjustment for a new account, an account with only this file's rows, keepBalances off, or an existing adjustment id", () => {

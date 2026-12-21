@@ -105,7 +105,8 @@ There is no server schema change and no SQLite migration. Everything fits the ex
 - With "Keep my current balances" on (the default), each target account that already had data gets
   one "Balance adjustment before import" row (category Ready to Assign on a budget account, none on
   an "I owe" account) dated the day before its earliest imported row. Its amount is the negative of
-  the imported net, so today's balances and today's Ready to Assign are unchanged.
+  the imported net, so today's account balances are unchanged; Ready to Assign moves by the
+  imported months' categorised activity, which was never budgeted.
 - A brand-new account gets no adjustment. Its balance becomes the imported net, and Ready to Assign
   grows by that amount, like a starting balance.
 - Current-month imported spending shows as this month's activity, as if typed in today.
