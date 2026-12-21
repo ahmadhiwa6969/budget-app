@@ -122,8 +122,11 @@ test('existing ids are skipped and counted; a pair with both legs stored is skip
 });
 
 test('a pair with only one leg stored writes the missing leg (an interrupted import heals)', () => {
-  // existing = { line 2, line 6 }: the in leg is stored, its out leg is not.
-  const plan = buildImportPlan(base({ existing: new Set([idOfLine(file, 2), idOfLine(file, 6)]) }));
+  // existing = { line 2, line 6 }: the in leg is stored as a live transfer pointing at its out leg, which is not.
+  const stored = { id: idOfLine(file, 6), accountId: 'acash', kind: 'transfer' as const, deleted: false, transferPeerId: idOfLine(file, 5) };
+  const plan = buildImportPlan(
+    base({ existing: new Set([idOfLine(file, 2), idOfLine(file, 6)]), transactions: [...base().transactions, stored] }),
+  );
   expect(plan).toMatchObject({ imported: 4, alreadyImported: 2, adjustments: 1 });
   expect(plan.rows[0]).toMatchObject({ accountId: 'acash', amount: 100_000, date: '2026-12-04' });
   expect(plan.rows.find((r) => r.id === idOfLine(file, 5))).toMatchObject({
@@ -134,6 +137,38 @@ test('a pair with only one leg stored writes the missing leg (an interrupted imp
     transferAccountId: 'acash',
   });
   expect(plan.rows.some((r) => r.id === idOfLine(file, 6))).toBe(false);
+});
+
+const plainOutLeg = (plan: ReturnType<typeof buildImportPlan>) => {
+  expect(plan).toMatchObject({ imported: 4, alreadyImported: 2, adjustments: 1 });
+  expect(plan.rows.some((r) => r.id === idOfLine(file, 6))).toBe(false);
+  expect(plan.rows.find((r) => r.id === idOfLine(file, 5))).toMatchObject({
+    kind: 'normal',
+    accountId: 'afib',
+    amount: -200_000,
+    amountIqd: -200_000,
+    categoryId: null,
+    transferPeerId: null,
+    transferAccountId: null,
+  });
+};
+
+test('the missing leg imports as a plain row when the stored leg is a plain row (an earlier export had it unpaired)', () => {
+  const stored = { id: idOfLine(file, 6), accountId: 'acash', kind: 'normal' as const, deleted: false, transferPeerId: null };
+  plainOutLeg(buildImportPlan(base({ existing: new Set([idOfLine(file, 2), idOfLine(file, 6)]), transactions: [...base().transactions, stored] })));
+});
+
+test('the missing leg imports as a plain row when the stored leg was deleted (live or not listed)', () => {
+  const existing = new Set([idOfLine(file, 2), idOfLine(file, 6)]);
+  const deleted = { id: idOfLine(file, 6), accountId: 'acash', kind: 'transfer' as const, deleted: true, transferPeerId: idOfLine(file, 5) };
+  plainOutLeg(buildImportPlan(base({ existing, transactions: [...base().transactions, deleted] })));
+  // The repository lists live rows only, so a soft-deleted leg is usually just absent.
+  plainOutLeg(buildImportPlan(base({ existing })));
+});
+
+test('the missing leg imports as a plain row when the stored leg is a transfer to some other row', () => {
+  const stored = { id: idOfLine(file, 6), accountId: 'acash', kind: 'transfer' as const, deleted: false, transferPeerId: 'elsewhere' };
+  plainOutLeg(buildImportPlan(base({ existing: new Set([idOfLine(file, 2), idOfLine(file, 6)]), transactions: [...base().transactions, stored] })));
 });
 
 test('the two legs of a pair sit together in the plan, out then in, at the first leg\'s position', () => {

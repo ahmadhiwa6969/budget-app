@@ -80,8 +80,11 @@ export type PlanInput = {
   rateFor: (c: CurrencyCode) => number;
   /** Ids of the file's rows and adjustments that are already stored, live or soft-deleted. */
   existing: Set<string>;
-  /** The budget's transactions (live ones decide which accounts have other data). */
-  transactions: Pick<Transaction, 'id' | 'accountId' | 'kind' | 'deleted'>[];
+  /**
+   * The budget's transactions. Live ones decide which accounts have other data, and whether a stored
+   * transfer leg is one whose missing peer may be written (only a live transfer pointing at it).
+   */
+  transactions: (Pick<Transaction, 'id' | 'accountId' | 'kind' | 'deleted'> & Partial<Pick<Transaction, 'transferPeerId'>>)[];
   keepBalances: boolean;
   /** Accounts this import created: they get no adjustment. */
   newAccountIds: Set<string>;
@@ -128,46 +131,20 @@ export function buildImportPlan(p: PlanInput): ImportPlan {
     peerOf.set(pair.in, pair);
   }
 
-  const planned: PlannedRow[] = [];
-  let alreadyImported = 0;
-  const done = new Set<{ out: MlRow; in: MlRow }>();
-  for (const r of file.rows) {
-    const id = idOf.get(r)!;
-    const pair = peerOf.get(r);
-    if (pair) {
-      // Both legs at the first leg's position, out then in, so they stay adjacent (the writer never
-      // splits adjacent legs across chunks). A leg already stored is skipped; if only one leg is
-      // stored (an interrupted web import), the missing leg is written so the transfer heals.
-      if (done.has(pair)) continue;
-      done.add(pair);
-      const from = accountOf(pair.out);
-      const legs = buildTransfer({
-        id: idOf.get(pair.out)!,
-        peerId: idOf.get(pair.in)!,
-        from,
-        to: accountOf(pair.in),
-        amount: Math.abs(pair.out.amount),
-        feeCategoryId: p.feeCategoryId,
-        date: pair.out.date,
-        name: pair.out.note || null,
-        rateMilliFrom: p.rateFor(from.currency),
-        categoryId: null,
-      });
-      for (const { budgetId: _b, updatedAt: _u, deleted: _d, ...leg } of legs) {
-        if (p.existing.has(leg.id)) alreadyImported++;
-        else planned.push({ ...leg, ...HISTORY });
-      }
-      continue;
-    }
-    if (p.existing.has(id)) {
-      alreadyImported++;
-      continue;
-    }
+  const stored = new Map(p.transactions.map((t) => [t.id, t]));
+  /** True when the row `id` is stored as a live transfer whose peer is `peerId`. */
+  const liveTransferTo = (id: string, peerId: string) => {
+    const t = stored.get(id);
+    return !!t && !t.deleted && t.kind === 'transfer' && t.transferPeerId === peerId;
+  };
+
+  /** A row imported on its own: no transfer, and no category for an I owe account or a transfer row. */
+  const plainRow = (r: MlRow): PlannedRow => {
     const account = accountOf(r);
     const rateMilli = p.rateFor(account.currency);
     const categoryId = account.type === 'liability' || r.transfer !== null ? null : (p.categoryIdByName[r.category] ?? null);
-    planned.push({
-      id,
+    return {
+      id: idOf.get(r)!,
       accountId: account.id,
       date: r.date,
       time: null,
@@ -181,7 +158,63 @@ export function buildImportPlan(p: PlanInput): ImportPlan {
       transferPeerId: null,
       transferAccountId: null,
       ...HISTORY,
-    });
+    };
+  };
+
+  const planned: PlannedRow[] = [];
+  let alreadyImported = 0;
+  const done = new Set<{ out: MlRow; in: MlRow }>();
+  for (const r of file.rows) {
+    const id = idOf.get(r)!;
+    const pair = peerOf.get(r);
+    if (pair) {
+      // Both legs at the first leg's position, out then in, so they stay adjacent (the writer never
+      // splits adjacent legs across chunks). A leg already stored is skipped.
+      if (done.has(pair)) continue;
+      done.add(pair);
+      const outId = idOf.get(pair.out)!;
+      const inId = idOf.get(pair.in)!;
+      const outStored = p.existing.has(outId);
+      const inStored = p.existing.has(inId);
+      if (outStored && inStored) {
+        alreadyImported += 2;
+        continue;
+      }
+      if (outStored !== inStored) {
+        // One leg is stored. Only when it is a live transfer pointing at the missing leg (an
+        // interrupted import) is the missing leg written as its peer, so the transfer heals. A stored
+        // plain row (an earlier export had this leg unpaired), a deleted leg, or a leg pointing
+        // elsewhere would leave a half-transfer: the missing leg imports as a plain row instead.
+        const [storedId, missing, missingId] = outStored ? [outId, pair.in, inId] : [inId, pair.out, outId];
+        alreadyImported++;
+        if (!liveTransferTo(storedId, missingId)) {
+          planned.push(plainRow(missing));
+          continue;
+        }
+      }
+      const from = accountOf(pair.out);
+      const legs = buildTransfer({
+        id: outId,
+        peerId: inId,
+        from,
+        to: accountOf(pair.in),
+        amount: Math.abs(pair.out.amount),
+        feeCategoryId: p.feeCategoryId,
+        date: pair.out.date,
+        name: pair.out.note || null,
+        rateMilliFrom: p.rateFor(from.currency),
+        categoryId: null,
+      });
+      for (const { budgetId: _b, updatedAt: _u, deleted: _d, ...leg } of legs) {
+        if (!p.existing.has(leg.id)) planned.push({ ...leg, ...HISTORY });
+      }
+      continue;
+    }
+    if (p.existing.has(id)) {
+      alreadyImported++;
+      continue;
+    }
+    planned.push(plainRow(r));
   }
   const adjustments = p.keepBalances ? adjustmentRows(p, planned, accountById, new Set(idOf.values())) : [];
   return { rows: [...adjustments, ...planned], imported: planned.length, alreadyImported, adjustments: adjustments.length };
@@ -214,7 +247,8 @@ function adjustmentRows(p: PlanInput, planned: PlannedRow[], accountById: Map<st
       date: dayBefore(s.first),
       time: null,
       amount: 0 - s.amount,
-      // −Σ of the rows' own IQD values, so Ready to Assign is unchanged to the dinar.
+      // −Σ of the rows' own IQD values: the account's balance is unchanged, and Ready to Assign moves by
+      // the imported categorised activity (the adjustment's Ready to Assign line offsets the rows' net).
       amountIqd: 0 - s.iqd,
       rateMilli: p.rateFor(account.currency),
       payeeId: null,

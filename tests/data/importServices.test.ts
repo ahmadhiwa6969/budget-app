@@ -195,6 +195,39 @@ test('a re-run writes the missing leg of a transfer that an interrupted import l
   expect(await balance('FIB')).toBe(1_300_000);
 });
 
+/** The fixture without its Cash "Incoming Transfer" row: the FIB "Outgoing Transfer" is then unpaired. */
+const withoutInLeg = () => parseMoneyLover(text.split('\n').filter((l) => !l.includes('Incoming Transfer')).join('\n'));
+
+/** The in leg (line 6 of the full file) was written as a plain row with no peer, and no row points at it. */
+async function expectPlainInLeg(repo: Repository) {
+  const inLeg = await repo.get<Transaction>('transactions', idOfLine(file, 6));
+  expect(inLeg).toMatchObject({ kind: 'normal', amount: 200_000, categoryId: null, transferPeerId: null, transferAccountId: null });
+  const live = await repo.list<Transaction>('transactions');
+  expect(live.filter((t) => t.transferPeerId === idOfLine(file, 6))).toEqual([]);
+  expect(live.filter((t) => t.kind === 'transfer')).toEqual([]);
+}
+
+test('an overlapping export that pairs a leg stored as a plain row imports the other leg as a plain row', async () => {
+  const { repo, svc, mapping, balance } = await setup();
+  const first = withoutInLeg();
+  expect(await svc.runImport(first, await mapping(first))).toMatchObject({ imported: 5 });
+  expect(await repo.get<Transaction>('transactions', idOfLine(file, 5))).toMatchObject({ kind: 'normal', amount: -200_000 });
+  expect(await svc.runImport(file, await mapping())).toMatchObject({ imported: 1, alreadyImported: 5, adjustments: 1 });
+  await expectPlainInLeg(repo);
+  expect(await balance('Cash')).toBe(100_000);
+  expect(await balance('FIB')).toBe(1_300_000);
+});
+
+test('an overlapping export that pairs a leg the user deleted imports the other leg as a plain row', async () => {
+  const { repo, svc, mapping } = await setup();
+  const first = withoutInLeg();
+  await svc.runImport(first, await mapping(first));
+  await repo.softDelete('transactions', idOfLine(file, 5));
+  expect(await svc.runImport(file, await mapping())).toMatchObject({ imported: 1, alreadyImported: 5 });
+  await expectPlainInLeg(repo);
+  expect((await repo.getIncludingDeleted<Transaction>('transactions', idOfLine(file, 5)))!.deleted).toBe(true);
+});
+
 test('an import keeps wallet balances; Ready to Assign moves by the never-budgeted categorised activity', async () => {
   const { repo, svc, mapping, balance } = await setup(createMemoryRepository('b1'));
   await svc.createAccount({ name: 'FIB', type: 'wallet', currency: 'IQD', startingBalance: 50_000 });
