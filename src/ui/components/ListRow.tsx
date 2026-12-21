@@ -8,6 +8,7 @@ export function ListRow({
   right,
   onPress,
   accessibilityLabel,
+  disabled = false,
 }: {
   title: string;
   subtitle?: string;
@@ -15,14 +16,17 @@ export function ListRow({
   onPress?: () => void;
   /** Accessible name; defaults to the row's text. */
   accessibilityLabel?: string;
+  /** Shown but not pressable (only meaningful with onPress). */
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={accessibilityLabel}
-      disabled={!onPress}
+      accessibilityState={onPress && disabled ? { disabled: true } : undefined}
+      disabled={!onPress || disabled}
       onPress={onPress}
-      style={styles.row}
+      style={[styles.row, onPress && disabled && styles.disabled]}
     >
       <View style={styles.left}>
         <Text style={styles.title}>{title}</Text>
@@ -45,6 +49,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.color.line,
   },
+  disabled: { opacity: 0.5 },
   left: { flex: 1 },
   title: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink },
   subtitle: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },

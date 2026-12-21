@@ -86,6 +86,34 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/**
+ * Tracks the live hardwareBackPress handlers; the returned press() runs them newest first, as
+ * React Native does, and says whether one handled it.
+ */
+function trackHardwareBack() {
+  type Handler = Parameters<typeof BackHandler.addEventListener>[1];
+  const live: Handler[] = [];
+  const original = BackHandler.addEventListener.bind(BackHandler);
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((event, handler) => {
+    const sub = original(event, handler);
+    if (event === 'hardwareBackPress') live.push(handler);
+    return {
+      remove: () => {
+        const i = live.indexOf(handler);
+        if (i >= 0) live.splice(i, 1);
+        sub.remove();
+      },
+    };
+  });
+  return async () => {
+    let handled = false;
+    await act(async () => {
+      for (const h of [...live].reverse()) if (h({} as never)) return void (handled = true);
+    });
+    return handled;
+  };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockSync = LOCAL_ONLY;
@@ -179,6 +207,22 @@ describe('import screen', () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
+  test('Android back on Preview, Wallets and Categories goes back one step; on Pick it leaves', async () => {
+    const hardwareBack = trackHardwareBack();
+    await mount();
+    await toCategories();
+    expect(await hardwareBack()).toBe(true);
+    expect(await screen.findByTestId('import-wallets')).toBeTruthy();
+    expect(await hardwareBack()).toBe(true);
+    expect(await screen.findByTestId('import-preview')).toBeTruthy();
+    expect(await hardwareBack()).toBe(true);
+    expect(await screen.findByRole('button', { name: 'Choose a Money Lover CSV' })).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    // On Pick the handler lets the system back leave the screen.
+    expect(await hardwareBack()).toBe(false);
+    expect(screen.getByRole('button', { name: 'Choose a Money Lover CSV' })).toBeTruthy();
+  });
+
   test('import runs with progress and reports the result', async () => {
     const { repo } = await mount();
     await toCategories();
@@ -199,6 +243,7 @@ describe('import screen', () => {
   });
 
   test('while importing, progress shows and both back controls are disabled', async () => {
+    const hardwareBack = trackHardwareBack();
     const { services } = await mount();
     const gate = deferred<ImportResult>();
     let progress: ((w: number, t: number) => void) | undefined;
@@ -206,7 +251,6 @@ describe('import screen', () => {
       progress = opts?.onProgress;
       return gate.promise;
     });
-    const hardware = jest.spyOn(BackHandler, 'addEventListener');
     await toCategories();
     await press('Import 6 transactions');
     const p = await screen.findByTestId('import-progress');
@@ -215,8 +259,8 @@ describe('import screen', () => {
     expect(p).toHaveTextContent('Importing… 1,500 of 20,000', { exact: false });
 
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
-    const handler = hardware.mock.calls.find((c) => c[0] === 'hardwareBackPress')?.[1] as (() => boolean | null | undefined) | undefined;
-    expect(handler?.()).toBe(true);
+    expect(await hardwareBack()).toBe(true);
+    expect(screen.getByTestId('import-progress')).toBeTruthy();
 
     await act(async () => gate.resolve({ imported: 6, alreadyImported: 0, bad: 2, adjustments: 1 }));
     expect(await screen.findByTestId('import-done')).toBeTruthy();
@@ -318,6 +362,41 @@ describe('sync first', () => {
     await act(async () => run.resolve({ status: 'idle' }));
     expect(await screen.findByTestId('import-done')).toBeTruthy();
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test('while syncing first, the mapping cannot change and Android back does nothing', async () => {
+    const run = deferred<{ status: string }>();
+    mockSync = { enabled: true, status: 'idle', lastSyncedAt: null, syncNow: jest.fn(() => run.promise) };
+    const hardwareBack = trackHardwareBack();
+    const { services } = await mount();
+    const spy = jest.spyOn(services, 'runImport');
+    await toCategories();
+    await press('Import 6 transactions');
+    expect(await screen.findByText('Syncing first…')).toBeTruthy();
+
+    const food = screen.getByRole('button', { name: 'Food & Beverage, Create "Food & Beverage" in Imported' });
+    expect(food).toBeDisabled();
+    await fireEvent.press(food);
+    expect(screen.queryByTestId('category-picker')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Salary, Ready to Assign' })).toBeDisabled();
+    const keep = screen.getByLabelText('Keep my current balances');
+    expect(keep.props.disabled).toBe(true);
+    expect(await hardwareBack()).toBe(true);
+    expect(screen.getByTestId('import-categories')).toBeTruthy();
+
+    await act(async () => run.resolve({ status: 'idle' }));
+    expect(await screen.findByTestId('import-done')).toBeTruthy();
+    expect(spy.mock.calls[0][1]).toMatchObject({ keepBalances: true });
+  });
+
+  test('after a refused sync the mapping controls work again', async () => {
+    mockSync = { enabled: true, status: 'idle', lastSyncedAt: null, syncNow: jest.fn(async () => ({ status: 'offline' })) };
+    await mount();
+    await toCategories();
+    await press('Import 6 transactions');
+    expect(await screen.findByText(SYNC_FIRST_OFFLINE)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Salary, Ready to Assign' })).not.toBeDisabled();
+    expect(screen.getByLabelText('Keep my current balances').props.disabled).toBeFalsy();
   });
 
   test.each(['offline', 'error'])('a sync run that ends %s refuses the import', async (status) => {

@@ -30,6 +30,7 @@ export function CategoryStep({
   groups,
   onChange,
   onKeepBalances,
+  disabled = false,
 }: {
   file: MlFile;
   mapping: ImportMapping;
@@ -37,6 +38,8 @@ export function CategoryStep({
   groups: CategoryGroup[];
   onChange: (name: string, target: CategoryTarget) => void;
   onKeepBalances: (on: boolean) => void;
+  /** While syncing first or importing nothing can change: the import uses the mapping it started with. */
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState<MlCategory | null>(null);
   const current = open ? mapping.categories[open.name] : undefined;
@@ -63,6 +66,7 @@ export function CategoryStep({
                   subtitle={label}
                   accessibilityLabel={`${c.name}, ${label}`}
                   onPress={() => setOpen(c)}
+                  disabled={disabled}
                 />
               );
             })}
@@ -81,11 +85,12 @@ export function CategoryStep({
         <Switch
           accessibilityLabel="Keep my current balances"
           value={mapping.keepBalances}
+          disabled={disabled}
           {...switchColors({ trackOn: true })}
           onValueChange={onKeepBalances}
         />
       </View>
-      <Sheet visible={open !== null} onClose={() => setOpen(null)}>
+      <Sheet visible={open !== null && !disabled} onClose={() => setOpen(null)}>
         {open ? (
           <View testID="category-picker">
             <Text style={styles.sheetTitle}>{`"${open.name}" goes to`}</Text>

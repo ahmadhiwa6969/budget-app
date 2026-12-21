@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, ScrollView, Text, View } from 'react-native';
 import type { ImportResult } from '../../data/importServices';
 import { formatMoney } from '../../domain/money';
@@ -47,13 +47,6 @@ export function ImportScreen() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const locked = syncing || running;
 
-  // While syncing first or writing, the hardware back button does nothing (the header back is disabled too).
-  useEffect(() => {
-    if (!locked) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
-    return () => sub.remove();
-  }, [locked]);
-
   const go = (next: Step) => {
     setError(null);
     setStep(next);
@@ -64,6 +57,21 @@ export function ImportScreen() {
     if (prev) go(prev);
     else router.back();
   };
+
+  // The Android back button follows the header back: one step back through the wizard, nothing while
+  // syncing first or writing, and the system back (leave the screen) only from Pick and Done.
+  const hardwareBack = useRef<() => boolean>(() => false);
+  hardwareBack.current = () => {
+    if (locked) return true;
+    const prev = PREVIOUS[step];
+    if (!prev) return false;
+    go(prev);
+    return true;
+  };
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => hardwareBack.current());
+    return () => sub.remove();
+  }, []);
 
   async function choose() {
     setError(null);
@@ -178,6 +186,7 @@ export function ImportScreen() {
           groups={groups ?? []}
           onChange={setCategory}
           onKeepBalances={setKeep}
+          disabled={locked}
         />
         {syncing ? <Text style={screen.text}>Syncing first…</Text> : null}
         {errorLine}
