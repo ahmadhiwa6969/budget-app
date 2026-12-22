@@ -5,8 +5,9 @@ import type { CurrencyCode } from '../../domain/currency';
 import { fromIqd, toIqd } from '../../domain/money';
 import type { Account, Category, Transaction } from '../../domain/types';
 import { moneyLabel } from '../accounts/balances';
+import { existingCategory, LENT_PREFIX, type LoanKind, openAccount, writeLoan } from '../transactions/loan';
 
-export type WidgetEntryKind = 'expense' | 'income' | 'transfer' | 'lent' | 'repaid' | 'borrowed' | 'paidBack';
+export type WidgetEntryKind = 'expense' | 'income' | 'transfer' | LoanKind;
 
 /** One save queued by a home-screen widget. clientId is a UUIDv7 and becomes the transaction id. */
 export type WidgetEntry = {
@@ -26,21 +27,9 @@ export type EntryResult = { clientId: string; ok: true; label: string } | { clie
 /** getRate must be the one the services were created with (the stored rates). */
 export type EntryDeps = { repo: Repository; services: Services; budgetId: string; getRate: (c: CurrencyCode) => number };
 
-const LENT_PREFIX = 'Lent to ';
-
-class Rejected extends Error {}
 const reject = (message: string): never => {
-  throw new Rejected(message);
+  throw new Error(message);
 };
-
-async function openAccount(repo: Repository, id: string | undefined): Promise<Account> {
-  const a = id ? await repo.get<Account>('accounts', id) : null;
-  return a && !a.closed ? a : reject('Account not found');
-}
-
-async function category(repo: Repository, id: string | undefined): Promise<Category> {
-  return (id ? await repo.get<Category>('categories', id) : null) ?? reject('Category not found');
-}
 
 /** "<amount> · <category>" for a plain row, "<amount> · <from> → <to>" for a transfer's from-side row. */
 async function labelFor(repo: Repository, row: Transaction): Promise<string> {
@@ -66,16 +55,15 @@ async function fallbackLabel(repo: Repository, row: Transaction): Promise<string
   return 'Transaction';
 }
 
-/** Cross-currency transfers need the received amount: sent -> IQD at the from rate -> receiving currency. */
-function receivedFor(getRate: EntryDeps['getRate'], from: Account, to: Account, amount: number): { receivedAmount?: number } {
-  if (from.currency === to.currency) return {};
+/** What a cross-currency transfer receives: sent -> IQD at the from rate -> receiving currency. */
+function converted(getRate: EntryDeps['getRate'], from: Account, to: Account, amount: number): number {
   const rateFor = makeRateFor(getRate);
   const iqd = toIqd(amount, from.currency, rateFor(from.currency));
   const receivedAmount = fromIqd(iqd, to.currency, rateFor(to.currency));
-  return receivedAmount > 0 ? { receivedAmount } : reject('Amount too small to convert');
+  return receivedAmount > 0 ? receivedAmount : reject('Amount too small to convert');
 }
 
-/** Writes the entry through the services. Throws Rejected for invalid entries, or the services' error. */
+/** Writes the entry through the services. Throws for invalid entries, or the services' error. */
 async function write({ repo, services, getRate }: EntryDeps, e: WidgetEntry): Promise<Transaction> {
   if (!Number.isSafeInteger(e.amount) || e.amount <= 0) reject('Amount must be more than 0');
   const { clientId: id, amount, date } = e;
@@ -83,36 +71,31 @@ async function write({ repo, services, getRate }: EntryDeps, e: WidgetEntry): Pr
     case 'expense':
     case 'income': {
       await openAccount(repo, e.accountId);
-      if (e.categoryId) await category(repo, e.categoryId);
+      if (e.categoryId) await existingCategory(repo, e.categoryId);
       return services.addTransaction({ id, accountId: e.accountId, amount: e.kind === 'expense' ? -amount : amount, categoryId: e.categoryId, date });
-    }
-    case 'lent':
-    case 'repaid': {
-      await openAccount(repo, e.accountId);
-      await category(repo, e.personId);
-      return services.addTransaction({ id, accountId: e.accountId, amount: e.kind === 'lent' ? -amount : amount, categoryId: e.personId, date });
     }
     case 'transfer': {
       const from = await openAccount(repo, e.accountId);
       const to = await openAccount(repo, e.toAccountId);
       if (from.id === to.id) reject('Pick two different accounts');
-      if (e.categoryId) await category(repo, e.categoryId);
-      return (await services.addTransfer({ id, fromAccountId: from.id, toAccountId: to.id, amount, ...receivedFor(getRate, from, to, amount), categoryId: e.categoryId, date }))[0];
+      if (e.categoryId) await existingCategory(repo, e.categoryId);
+      const receivedAmount = from.currency === to.currency ? undefined : converted(getRate, from, to, amount);
+      return (await services.addTransfer({ id, fromAccountId: from.id, toAccountId: to.id, amount, receivedAmount, categoryId: e.categoryId, date }))[0];
     }
-    case 'borrowed': {
-      const to = await openAccount(repo, e.accountId);
-      const from = await openAccount(repo, e.personId);
-      const categoryId = e.categoryId ?? (await repo.list<Category>('categories', { systemKey: 'rta' }))[0]?.id;
-      await category(repo, categoryId);
-      return (await services.addTransfer({ id, fromAccountId: from.id, toAccountId: to.id, amount, ...receivedFor(getRate, from, to, amount), categoryId, date }))[0];
-    }
-    case 'paidBack': {
-      if (!e.categoryId) reject('Pick a category');
-      const from = await openAccount(repo, e.accountId);
-      const to = await openAccount(repo, e.personId);
-      await category(repo, e.categoryId);
-      return (await services.addTransfer({ id, fromAccountId: from.id, toAccountId: to.id, amount, ...receivedFor(getRate, from, to, amount), categoryId: e.categoryId, date }))[0];
-    }
+    case 'lent':
+    case 'repaid':
+    case 'borrowed':
+    case 'paidBack':
+      return writeLoan(repo, services, {
+        id,
+        kind: e.kind,
+        amount,
+        accountId: e.accountId,
+        personId: e.personId,
+        categoryId: e.categoryId,
+        date,
+        received: (from, to) => converted(getRate, from, to, amount),
+      });
     default:
       return reject('Unknown entry');
   }

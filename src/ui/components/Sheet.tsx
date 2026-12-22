@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../theme';
 
 const HiddenCtx = createContext(false);
@@ -23,11 +24,14 @@ export function Sheet({
   children?: React.ReactNode;
 }) {
   const hidden = useContext(HiddenCtx);
+  // React Native makes a Modal's window edge-to-edge exactly when the app's own window is, so the app's
+  // inset is also the part of the sheet the phone's navigation bar covers (0 when it covers nothing).
+  const insets = useSafeAreaInsets();
   return (
     <Modal transparent animationType="slide" visible={visible && !hidden} onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable accessibilityLabel="Close sheet" style={styles.scrim} onPress={onClose} />
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: theme.space(6) + insets.bottom }]}>
           <View style={styles.handle} />
           {children}
         </View>
@@ -44,7 +48,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: theme.space(4),
-    paddingBottom: theme.space(6),
   },
   handle: {
     width: 36,

@@ -7,6 +7,8 @@ import type { Db } from '../../data/sqliteRepository';
 import type { SyncStatus } from '../../data/sync/syncEngine';
 import type { CurrencyCode } from '../../domain/currency';
 import { widgetsAvailable } from '../../platform/widgets';
+import type { LoanKind } from '../transactions/loan';
+import type { AddMode } from '../transactions/parts';
 import type { WidgetEntryKind } from './entries';
 import { runWidgetSave, type FailedWidgetEntry } from './headless';
 import { registerLiveTarget } from './liveTarget';
@@ -25,15 +27,15 @@ export type WidgetBridgeProps = {
 
 const warn = (what: string) => (e: unknown) => console.warn(`Widgets: ${what}:`, e);
 
-/** The Add screen mode for a widget entry kind (as the widget's "Couldn't save — tap to open" link). */
-const ADD_MODE: Record<WidgetEntryKind, 'expense' | 'income' | 'transfer'> = {
-  expense: 'expense',
-  lent: 'expense',
-  income: 'income',
-  repaid: 'income',
-  transfer: 'transfer',
-  borrowed: 'transfer',
-  paidBack: 'transfer',
+/** The Add screen's params for a widget entry kind (as the widget's "Couldn't save — tap to open" link). */
+const ADD_MODE: Record<WidgetEntryKind, { mode: AddMode; loan?: LoanKind }> = {
+  expense: { mode: 'expense' },
+  income: { mode: 'income' },
+  transfer: { mode: 'transfer' },
+  lent: { mode: 'loan', loan: 'lent' },
+  repaid: { mode: 'loan', loan: 'repaid' },
+  borrowed: { mode: 'loan', loan: 'borrowed' },
+  paidBack: { mode: 'loan', loan: 'paidBack' },
 };
 
 /** Tells the user about a widget entry this app's drain could not save, so the amount is not lost silently. */
@@ -42,7 +44,7 @@ function showFailed({ entry, amountText, error }: FailedWidgetEntry) {
     { text: 'Dismiss', style: 'cancel' },
     {
       text: 'Add it now',
-      onPress: () => router.push({ pathname: '/add', params: { mode: ADD_MODE[entry.kind], accountId: entry.accountId } } as Href),
+      onPress: () => router.push({ pathname: '/add', params: { ...ADD_MODE[entry.kind], accountId: entry.accountId } } as Href),
     },
   ]);
 }
