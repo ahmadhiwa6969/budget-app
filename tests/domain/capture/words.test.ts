@@ -62,3 +62,33 @@ test('guessMessage: where a name ends', () => {
   expect(guessedName('٥,٠٠٠ دینار درا بۆ هیوا')).toBe('هیوا');
   expect(guessedName('Paid IQD 5,000')).toBeNull();
 });
+
+test('hasStopWord: other forms and spellings of the Arabic and Kurdish words', () => {
+  for (const s of [
+    // Arabic: endings
+    'عملية غير ناجحة', 'رصيد غير كافي', 'رصيد غير كافٍ', 'أرصدة غير كافية', 'العملية مرفوضة', 'رفضت العملية', 'تم رفضها',
+    'العملية ملغاة', 'العملية ملغية', 'ألغيت العملية', 'تم إلغاؤها', 'العملية معلقة', 'لم تتمكن من الدفع',
+    // Arabic: attached words
+    'وفشل الدفع', 'ففشل الدفع', 'وفشلت', 'ولم تتم العملية', 'فلم يتم الدفع', 'وغير ناجحة', 'ورفض', 'وإلغاء', 'بإلغاء', 'العملية المرفوضة', 'والملغاة',
+    // Kurdish: endings, tenses, one or two words, and letters typed without their marks
+    'ڕەتکرا', 'ڕەتکرانەوە', 'ڕەتکردنەوە', 'ڕەت کرایەوە', 'ڕەتدەکرێتەوە', 'رەت کرایەوە', 'ڕه\u200Cتکرایه\u200Cوه',
+    'هەڵوەشێنرایەوە', 'هەڵدەوەشێتەوە', 'هەلوەشایەوە',
+    'سەرکەوتوو نییە', 'سەرکەوتوو نیە', 'سەرکەوتو نەبوو', 'سەرکەوتوونەبوو', 'سەرنەکەوت', 'ناسەرکەوتوو', 'سەرکەوتوو نەبووە',
+  ])
+    expect([s, hasStopWord(s)]).toEqual([s, true]);
+});
+
+test('hasStopWord: ordinary payments are not held back', () => {
+  for (const s of [
+    'تم دفع ٢٥٬٠٠٠ د.ع إلى متجر علي', 'شركة الغاز', 'رصيدك كاف', 'عملية ناجحة', 'تمت العملية', 'لم',
+    'پارەدان سەرکەوتوو بوو', 'بە سەرکەوتوویی', '٢٥,٠٠٠ دینار نێردرا بۆ هیوا',
+  ])
+    expect([s, hasStopWord(s)]).toEqual([s, false]);
+});
+
+test('hasStopWord stays fast on long repetitive texts', () => {
+  const start = Date.now();
+  for (const part of ['و', 'ل', 'ال', 'غير ', 'لم ', 'سەرکەوتوو ', 'ڕەت ', 'فش'])
+    expect(hasStopWord(part.repeat(1_000).slice(0, 1_000))).toBe(false);
+  expect(Date.now() - start).toBeLessThan(1_000);
+});

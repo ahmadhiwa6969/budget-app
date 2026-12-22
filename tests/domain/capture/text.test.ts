@@ -1,8 +1,13 @@
 // Every sample text in this file is invented. None of them shows how a real payment app writes.
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import {
   captureTokens,
   findAmounts,
+  MARKERS,
   matchShape,
+  MONTHS,
   nameKey,
   nameText,
   readAmount,
@@ -183,6 +188,28 @@ describe('gate vectors', () => {
   });
 });
 
+describe('the gate and the reader know the same words', () => {
+  const kotlin = readFileSync(
+    join(__dirname, '../../../modules/notification-capture/android/src/main/java/app/budget/capture/core/CaptureGate.kt'),
+    'utf8',
+  );
+  /** The string literals of a Kotlin declaration, joined, up to the next blank line or declaration. */
+  const literalsOf = (declaration: string) => {
+    const from = kotlin.indexOf(declaration);
+    expect(from).toBeGreaterThan(-1);
+    const [body] = kotlin.slice(from + declaration.length).split(/\n\s*(?:private|\/\*\*|\n)/);
+    return [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, '$1')).join('');
+  };
+
+  test('currency markers', () => {
+    expect(literalsOf('val MARKER = Regex(')).toBe(`(?<!$LATIN)(?:${MARKERS})(?!$LATIN)`);
+  });
+
+  test('month names', () => {
+    expect(literalsOf('const val MONTH =')).toBe(`(?:${MONTHS})(?![\\p{L}\\p{N}])`);
+  });
+});
+
 describe('tokens and names', () => {
   test('clause ends, line breaks and hidden numbers', () => {
     const tokens = captureTokens('Paid,  IQD 5,000.\r\n\n(Ali) G-•••• on ••/••/•••• ••:•• !');
@@ -240,6 +267,26 @@ describe('shapes', () => {
       expect(new Set(['', '+', '-'].map((s) => shape(at(s)))).size).toBe(3);
     expect(shape('IQD −5000')).toBe(shape('IQD -5000'));
     expect(new Set(['✅ Paid 5,000 IQD', '❌ Paid 5,000 IQD', 'Paid 5,000 IQD', '↑ Paid 5,000 IQD'].map(shape)).size).toBe(4);
+  });
+
+  test.each([
+    ['25,000 IQD Hiwa', ['(25,000 IQD) Hiwa', '(25,000) IQD Hiwa', '[25,000 IQD] Hiwa', '( 25,000 IQD ) Hiwa', '(25,000 IQD). Hiwa', '(IQD 25,000) Hiwa']],
+    ['IQD 25,000 Hiwa', ['(IQD 25,000) Hiwa', 'IQD (25,000) Hiwa', '(IQD: 25,000) Hiwa']],
+    ['$12.50 Hiwa', ['($12.50) Hiwa']],
+    ['25,000', ['(25,000)']],
+    ['-25,000 IQD', ['(-25,000 IQD)', '-(25,000 IQD)']],
+    ['✅ 25,000 IQD', ['(✅ 25,000 IQD)']],
+    ['Amount (IQD): 5000', ['(Amount (IQD): 5000)']],
+  ])('brackets around an amount change the shape: %s', (bare, bracketed) => {
+    for (const text of bracketed) expect([text, shape(text)]).not.toEqual([text, shape(bare)]);
+  });
+
+  test('other brackets do not change the shape', () => {
+    expect(shape('Amount (IQD): 5000')).toBe('amount {IQD}');
+    expect(shape('Amount [IQD] : -5000')).toBe('amount -{IQD}');
+    expect(shape('Paid 5,000 IQD (Hiwa)')).toBe('paid {IQD} hiwa');
+    expect(shape('(Hiwa) 5,000 IQD')).toBe('hiwa {IQD}');
+    expect(shape('5000 IQD (••••)')).toBe('{IQD} #');
   });
 
   test('a message cannot spell a placeholder', () => {

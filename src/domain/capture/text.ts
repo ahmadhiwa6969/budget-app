@@ -77,7 +77,9 @@ const NUMBER = new RegExp(
 const THOUSANDS = /^[1-9]\d{0,2}(?:(?:,\d{3}){1,3}|(?:٬\d{3}){1,3}|(?:،\d{3}){1,3})(?:[.٫]\d+)?$/;
 
 const LATIN = '[A-Za-z\\u00C0-\\u024F]';
-const MARKER = new RegExp(`(?<!${LATIN})(?:IQD|USD|US\\$|\\$|د\\.ع\\.?|دينار|دینار|دولار|دۆلار)(?!${LATIN})`, 'gi');
+/** Exported for the test that compares it with CaptureGate.kt. */
+export const MARKERS = 'IQD|USD|US\\$|\\$|د\\.ع\\.?|دينار|دینار|دولار|دۆلار';
+const MARKER = new RegExp(`(?<!${LATIN})(?:${MARKERS})(?!${LATIN})`, 'gi');
 const USD_MARKER = /\$|USD|دولار|دۆلار/i;
 
 const SIGN = `(?:[-−+]${SPACE}{0,2})?`;
@@ -95,14 +97,18 @@ const SIGNED_GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}+−\\u2010-\\u2015-]*`
 const HIDDEN_BEFORE = new RegExp(`${MASK}${SIGNED_GAP}$`);
 const HIDDEN_AFTER = new RegExp(`^${SIGNED_GAP}${MASK}`);
 
-/** The gate's month names, in the letters of `normaliseText` with ه for ە. */
-const MONTH =
+/** A bracket that opens right before an amount or closes right after it: `(25,000 IQD)` can mean minus. */
+const OPENS_BEFORE = new RegExp(`[(\\[{]${SIGNED_GAP}$`);
+const CLOSES_AFTER = new RegExp(`^${SIGNED_GAP}[)\\]}]`);
+
+/** The gate's month names, in the letters of `normaliseText` with ه for ە. Exported for the test that compares them. */
+export const MONTHS =
   'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?' +
   '|nov(?:ember)?|dec(?:ember)?' +
   '|(?:كانون|تشرين)(?: ال(?:اول|ثاني))?|شباط|اذار|نيسان|ايار|حزيران|تموز|اب|ايلول' +
   '|يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر' +
   '|(?:كانوو?ني|تشريني)(?: (?:يهكهم|دوو?هم))?|شوبات|ئازار|ئادار|مارت|ئايار|حوزهيران|تهموو?ز|ئاب|ئهيلوو?ل';
-const ENDS_WITH_MONTH = new RegExp(`(?<!\\p{L})(?:${MONTH})[\\s./'‘’,،+−-]*$`, 'u');
+const ENDS_WITH_MONTH = new RegExp(`(?<!\\p{L})(?:${MONTHS})[\\s./'‘’,،+−-]*$`, 'u');
 const JOINED_TO_DATE = /[/.'‘’]$/;
 
 /** `••/Dec/26 500 IQD` is 500, not 26,500: the first group of a number split by spaces can belong to a date. */
@@ -123,10 +129,10 @@ type Found = {
   sharesMarker: boolean;
 };
 
-/** An amount with the sign between its currency and number, which only the shape needs. */
-type SignedAmount = AmountToken & { sign: '' | '-' | '+' };
+/** An amount as the shape shows it: `{IQD}`, with its brackets and the sign between currency and number. */
+type ShapedAmount = AmountToken & { norm: string };
 
-function readAmounts(text: string): SignedAmount[] {
+function readAmounts(text: string): ShapedAmount[] {
   const ascii = asciiDigits(text);
   const numbers: Found[] = [...ascii.matchAll(NUMBER)].map((m) => ({
     start: m.index,
@@ -183,7 +189,11 @@ function readAmounts(text: string): SignedAmount[] {
       const read = currency ? readAmount(n.number, currency) : { options: [], sure: false };
       const besideNumber = NUMBER_BEFORE.test(ascii.slice(0, n.start)) || NUMBER_AFTER.test(ascii.slice(n.end));
       const alwaysAsk = SPACE_GROUPED.test(n.number) && followsDate(ascii.slice(0, n.start));
-      const sign = n.marker && n.marker.start < n.start ? (/[-−+]/.exec(n.marker.gap)?.[0] ?? '') : '';
+      const gap = n.marker && n.marker.start < n.start ? n.marker.gap : '';
+      const sign = /[-−+]/.exec(gap)?.[0].replace('−', '-') ?? '';
+      // In `Amount (IQD): 5000` the brackets belong to the currency.
+      const opens = !/^[)\]]/.test(gap) && OPENS_BEFORE.test(ascii.slice(0, start));
+      const closes = CLOSES_AFTER.test(ascii.slice(end));
       return {
         start,
         end,
@@ -192,14 +202,14 @@ function readAmounts(text: string): SignedAmount[] {
         options: read.options,
         sure: read.sure && !besideNumber && !hiddenAmount && !n.sharesMarker && n.currencies.size === 1 && !alwaysAsk,
         alwaysAsk,
-        sign: sign === '−' ? '-' : (sign as '' | '-' | '+'),
+        norm: `${opens ? '(' : ''}${sign}{${currency ?? '?'}}${closes ? ')' : ''}`,
       };
     });
 }
 
 /** The money amounts of a stored text. An amount that may be wrong is never `sure`. */
 export function findAmounts(text: string): AmountToken[] {
-  return readAmounts(text).map(({ sign: _, ...amount }) => amount);
+  return readAmounts(text).map(({ norm: _, ...amount }) => amount);
 }
 
 // ---------- Tokens ----------
@@ -243,8 +253,7 @@ export function captureTokens(text: string): CaptureToken[] {
   let at = 0;
   readAmounts(text).forEach((a, amountIndex) => {
     addPieces(at, a.start);
-    const norm = `${a.sign}{${a.currency ?? '?'}}`;
-    tokens.push({ kind: 'amount', norm, start: a.start, end: a.end, amountIndex, endsClause: text[a.end - 1] === '.' });
+    tokens.push({ kind: 'amount', norm: a.norm, start: a.start, end: a.end, amountIndex, endsClause: text[a.end - 1] === '.' });
     at = a.end;
   });
   addPieces(at, text.length);

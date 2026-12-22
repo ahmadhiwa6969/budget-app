@@ -192,8 +192,10 @@ Reading a message
     invented names and amounts before they are committed.
 18. **Shape**: the message as normalised words, with each amount as `{IQD}`, `{USD}` or `{?}`, masked
     numbers as `#`, line breaks as `⏎`, and the shop's name as `{name}`. Normalising uses the 4b
-    search rules (case, digits, Arabic letter forms) and drops zero-width joiners. A rule matches only
-    if every other word is the same.
+    search rules (case, digits, Arabic letter forms) and drops zero-width joiners. Signs, symbols and
+    emoji stay, and so do brackets right around an amount (`({IQD})`), because they can mean minus. Brackets
+    around only the currency (`Amount (IQD): 5000`) do not count. A rule matches only if every other word
+    is the same.
 19. **Amounts**: Western, Arabic-Indic and Persian digits; `,` `٬` `،` and non-breaking spaces
     group thousands (`،` only in strict groups of three, never as a decimal); `٫` is a decimal. Zero decimals on IQD are dropped (`25,000.000` is 25,000).
     **Uncertain**, so never entered until taught: one dot before exactly three digits (`25.000`), groups
@@ -211,6 +213,14 @@ Reading a message
     a check even for taught wording, unless the rule is Not a payment. **Balance messages** are
     prefilled as Not a payment; in "spent X, balance Y" the amount after a balance word is not
     prefilled. These lists are assumptions; the exact-wording rule is the real protection.
+    The stop words, chosen to ask too often rather than miss a decline:
+    - English, whole words: declined, failed, rejected, refused, cancelled, canceled, reversed, unsuccessful,
+      insufficient, pending, request, requested, unable.
+    - Arabic, with any ending (`غير ناجحة`, `غير كافية`): مرفوض، رفض، فشل، ملغي، ملغا، معلق، لم تتم، لم يتم،
+      غير ناجح، غير كاف. As whole words: إلغاء, إلغاؤه, إلغاؤها, إلغائه, إلغائها, ألغي, ألغيت. All of them also
+      with و, ف, ب, ل or ال attached (`وفشل`).
+    - Kurdish, with any ending: ڕەتکر، ڕەتدەکر، هەڵوەش، هەڵدەوەش، سەرکەوتوو نەبوو، سەرکەوتوو نییە، سەرنەکەوت،
+      ناسەرکەوت; also written as two words (`ڕەت کرایەوە`), as one, or with ر and ل for ڕ and ڵ.
 24. **Not a payment** teaches Budget to ignore that wording. **Remove** drops one message and teaches
     nothing.
 25. **Captured rows are unapproved** and, like auto-entered schedules, already count in balances.
