@@ -147,7 +147,7 @@ object CaptureGate {
   private val MONTH_THEN_DAY = Regex("\\.?$SPACE{1,2}|-")
   private val YEAR = Regex("20[23][0-9]") // not 2000, a common amount in dinars
   private val YEAR_THEN_AMOUNT = Regex("\\A[23][0-9]$SPACE(?!000)")
-  private val YEAR_GAP = Regex(",?$SPACE{1,2}|-")
+  private val YEAR_GAP = Regex("[,،]?$SPACE{1,2}|-")
   private val TIME_AFTER = Regex("\\A$SPACE{1,2}[0-9]{1,2}:[0-9]{2}")
 
   private enum class Form { GROUPED, UNGROUPED, SEPARATED, NOT_AN_AMOUNT }
@@ -243,14 +243,17 @@ object CaptureGate {
 
       for (side in sides) {
         val taken = listOfNotNull(day, year).find { side.left === it || side.right === it } ?: continue
-        val rival = (if (side.left === taken) side.right else side.left)?.takeUnless { it.isDateOrTime } ?: return null
-        if (rival.form == Form.GROUPED) continue
-        // `Dec 5 USD 4839`, `22 Dec 2026 IQD 4839`: nothing says that 5 or 2026 is not the amount.
-        if (day !== before || taken === year) return null
+        val rival = (if (side.left === taken) side.right else side.left)?.takeUnless { it.isDateOrTime }
+        if (rival?.form == Form.GROUPED) continue
         // `Cafe 11 $20 May`: the currency is written onto the number.
-        if (side.marker.last + 1 == day.range.first) return null
+        if (taken === day && side.marker.last + 1 == day.range.first) return null
+        // `22 Dec 2026` is one date. A short year, as in `22-Dec-26`, could still be an amount.
+        if (year != null && !isShortYear) continue
+        if (rival == null) return null
+        // `Dec 5 USD 4839`, `22-Dec-26 USD 4839`: nothing says that 5 or 26 is not the amount.
+        if (day !== before || taken === year) return null
         // `Cafe 11 USD 20 may be refunded`, but not `25 USD 22 May 14:05`.
-        val isConfirmed = year != null || TIME_AFTER.containsMatchIn(letters.substring(at.last + 1))
+        val isConfirmed = isShortYear || TIME_AFTER.containsMatchIn(letters.substring(at.last + 1))
         if (month.value in MONTHS_ALSO_WORDS && DAY.matches(rival.digits) && !isConfirmed) return null
       }
       dates += listOfNotNull(day, year)
