@@ -1,10 +1,12 @@
 import app.budget.capture.core.CaptureGate
 import app.budget.capture.core.GateResult
 import java.io.File
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.json.JSONObject
+import org.junit.jupiter.api.assertTimeoutPreemptively
 
 /** Every text here and in tests/fixtures/capture-gate-vectors.json is invented; none is a real app's wording. */
 class CaptureGateTest {
@@ -56,5 +58,16 @@ class CaptureGateTest {
     // Full-width, Devanagari, mathematical (outside the BMP), superscript and circled digits.
     assertEquals(GateResult.Keep("•• •• •• •• •• IQD 25,000"), CaptureGate.check(null, "４８ ३९ \uD835\uDFCE\uD835\uDFCF ²³ ①② IQD 25,000"))
     assertEquals(GateResult.Drop("no_amount"), CaptureGate.check(null, "IQD 48\uD835\uDFCE\uD835\uDFCF"))
+  }
+
+  /** The JVM hides some slow patterns that freeze Android's engine (ICU), so this only guards against the plain cases. */
+  @Test
+  fun `hostile text of 1,000 characters is checked quickly`() {
+    val units = listOf(
+      "ل", "لل", "ال", "بال", "و", "كود", "رمز ", "qr ", "code ", "1", "1 ", "1 000 ", "1,", "1,000", "1-", "1\u200B", "\u200B", "\u2009",
+      "-", "IQD", "IQD ", "IQD 1 ", "1 IQD ", "د.ع", "(IQD): ", "22 ", "22 Dec ", "Dec ", "22/", "14:05 ", "كانون ", "1ب",
+    )
+    val texts = units.flatMap { u -> listOf("", "1", "IQD 1").map { (it + u.repeat(1_000)).take(998) + "x" } }
+    assertTimeoutPreemptively(Duration.ofSeconds(10)) { texts.forEach { CaptureGate.check(null, it) } }
   }
 }

@@ -17,12 +17,16 @@ object CaptureQueue {
 
   /** The queue with [e] added, and how many messages were dropped for age or space. A repeated post is not a drop. */
   fun add(queue: List<QueueEntry>, e: QueueEntry, now: Long): Pair<List<QueueEntry>, Int> {
-    val repeated = queue.any { it.pkg == e.pkg && it.key == e.key && it.whenMs == e.whenMs && it.text == e.text }
-    val all = if (repeated) queue else queue + e
-    val fresh = all.filter { it.postedAt >= now - MAX_AGE_MS }
+    // A time ahead of the clock would never expire and would always be evicted last.
+    fun clamped(x: QueueEntry) = if (x.postedAt > now) x.copy(postedAt = now) else x
+    fun isFresh(x: QueueEntry) = x.postedAt >= now - MAX_AGE_MS
+    val waiting = queue.map(::clamped).filter(::isFresh)
+    // Only a copy that is still waiting makes this one a repeat.
+    val repeated = waiting.any { it.pkg == e.pkg && it.key == e.key && it.whenMs == e.whenMs && it.text == e.text }
+    val fresh = if (repeated) waiting else waiting + listOf(clamped(e)).filter(::isFresh)
     // Oldest by time, not by position: a catch-up can add a message posted before the ones waiting.
     val excess = fresh.sortedWith(compareBy({ it.postedAt }, { it.seq })).take((fresh.size - MAX_ENTRIES).coerceAtLeast(0)).toSet()
     val kept = fresh.filter { it !in excess }
-    return kept to all.size - kept.size
+    return kept to queue.size + (if (repeated) 0 else 1) - kept.size
   }
 }

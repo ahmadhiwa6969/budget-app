@@ -121,7 +121,8 @@ Privacy
 3. **Text read** is the title plus the expanded text (else the short text). Over 1,000 characters is
    dropped.
 4. **Codes are never stored.** The gate drops a message that contains a code or login word (English,
-   Arabic, Kurdish), even when it also has an amount. "QR code" is not a code word. It drops a message
+   Arabic, Kurdish), even when it also has an amount. "QR code" is not a code word when
+   both words are on one line. It drops a message
    with no money amount. In what is left it replaces **every digit outside the money amounts** with
    `•`, so a code in wording we do not know, a card number, a phone number or a reference never
    reaches storage. *Reason*: word lists alone will miss something; masking does not depend on them.
@@ -130,7 +131,11 @@ Privacy
 5. **A money amount** is a number next to IQD, USD, `$`, `د.ع`, دينار/دینار, دولار/دۆلار, or a number
    grouped in thousands with `,`, `٬` or the Arabic comma `،`, in strict groups of three. A sign (`-`,
    `−` or `+`) may stand between the currency and the number, with or without spaces (`IQD -5000`); it
-   stays in the stored text, because it can show the direction. Plain ungrouped numbers without a currency are dropped as "no
+   stays in the stored text, because it can show the direction. A closing
+   bracket and a colon may stand there too (`Amount (IQD): 5000`). A date, a time, or a day with a month
+   name (English, or the Arabic and Kurdish names used in Iraq) beside the currency does not compete with
+   the amount; its digits are hidden. A number split by an unusual space or by invisible characters is
+   hidden whole, never stored as a smaller amount. Plain ungrouped numbers without a currency are dropped as "no
    amount". *Reason*: they cannot be told from a code. The settings screen shows how many messages
    were left out and why, so this failure is visible.
 6. **Choosing apps**: the picker lists the phone's launcher apps, likely payment apps first (by package

@@ -38,4 +38,20 @@ class CaptureQueueTest {
     // A catch-up can add a message older than everything waiting.
     assertEquals(full to 1, CaptureQueue.add(full, entry(202, postedAt = now - 5000), now))
   }
+
+  @Test
+  fun aRepeatOfAnExpiredMessageIsAdded() {
+    val old = entry(1, postedAt = now - 31 * day, key = "k")
+    val again = entry(2, key = "k")
+    assertEquals(listOf(again) to 1, CaptureQueue.add(listOf(old), again, now))
+  }
+
+  @Test
+  fun aFuturePostedAtBecomesNow() {
+    val (queue, dropped) = CaptureQueue.add(emptyList(), entry(1, postedAt = now + 400 * day), now)
+    assertEquals(listOf(entry(1)) to 0, queue to dropped)
+    assertEquals(listOf(entry(2, postedAt = now + 31 * day)) to 1, CaptureQueue.add(queue, entry(2, postedAt = now + 31 * day), now + 31 * day))
+    // Stored while the phone's clock was ahead, then the clock was corrected.
+    assertEquals(listOf(entry(1), entry(2)) to 0, CaptureQueue.add(listOf(entry(1, postedAt = now + day)), entry(2), now))
+  }
 }
