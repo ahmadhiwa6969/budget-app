@@ -200,8 +200,10 @@ Reading a message
     in guillemets gives `« {name} »`. So that a wording is taught once and not
     every month: a month name beside a masked number becomes `#` (a name of two words, such as `كانون الأول`,
     becomes one `#`), AM or PM after a masked number is dropped (also ص، م، صباحًا، مساءً، پ.ن، د.ن); a weekday name
-    beside a date or time is dropped (`Tue 22 Dec`, full and short, in English, Arabic and Kurdish) but stays
-    elsewhere, because it can be part of a shop's name; and a reference that mixes letters and two or more groups of digits becomes `#`. In such a reference, words of
+    beside a date or time becomes `#` too (`Tue 22 Dec`, full and short, in English, Arabic and Kurdish). It is
+    not dropped, because جمعة and خميس are also last names: `علي جمعة` before a date must not be read as `علي`.
+    Elsewhere it stays. A reference made only of Latin letters, two or more groups of digits and the joints
+    `. _ : / \ -` becomes `#`; with anything else in it, such as `FIB••••→NBI••••`, it stays. In such a reference, words of
     more than three letters, short words such as "to" or "CR", and all Arabic and Kurdish letters stay,
     because they can show the direction. A rule matches only if every other word
     is the same.
@@ -213,10 +215,13 @@ Reading a message
     **Uncertain every time**, even when the wording is taught, because no reading gives the right amount:
     - groups split by a space right after a date (`•• Dec 26 500 IQD`);
     - a scale word or smaller unit beside the amount or its currency: `25 ألف`, `هەزار`, `مليون`, `thousand`,
-      `K`, `million`, "and a half", "and 50 cents"; also before it, as in `•• ألف و 500 دينار`;
+      `K`, `million`, "and a half", "and 50 cents"; also before it, as in `•• ألف و 500 دينار`. A lone K, M or
+      B counts only on the line of the amount, and not as an initial (`5,000 IQD M. Ali`), but `IQD 25 K.` counts;
+    - a number in words joined by "and": `1,000 دينار وخمسمائة`, `و پێنجسەد`;
     - another country's dinar or dollar, by nationality or currency code: `5 دينار كويتي`, `دیناری کوەیتی`,
       `$100 CAD`;
-    - a multiple: `5,000 IQD x 3`, `each`.
+    - a multiple of up to three digits: `5,000 IQD x 3`, `each`. A longer hidden number, as in `x••••`, is the
+      end of a card number.
 20. **Actions** a message can mean: Spent, Money in, Refund, Moved to another account, Moved in from
     another account, Not a payment.
 21. **Entered without asking** only if all hold: one matching rule; action Spent or Moved; the amount

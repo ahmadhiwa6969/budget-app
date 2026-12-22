@@ -198,6 +198,25 @@ describe('amounts that no reading can express', () => {
     '$5 and •• cents',
     '5 دينار و ••• فلس',
     '5 دۆلار و نیو',
+    // A lone letter right after a small number, also at the end of a sentence.
+    'Paid IQD 25 K. Thank you',
+    'Paid IQD 25 K.',
+    // Number words.
+    '1,000 دينار وخمسمائة',
+    '1,000 دينار و خمسمئة',
+    '1,000 دينار وخمس مئة',
+    '1,000 دينار وثلاثمائة وخمسين',
+    '1,000 دينار ومئتان',
+    '1,000 دينار ومية',
+    '1,000 دينار وثلاثة آلاف',
+    '1,000 دينار وخمسون',
+    'خمسمائة و 50 دينار',
+    '١,٠٠٠ دینار و پێنجسەد',
+    '١,٠٠٠ دینار و پێنج سەد',
+    '١,٠٠٠ دینار و دووسەد',
+    '١,٠٠٠ دینار و سێ هەزار',
+    '١,٠٠٠ دینار و پەنجا',
+    '1,000 IQD and five hundred',
     // The payment is the amount times a hidden number.
     'Paid 5,000 IQD x •',
     'Paid 5,000 IQD x•',
@@ -242,6 +261,20 @@ describe('amounts that no reading can express', () => {
     '5,000 IQD try again',
     '5,000 IQD and thanks',
     '5,000 IQD و شكرا',
+    '5,000 د.ع و ستار',
+    // The end of a card number, or a line that starts with a star, is not a multiple.
+    'Purchase 5,000 IQD *••••',
+    'Purchase 5,000 IQD x••••',
+    'Card ••••* 5,000 IQD',
+    '5,000 IQD\n* ••/••/••••',
+    '5,000 IQD\n* •• Dec',
+    // Initials and shop names.
+    'Paid 5,000 IQD\nM. Ali',
+    'Paid 5,000 IQD\nK Market',
+    'Paid 5,000 IQD M. Ali',
+    'Paid 500 IQD M. Ali',
+    'Paid IQD 5,000 M. Ali',
+    'Paid 5,000 IQD B•B Shop',
   ])('other words beside an amount leave it certain: %s', (text) => {
     expect(only(text)).toMatchObject({ sure: true, alwaysAsk: false });
   });
@@ -390,6 +423,9 @@ describe('shapes', () => {
     ['••-to-•• 5,000 IQD', '••-at-•• 5,000 IQD'],
     ['••CR•• 5,000 IQD', '••DR•• 5,000 IQD'],
     ['••paid•• 5,000 IQD', '••sent•• 5,000 IQD'],
+    ['FIB••••→NBI•••• 5,000 IQD', 'NBI••••→FIB•••• 5,000 IQD'],
+    ['FIB••••>NBI•••• 5,000 IQD', 'NBI••••>FIB•••• 5,000 IQD'],
+    ['Ali••→Sam•• 5,000 IQD', 'Sam••→Ali•• 5,000 IQD'],
     ['••me•• 5,000 IQD', '••my•• 5,000 IQD'],
     ['••من•• 5,000 IQD', '••الى•• 5,000 IQD'],
     ['+A•F• 5,000 IQD', '-A•F• 5,000 IQD'],
@@ -459,12 +495,43 @@ describe('shapes', () => {
     'شەمبی', 'ئێکشەمبی', 'دووشەمبی', 'سێشەمبی', 'چارشەمبی', 'پێنجشەمبی', 'ئەینی',
   ];
   test.each([
-    'DAY •• Dec', 'DAY, •• Dec ••••', '•• Dec, DAY', '•• Dec •••• DAY', '•• Dec •••• (DAY)', 'DAY Dec ••, ••••', 'Dec •• DAY', 'DAY-••-Dec-••••',
-    'DAY ••/••/••••', '••/••/•••• DAY ••:••', 'DAY ••••-••-••', '••.••.•••• DAY', 'DAY ••:•• PM', '••:•• PM, DAY', 'DAY ••nd December',
-    'DAY •• كانون الأول ••••', '•• كانون الأول •••• DAY', 'DAY ••ی کانوونی یەکەم',
-  ])('a weekday beside a date is not in the shape: %s', (date) => {
-    const without = shape(`5,000 IQD on ${date.replace(/DAY[-,]?/, ' ')} at Hiwa`);
-    for (const day of WEEKDAYS) expect([day, shape(`5,000 IQD on ${date.replace('DAY', day)} at Hiwa`)]).toEqual([day, without]);
+    ['DAY •• Dec', '# # #'],
+    ['DAY, •• Dec ••••', '# # # #'],
+    ['•• Dec, DAY', '# # #'],
+    ['•• Dec •••• DAY', '# # # #'],
+    ['•• Dec •••• (DAY)', '# # # #'],
+    ['DAY Dec ••, ••••', '# # # #'],
+    ['Dec •• DAY', '# # #'],
+    ['DAY-••-Dec-••••', '#'],
+    ['DAY ••/••/••••', '# #'],
+    ['••/••/•••• DAY ••:••', '# # #'],
+    ['DAY ••••-••-••', '# #'],
+    ['••.••.•••• DAY', '# #'],
+    ['DAY ••:•• PM', '# #'],
+    ['••:•• PM, DAY', '# #'],
+    ['DAY ••nd December', '# # #'],
+    ['DAY •• كانون الأول ••••', '# # # #'],
+    ['•• كانون الأول •••• DAY', '# # # #'],
+    ['DAY ••ی کانوونی یەکەم', '# # #'],
+  ])('a weekday beside a date is hidden like its numbers: %s', (date, expected) => {
+    for (const day of WEEKDAYS)
+      expect([day, shape(`5,000 IQD on ${date.replace('DAY', day)} at Hiwa`)]).toEqual([day, `{IQD} on ${expected} at hiwa`]);
+  });
+
+  test('a last name that is also a weekday is not lost', () => {
+    const taught = 'تم تحويل 5,000 د.ع إلى علي ••/••/•••• ••:••';
+    const tokens = captureTokens(taught);
+    const from = tokens.findIndex((t) => t.norm === 'علي');
+    const rule = shapeOf(tokens, { from, to: from });
+    expect(matchShape(rule, tokens)).toEqual({ name: { from, to: from } });
+    for (const last of ['جمعة', 'خميس']) {
+      const text = taught.replace('علي', `علي ${last}`);
+      const other = captureTokens(text);
+      const name = matchShape(rule, other)?.name;
+      expect(name && nameText(text, other, name)).toBe(`علي ${last}`);
+      expect(nameKey(`علي ${last}`)).not.toBe(nameKey('علي'));
+    }
+    expect(shape('إلى علي جمعة ••/••/•••• 5,000 د.ع')).not.toBe(shape('إلى علي ••/••/•••• 5,000 د.ع'));
   });
 
   test('a weekday that is not beside a date stays', () => {
@@ -490,7 +557,7 @@ describe('shapes', () => {
   });
 
   test('references of letters and digits', () => {
-    for (const ref of ['A•F•K••', 'A•AM•', '•BC••D•', '••••', 'AB-••-C•']) expect([ref, shape(`5,000 IQD ref ${ref}`)]).toEqual([ref, '{IQD} ref #']);
+    for (const ref of ['A•F•K••', 'A•AM•', 'AB•-CD••/X•', '•BC••D•', '••••', 'AB-••-C•']) expect([ref, shape(`5,000 IQD ref ${ref}`)]).toEqual([ref, '{IQD} ref #']);
     expect(shape('G-••••••')).toBe('g-#');
     expect(shape('TRXN••K•')).toBe('trxn#');
   });

@@ -96,6 +96,8 @@ const GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}${ARROWS}]*`;
 const NUMBER_BEFORE = new RegExp(`[0-9${MASK}]${GAP}$`);
 const NUMBER_AFTER = new RegExp(`^${GAP}[0-9${MASK}]`);
 const SIGNED_GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}${ARROWS}+−\\u2010-\\u2015-]*`;
+/** The same on one line. */
+const LINE_GAP = `[ \\t\\u00A0\\u202F${INVISIBLE}${PUNCTUATION}${ARROWS}+−\\u2010-\\u2015-]*`;
 const HIDDEN_BEFORE = new RegExp(`${MASK}${SIGNED_GAP}$`);
 const HIDDEN_AFTER = new RegExp(`^${SIGNED_GAP}${MASK}`);
 
@@ -135,25 +137,41 @@ const SCALE_WORD =
   '(?:thousands?|hundreds?|millions?|billions?|trillions?|mln|mil|lakhs?|crores?' +
   '|[وف]?[بل]?(?:ال)?(?:الف(?:ا|ي|ين|ان|ات)?|الاف|الوف|ملايين|(?:مليون|مليار|بليون)\\p{L}{0,3}|مئه|مائه|مئات|مئتين|مائتين)' +
   '|(?:ههزار|هزار|مليۆن)\\p{L}{0,3}|سهد)';
-const SCALE_LETTER = '(?:k|m|mn|b|bn)';
+/** Written numbers, which count only when "and" joins them to the amount: `1,000 دينار وخمسمائة`. */
+const NUMBER_WORD =
+  '(?:(?:(?:ثلاث|اربع|خمس|ست|سبع|ثمان|تسع)(?:ه|ي|يه)? ?)?(?:مائه|مئه|ميه|مائتان|مئتان|ميتين|مائتا|مئتا)' +
+  '|(?:ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر)(?:ه|ون|ين|ي|يه)?' +
+  '|(?:(?:يهك|دوو?|سێ|چوار|چار|پێنج|پێن|شهش|شهس|شه|حهوت|حهفت|ههشت|نۆ|نهه?) ?)?(?:سهد|ههزار)\\p{L}{0,2}' +
+  '|يهك|دوو|سێ|چوار|پێنج|شهش|حهوت|ههشت|نۆ|ده|بيست|سي|چل|پهنجا|شهست|حهفتا|ههشتا|نهوهد' +
+  '|(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))';
 const PART_WORD = '(?:half|quarter|نصف|ربع|نيو)';
 const SMALL_UNIT = '(?:cents?|سنتا?|فلسا?|سهنت)';
 /** `25 ألف`, `2 million`, `5 and a half`, `5 and 50 cents`. The first letters can be an ending: دینار|ی. */
 const SCALED_AFTER = new RegExp(
   `^\\p{L}{0,3}${SIGNED_GAP}(?:` +
-    `(?:${AND}${SIGNED_GAP})?(?:${SCALE_WORD}${NO_LETTER}|${SCALE_LETTER}(?![-&'’]?\\p{L})|[0-9${MASK}]{1,12}${SIGNED_GAP}${SMALL_UNIT}${NO_LETTER})` +
-    `|${AND}${SIGNED_GAP}(?:a )?${PART_WORD}${NO_LETTER})`,
+    `(?:${AND}${SIGNED_GAP})?(?:${SCALE_WORD}${NO_LETTER}|[0-9${MASK}]{1,12}${SIGNED_GAP}${SMALL_UNIT}${NO_LETTER})` +
+    `|${AND}${SIGNED_GAP}(?:(?:a )?${PART_WORD}|${NUMBER_WORD})${NO_LETTER})`,
   'u',
 );
-/** `25 ألف و 500`, `25 ألف دينار و 500`, `25K, 500`. */
+const CURRENCY_BETWEEN = `(?:(?:${MARKERS})\\p{L}{0,3}${SIGNED_GAP})?`;
+/** `25 ألف و 500`, `25 ألف دينار و 500`, `خمسمائة و 50`. */
 const SCALED_BEFORE = new RegExp(
-  `(?:(?<!\\p{L})${SCALE_WORD}|[0-9${MASK}] ?${SCALE_LETTER})${NO_LETTER}` +
-    `${SIGNED_GAP}(?:(?:${MARKERS})\\p{L}{0,3}${SIGNED_GAP})?(?:${AND}${SIGNED_GAP})?$`,
+  `(?<!\\p{L})(?:${SCALE_WORD}${NO_LETTER}${SIGNED_GAP}${CURRENCY_BETWEEN}(?:${AND}${SIGNED_GAP})?` +
+    `|${NUMBER_WORD}${NO_LETTER}${SIGNED_GAP}${CURRENCY_BETWEEN}${AND}${SIGNED_GAP})$`,
   'iu',
 );
-/** `5,000 IQD x 3`: the payment is a multiple of the amount. */
-const TIMES_AFTER = new RegExp(`^${SIGNED_GAP}(?:[x×*]${SPACE}?[0-9${MASK}]|each${NO_LETTER})`, 'iu');
-const TIMES_BEFORE = new RegExp(`[0-9${MASK}]${SPACE}?[x×*]${SIGNED_GAP}$`, 'i');
+/** A lone letter counts only on the line of the amount. `K-Mart`, `M&S` and `B2B` are names. */
+const LETTER_AFTER = new RegExp(`^${LINE_GAP}(?:mn|bn|([kmb]))(?![-&'’]?[\\p{L}0-9${MASK}])(\\.)?`, 'iu');
+const LETTER_BEFORE = new RegExp(`[0-9${MASK}] ?(?:k|m|mn|b|bn)${NO_LETTER}${LINE_GAP}(?:${AND}${LINE_GAP})?$`, 'iu');
+const LAST_LINE = new RegExp(`[^${LINE_BREAK}]*$`);
+/** `25 K.` can end a sentence; `5,000 IQD M. Ali` and `IQD 5,000 M. Ali` have an initial. */
+const SMALL_NUMBER = /^[0-9]{1,3}(?:[.٫][0-9]+)?$/;
+/** `5,000 IQD x 3`: the payment is a multiple of the amount. Longer numbers end a card number: `x••••`. */
+const TIMES_AFTER = new RegExp(
+  `^${LINE_GAP}(?:[x×*]${SPACE}?[0-9${MASK}]{1,3}(?![-/.:]?[0-9${MASK}])|each${NO_LETTER})`,
+  'iu',
+);
+const TIMES_BEFORE = new RegExp(`(?<![0-9${MASK}][-/.:]?)[0-9${MASK}]{1,3}${SPACE}?[x×*]${LINE_GAP}$`, 'i');
 const HIDDEN_SCALED = new RegExp(`${MASK} ?${SCALE_WORD}${NO_LETTER}`, 'u');
 
 /** Whose dinar or dollar it is, when not Iraq's or the United States'. */
@@ -170,12 +188,20 @@ const CODE =
 const CODE_AFTER = new RegExp(`^${SIGNED_GAP}${CODE}(?!${LATIN})`);
 const CODE_BEFORE = new RegExp(`(?<!${LATIN})${CODE}${SIGNED_GAP}$`);
 
-/** Whether a word beside the amount multiplies it, adds to it or names another currency. */
-function changesWorth(before: string, after: string): boolean {
+/**
+ * Whether a word beside the amount multiplies it, adds to it or names another currency. `unscaled` is the number when
+ * nothing stands between it and `after`, else null.
+ */
+function changesWorth(before: string, after: string, unscaled: string | null): boolean {
   const wordsBefore = wordLetters(before).slice(-80);
   // The space stays: letters right at the start are an ending of the currency word.
   const wordsAfter = (/^\s/.test(after) ? ' ' : '') + wordLetters(after).slice(0, 80);
+  const letter = LETTER_AFTER.exec(after);
+  const isInitial = letter !== null && letter[1] !== undefined && letter[2] !== undefined;
+  const isScaleLetter = letter !== null && !(isInitial && !(unscaled !== null && SMALL_NUMBER.test(unscaled)));
   return (
+    isScaleLetter ||
+    LETTER_BEFORE.test(LAST_LINE.exec(before)![0]) ||
     SCALED_AFTER.test(wordsAfter) ||
     SCALED_BEFORE.test(wordsBefore) ||
     FOREIGN_AFTER.test(wordsAfter) ||
@@ -257,7 +283,7 @@ function readAmounts(text: string): ShapedAmount[] {
       const read = currency ? readAmount(n.number, currency) : { options: [], sure: false };
       const besideNumber = NUMBER_BEFORE.test(ascii.slice(0, n.start)) || NUMBER_AFTER.test(ascii.slice(n.end));
       const alwaysAsk =
-        (SPACE_GROUPED.test(n.number) && followsDate(ascii.slice(0, n.start))) || changesWorth(ascii.slice(0, start), ascii.slice(end));
+        (SPACE_GROUPED.test(n.number) && followsDate(ascii.slice(0, n.start))) || changesWorth(ascii.slice(0, start), ascii.slice(end), end === n.end ? n.number : null);
       const gap = n.marker && n.marker.start < n.start ? n.marker.gap : '';
       const sign = /[-−+]/.exec(gap)?.[0].replace('−', '-') ?? '';
       // In `Amount (IQD): 5000` the brackets belong to the currency.
@@ -326,13 +352,14 @@ const REST_OF_DATE = new RegExp(`^(?:${DATE_GAP}${DIGIT}{1,4}(?!${DIGIT})){1,2}`
 const DAY_DIGITS = new RegExp(`${DIGIT}{1,2}$`);
 const WEEKDAY_GAP = "[ \\u00A0\\u202F.,،()\\[\\]/-]{0,12}";
 const WEEKDAY_NAME = new RegExp(
-  `(?<=${DATE_MARK}${WEEKDAY_GAP})(?<!\\p{L})[-/]?${WEEKDAY}${NO_LETTER}|(?<!\\p{L})${WEEKDAY}${NO_LETTER}[-/]?(?=${WEEKDAY_GAP}${DATE_MARK})`,
+  `(?<=${DATE_MARK}${WEEKDAY_GAP})(?<!\\p{L})${WEEKDAY}${NO_LETTER}|(?<!\\p{L})${WEEKDAY}${NO_LETTER}(?=${WEEKDAY_GAP}${DATE_MARK})`,
   'gu',
 );
 
 /**
- * The text at the same length, with the month of a date hidden like its digits, and without AM, PM or the weekday of a
- * date. Otherwise the wording would have to be taught again every month and every day of the week.
+ * The text at the same length, with the month and weekday of a date hidden like its digits, and without AM or PM.
+ * Otherwise the wording would have to be taught again every month and every day of the week. A weekday leaves a `#`,
+ * because جمعة and خميس are also last names: علي جمعة must not become علي.
  */
 function hideDates(text: string, amounts: AmountToken[]): string {
   const letters = sameLengthLetters(text);
@@ -368,7 +395,7 @@ function hideDates(text: string, amounts: AmountToken[]): string {
     }
   }
   for (const m of letters.matchAll(NUMERIC_DATE)) markDate(m.index, m.index + m[0].length);
-  for (const m of dates.join('').matchAll(WEEKDAY_NAME)) fill(m.index, m.index + m[0].length, ' ');
+  for (const m of dates.join('').matchAll(WEEKDAY_NAME)) fill(m.index, m.index + m[0].length, MASK);
   return out.join('');
 }
 
@@ -379,9 +406,12 @@ const SHORT_WORDS = new Set([
 const LETTER_RUN = /[a-z]+/g;
 const NUMBER_RUNS = /#(?:[-./\\_:]{0,3}#)+/g;
 
+/** Anything else in the word, such as an arrow, can show the direction: `fib#→nbi#`. */
+const PLAIN_REFERENCE = /^[a-z#._:/\\-]+$/;
+
 /** `a#f#k#`, a random reference, as `#`. Longer words stay, and so do other scripts: they can show the direction. */
 function hideReference(norm: string): string {
-  if (norm.split('#').length < 3) return norm;
+  if (norm.split('#').length < 3 || !PLAIN_REFERENCE.test(norm)) return norm;
   return norm.replace(LETTER_RUN, (w) => (w.length > 3 || SHORT_WORDS.has(w) ? w : '#')).replace(NUMBER_RUNS, '#');
 }
 
