@@ -197,6 +197,23 @@ test('category fallback; schedules block name and category series', () => {
   expect(detectBills({ ...inp(gym), schedules: [sched({ name: 'GYM' })] }, TODAY)).toEqual([]);
 });
 
+test('a live schedule blocks the same bill recorded by payee or by memo', () => {
+  const dates = ['2026-10-10', '2026-11-10', '2026-12-10'];
+  const byMemo = monthly('m', 'cash', dates, -25_000, { name: ' asiacell ' });
+  const byPayee = monthly('p', 'cash', dates, -25_000, { payee: 'pA' });
+  const found = (rows: Transaction[], s: Partial<ScheduledTransaction>) =>
+    detectBills({ ...inp(rows), schedules: [sched(s)] }, TODAY).map((b) => b.key);
+  expect(found(byMemo, { payeeId: 'pA' })).toEqual([]);
+  expect(found(byPayee, { name: 'ASIACELL' })).toEqual([]);
+  // Another payee's schedule, or one that is not live, blocks neither.
+  expect(found(byMemo, { payeeId: 'pK' })).toEqual(['month|IQD|n:asiacell']);
+  expect(found(byPayee, { name: 'Korek' })).toEqual(['month|IQD|p:pA']);
+  expect(found(byMemo, { payeeId: 'pA', deleted: true })).toEqual(['month|IQD|n:asiacell']);
+  expect(found(byPayee, { name: 'Asiacell', nextDate: null })).toEqual(['month|IQD|p:pA']);
+  // A payee schedule's memo is only a note: it does not block rows with that memo.
+  expect(found(byMemo, { payeeId: 'pK', name: 'Asiacell' })).toEqual(['month|IQD|n:asiacell']);
+});
+
 test('order: next date, then name', () => {
   expect(detectBills(inp([...earthlink, ...gym, ...car, ...netflix]), TODAY).map((s) => s.name)).toEqual([
     'Car registration',

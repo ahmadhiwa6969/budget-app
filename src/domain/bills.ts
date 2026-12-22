@@ -146,7 +146,12 @@ export function detectBills(input: BillInput, today: string, dismissed?: Readonl
     if (s.payeeId !== null) blocked.add(`p:${s.payeeId}`);
     else if (name !== '') blocked.add(`n:${name}`);
     else if (s.categoryId !== null) blocked.add(`c:${s.categoryId}`);
+    // The same bill may be recorded by memo, without the payee.
+    const payeeName = s.payeeId === null ? '' : normaliseText(payeeById.get(s.payeeId)?.name ?? '');
+    if (payeeName !== '') blocked.add(`n:${payeeName}`);
   }
+  // And the reverse: a blocked name also blocks the payee called that.
+  for (const p of input.payees) if (blocked.has(`n:${normaliseText(p.name)}`)) blocked.add(`p:${p.id}`);
 
   // Rulings 1–2: candidate rows grouped by currency and payee / memo / category.
   const groups = new Map<string, Group>();

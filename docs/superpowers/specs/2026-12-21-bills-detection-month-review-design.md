@@ -117,7 +117,10 @@ Detection (`src/domain/bills.ts`)
 3. **Excluded series**:
    - Payees that already have a **live schedule** (`deleted = false` and `nextDate ≠ null`) are
      skipped entirely. A finished schedule does not block.
-   - For name keys, a live schedule with no payee whose normalised `name` equals the key blocks it.
+   - For name keys, a live schedule with no payee whose normalised `name` equals the key blocks it,
+     and so does a live schedule for a payee whose normalised name equals the key (the same bill
+     recorded by memo). In reverse, a live schedule with no payee also blocks every payee whose
+     normalised name equals its normalised `name`. A payee schedule's own `name` blocks nothing.
    - For category keys, a live schedule with no payee, no name and that `categoryId` blocks it.
 4. **Amount clusters**: inside one group, take the newest unused row as the anchor. Its cluster is
    every unused row whose amount is within ±10% of the anchor's
