@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type DebtLine, debtLines, lastPaymentCategory, monthLabel } from '../../domain/forecast';
 import { digitsOf, keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
@@ -100,6 +101,7 @@ function Planner({
   const [picking, setPicking] = useState<'row' | 'plan' | null>(null);
   const { run, busy, error } = useAction();
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
   const payment = keypadToMinor(digits, currency);
   const aprTenths = parseInterest(interestText);
@@ -140,7 +142,7 @@ function Planner({
         <View testID="payoff-sheet">
           <ScrollView
             testID="payoff-scroll"
-            style={{ maxHeight: Math.max(height - PINNED_HEIGHT, 160) }}
+            style={{ maxHeight: Math.max(height - insets.top - insets.bottom - PINNED_HEIGHT, 160) }}
             keyboardShouldPersistTaps="handled"
           >
             <Text accessibilityRole="header" style={styles.title}>{`Pay off ${name}`}</Text>

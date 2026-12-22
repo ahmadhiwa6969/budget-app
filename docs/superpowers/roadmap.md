@@ -16,6 +16,7 @@ reviews → APK → merge to main after tests pass.
 - 4b Search and filters, spending by payee, CSV export, Money Lover import (needs a new APK for the
   Android file picker).
 - 4c Regular-bill detection (Schedule it / Not a bill, synced via budget_settings) + Your month review.
+- Add screen: Loan tab (Lent, Got paid back, Borrowed, Paid back; shares the widget's writes); screens and sheets clear the phone's navigation bar.
 
 ## Next, in order
 1. **4d Notification capture** (Android, sideloaded APK) — read FIB / FastPay / SuperQi / Qi Card
@@ -51,6 +52,7 @@ reviews → APK → merge to main after tests pass.
 - 4c: retrying a half-saved schedule with a changed rhythm or date keeps the stored ones without a message once it has advanced.
 - 4c: a no-payee transfer or income schedule hides spending suggestions with exactly the same name.
 - 4c needs a device check: upgrade over the installed version keeps the data; Assign it returns to one Plan.
+- Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that the keyboard doesn't cover Save in Add person, that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
 
 ## APK builds (2026-12-20)
 The EAS cloud quota is used up until 2027-01-01, so APKs build on GitHub Actions instead:

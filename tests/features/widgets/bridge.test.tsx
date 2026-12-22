@@ -117,6 +117,20 @@ describe('WidgetBridge', () => {
     }
   });
 
+  test.each(['lent', 'repaid', 'borrowed', 'paidBack'] as const)('a failed %s entry opens the Loan tab on that choice', async (kind) => {
+    const s = await setup();
+    mockQueue = [{ clientId: 'bad', budgetId: 'b1', kind, amount: 700, accountId: s.acc.id, personId: 'gone', categoryId: s.food, date: '2026-12-11' }];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      await render(s.ui);
+      await flush();
+      (alert.mock.calls[0][2] as { onPress?: () => void }[])[1].onPress!();
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { mode: 'loan', loan: kind, accountId: s.acc.id } });
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
   test('a drain with no failures shows no alert', async () => {
     const s = await setup();
     mockQueue = [{ clientId: 'ok', budgetId: 'b1', kind: 'expense', amount: 700, accountId: s.acc.id, categoryId: s.food, date: '2026-12-11' }];

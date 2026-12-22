@@ -13,22 +13,26 @@ import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useAction } from '../shared/useAction';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { dateLabel, minorToDigits, nowTime } from './format';
-import { type Mode, ModeTabs } from './parts';
+import type { LoanKind } from './loan';
+import { LoanForm } from './LoanForm';
+import { type AddMode, ModeTabs } from './parts';
 import { TransferForm } from './TransferForm';
 import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuickAddDefaults';
 
 /**
- * The add screen: Expense / Income / Transfer, or edit mode for `id` (from the register).
+ * The add screen: Expense / Income / Transfer / Loan, or edit mode for `id` (from the register).
  * Adjustment and revaluation rows open read-only. `repeat` (from a bill suggestion) presets Repeat
- * when editing a plain row that has no schedule yet.
+ * when editing a plain row that has no schedule yet; `loan` the Loan tab's choice.
  */
 export function QuickAdd({
   mode,
+  loan,
   accountId,
   id,
   repeat,
 }: {
-  mode?: Mode;
+  mode?: AddMode;
+  loan?: LoanKind;
   accountId?: string;
   id?: string;
   repeat?: BillFreq;
@@ -49,6 +53,7 @@ export function QuickAdd({
     <Editor
       data={data}
       initialMode={mode ?? 'expense'}
+      initialLoan={loan ?? 'lent'}
       accountId={accountId}
       edit={edit}
       presetFreq={edit?.kind === 'normal' && edit.scheduleId === null ? repeat : undefined}
@@ -61,6 +66,7 @@ export function QuickAdd({
 function Editor({
   data,
   initialMode,
+  initialLoan,
   accountId,
   edit,
   presetFreq,
@@ -68,7 +74,8 @@ function Editor({
   onDone,
 }: {
   data: QuickAddData;
-  initialMode: Mode;
+  initialMode: AddMode;
+  initialLoan: LoanKind;
   accountId?: string;
   edit?: Transaction;
   /** Repeat starts on this rhythm (a bill suggestion's Schedule it). */
@@ -76,7 +83,7 @@ function Editor({
   deleting: React.MutableRefObject<boolean>;
   onDone: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>(() => (!edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
+  const [mode, setMode] = useState<AddMode>(() => (!edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
   const [digits, setDigits] = useState(() => {
     if (!edit) return '';
     const peer = data.transactions.find((t) => t.id === edit.transferPeerId);
@@ -107,7 +114,7 @@ function Editor({
     edit,
     onDone,
   };
-  const allowed: Mode[] = !edit ? ['expense', 'income', 'transfer'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
+  const allowed: AddMode[] = !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
   return (
     <View testID="quick-add" style={styles.root}>
       <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
@@ -119,7 +126,13 @@ function Editor({
         </View>
       ) : null}
       <View style={styles.body}>
-        {mode === 'transfer' ? <TransferForm common={common} /> : <EntryForm mode={mode} common={common} />}
+        {mode === 'transfer' ? (
+          <TransferForm common={common} />
+        ) : mode === 'loan' ? (
+          <LoanForm common={common} initialKind={initialLoan} />
+        ) : (
+          <EntryForm mode={mode} common={common} />
+        )}
       </View>
     </View>
   );
