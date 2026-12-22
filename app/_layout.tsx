@@ -25,6 +25,7 @@ import {
 } from '../src/features/session';
 import { StatusScreen } from '../src/features/StatusScreen';
 import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
+import { useWideLayout } from '../src/features/shell/useWideLayout';
 import { useAppLock } from '../src/platform/appLock';
 import { activeScheme } from '../src/ui/appearance';
 import { SheetsHidden } from '../src/ui/components';
@@ -86,6 +87,7 @@ function SessionError() {
 /** The routed app plus whichever full-screen cover applies; covered content is hidden from a11y. */
 function ReadyShell() {
   const insets = useSafeAreaInsets();
+  const wide = useWideLayout();
   const session = useSession();
   const { native, db } = useSessionInternals();
   const read = useCallback((key: string) => getSetting(db!, key), [db]);
@@ -139,10 +141,18 @@ function ReadyShell() {
           <Stack
             screenOptions={{
               headerShown: false,
-              // Screens draw their own headers: keep them clear of the phone's status bar.
-              contentStyle: { backgroundColor: theme.color.bg, paddingTop: insets.top },
+              // Screens draw their own headers and footers: keep them clear of the phone's status and
+              // navigation bars.
+              contentStyle: { backgroundColor: theme.color.bg, paddingTop: insets.top, paddingBottom: insets.bottom },
             }}
           >
+            {/* The bottom tab bar adds the bottom inset itself; the wide layout's side navigation does not. */}
+            <Stack.Screen
+              name="(tabs)"
+              options={{
+                contentStyle: { backgroundColor: theme.color.bg, paddingTop: insets.top, paddingBottom: wide ? insets.bottom : 0 },
+              }}
+            />
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
           </Stack>
         </SheetsHidden>
