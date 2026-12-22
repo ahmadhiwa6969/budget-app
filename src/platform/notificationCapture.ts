@@ -70,7 +70,10 @@ export async function captureStatus(): Promise<CaptureStatus> {
   };
   if (!native) return none;
   const status = parse(await native.getStatus());
-  if (!hasFields(status, { enabled: 'boolean', granted: 'boolean', connected: 'boolean', sdk: 'number' })) return none;
+  if (!hasFields(status, { enabled: 'boolean', granted: 'boolean', connected: 'boolean', sdk: 'number' })) {
+    // Unknown is not off: with enabled the app still offers Turn off, as it does in a build without the listener.
+    return { ...none, enabled: true };
+  }
   const s = status as CaptureStatus;
   return {
     unsupported: s.unsupported === 'build' || s.unsupported === 'phone' ? s.unsupported : null,

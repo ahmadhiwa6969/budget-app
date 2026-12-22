@@ -4,6 +4,7 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import app.budget.capture.core.CaptureGate
+import app.budget.capture.core.CaptureState
 import java.security.MessageDigest
 
 /**
@@ -22,6 +23,7 @@ class CaptureListenerService : NotificationListenerService() {
 
     /** Lets go of the listener, if there is one. Call after turning capture off. */
     fun unbind() {
+      connected = false // now, not at onDestroy: turning on again at once must ask for a rebind
       try {
         live?.requestUnbind()
       } catch (e: Exception) {
@@ -39,16 +41,23 @@ class CaptureListenerService : NotificationListenerService() {
         unbind()
         return
       }
-      CaptureStore.update(this) { it.expired(System.currentTimeMillis()) }
       // Oldest first: the time of the last message read decides which ones are counted.
-      activeNotifications?.sortedBy { it.postTime }?.forEach { handle(it, catchUp = true) }
-    } catch (e: Exception) {
+      val waiting = activeNotifications.orEmpty().sortedBy { it.postTime }.mapNotNull { read(it, catchUp = true) }
+      CaptureStore.update(this) { stored ->
+        waiting.fold(stored.expired(System.currentTimeMillis())) { state, change -> change(state) }
+      }
+    } catch (e: Throwable) {
       // The next notification, or the next connection, tries again.
     }
   }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
-    if (sbn != null) handle(sbn, catchUp = false)
+    try {
+      val change = sbn?.let { read(it, catchUp = false) } ?: return
+      CaptureStore.update(this, change)
+    } catch (e: Throwable) {
+      // Storage failed: this message is lost, the next one tries again.
+    }
   }
 
   override fun onListenerDisconnected() = disconnected()
@@ -64,23 +73,27 @@ class CaptureListenerService : NotificationListenerService() {
     connected = false
   }
 
-  private fun handle(sbn: StatusBarNotification, catchUp: Boolean) {
+  /** What this notification changes in the stored state, or null when it must not be read. */
+  private fun read(sbn: StatusBarNotification, catchUp: Boolean): ((CaptureState) -> CaptureState)? {
     try {
       // The text (extras) is not touched until all of these have passed.
-      if (!CaptureStore.read(this).wants(sbn.packageName, sbn.postTime)) return
+      val pkg = sbn.packageName
+      if (!CaptureStore.wants(this, pkg, sbn.postTime)) return null
+      if (!SmsLookup.defaultSmsApp(this).allows(pkg)) return null
       val notification = sbn.notification
-      if (sbn.isOngoing || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+      if (sbn.isOngoing || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
 
       val extras = notification.extras
       fun text(key: String) = extras.getCharSequence(key)?.toString()?.takeIf { it.isNotBlank() }
       val body = text(Notification.EXTRA_BIG_TEXT) ?: text(Notification.EXTRA_TEXT)
       val result = CaptureGate.check(text(Notification.EXTRA_TITLE), body)
       val key = sha256(sbn.key)
-      CaptureStore.update(this) {
-        it.received(sbn.packageName, key, notification.`when`, sbn.postTime, result, System.currentTimeMillis(), catchUp)
-      }
+      val whenMs = notification.`when`
+      val postedAt = sbn.postTime
+      return { it.received(pkg, key, whenMs, postedAt, result, System.currentTimeMillis(), catchUp) }
     } catch (e: Throwable) {
       // Dropped without a trace: an error could quote the message, and a crash here would repeat with every payment.
+      return null
     }
   }
 

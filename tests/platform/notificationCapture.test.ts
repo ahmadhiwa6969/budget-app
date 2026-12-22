@@ -95,10 +95,16 @@ describe('platform/notificationCapture bridge', () => {
   test('malformed JSON gives empty values', async () => {
     for (const bad of ['', 'Paid 5,000 IQD', '{"a":1}', 'null', '3']) {
       const get = async () => bad;
-      const { bridge } = loadBridge({ getStatus: get, readQueue: get, listLauncherApps: get });
+      const { bridge } = loadBridge({ readQueue: get, listLauncherApps: get });
       await expect(bridge.readCaptureQueue()).resolves.toEqual([]);
       await expect(bridge.listLauncherApps()).resolves.toEqual([]);
-      await expect(bridge.captureStatus()).resolves.toEqual({ unsupported: 'build', ...OFF });
+    }
+  });
+
+  test('an unreadable status still lets the app offer Turn off', async () => {
+    for (const bad of ['', '{"a":1}', 'null', '{"enabled":"yes","granted":true,"connected":true,"sdk":35}']) {
+      const { bridge } = loadBridge({ getStatus: async () => bad });
+      await expect(bridge.captureStatus()).resolves.toEqual({ unsupported: 'build', ...OFF, enabled: true });
     }
   });
 

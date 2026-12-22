@@ -28,6 +28,10 @@ object CaptureStore {
 
   fun read(context: Context): CaptureState = synchronized(lock) { load(prefs(context)) }
 
+  /** [CaptureState.wants] without parsing the queue: it runs for every notification on the phone. */
+  fun wants(context: Context, pkg: String, postedAt: Long): Boolean =
+    synchronized(lock) { settings(prefs(context)) }.wants(pkg, postedAt)
+
   /** Applies [change] to the stored state and returns the result. */
   fun update(context: Context, change: (CaptureState) -> CaptureState): CaptureState = synchronized(lock) {
     val p = prefs(context)
@@ -37,23 +41,25 @@ object CaptureStore {
     after
   }
 
-  /** Off first, then empty: if the second write fails, capture is still off. */
+  /** Off first, then empty. Both are tried before a failure is reported. */
   fun clear(context: Context): Unit = synchronized(lock) {
     val p = prefs(context)
-    commit(p.edit().putBoolean(KEY_ENABLED, false))
-    commit(p.edit().clear())
+    val off = p.edit().putBoolean(KEY_ENABLED, false).commit()
+    val empty = p.edit().clear().commit()
+    checkWritten(off && empty)
   }
 
-  private fun commit(editor: SharedPreferences.Editor) {
-    check(editor.commit()) { "Payment capture storage could not be written" }
-  }
+  private fun checkWritten(written: Boolean) = check(written) { "Payment capture storage could not be written" }
+
+  private fun settings(p: SharedPreferences) = CaptureState(
+    enabled = p.getBoolean(KEY_ENABLED, false),
+    enabledAt = p.getLong(KEY_ENABLED_AT, 0),
+    packages = p.getStringSet(KEY_PACKAGES, null)?.toSet() ?: emptySet(),
+  )
 
   private fun load(p: SharedPreferences): CaptureState {
     val stats = parsed(JSONObject()) { JSONObject(p.getString(KEY_STATS, null) ?: "{}") }
-    return CaptureState(
-      enabled = p.getBoolean(KEY_ENABLED, false),
-      enabledAt = p.getLong(KEY_ENABLED_AT, 0),
-      packages = p.getStringSet(KEY_PACKAGES, null)?.toSet() ?: emptySet(),
+    return settings(p).copy(
       queue = parsed(emptyList()) { queueFrom(JSONArray(p.getString(KEY_QUEUE, null) ?: "[]")) },
       nextSeq = p.getLong(KEY_NEXT_SEQ, 1),
       stats = stats.keys().asSequence().mapNotNull { pkg -> stats.optJSONObject(pkg)?.let { pkg to statsFrom(it) } }.toMap(),
@@ -63,14 +69,15 @@ object CaptureStore {
   private fun save(p: SharedPreferences, s: CaptureState) {
     val stats = JSONObject()
     s.stats.forEach { (pkg, app) -> stats.put(pkg, statsJson(app)) }
-    commit(
+    checkWritten(
       p.edit()
         .putBoolean(KEY_ENABLED, s.enabled)
         .putLong(KEY_ENABLED_AT, s.enabledAt)
         .putStringSet(KEY_PACKAGES, s.packages)
         .putString(KEY_QUEUE, queueJson(s.queue).toString())
         .putLong(KEY_NEXT_SEQ, s.nextSeq)
-        .putString(KEY_STATS, stats.toString()),
+        .putString(KEY_STATS, stats.toString())
+        .commit(),
     )
   }
 
@@ -93,11 +100,13 @@ object CaptureStore {
     return out
   }
 
+  /** The readable entries: a damaged one is skipped, not the whole queue. */
   private fun queueFrom(a: JSONArray): List<QueueEntry> = (0 until a.length()).mapNotNull { i ->
-    a.optJSONObject(i)?.let {
+    parsed(null) {
+      val e = a.getJSONObject(i)
       QueueEntry(
-        it.getLong("seq"), it.getString("pkg"), it.getString("key"),
-        it.getLong("when"), it.getLong("postedAt"), it.getString("text"),
+        e.getLong("seq"), e.getString("pkg"), e.getString("key"),
+        e.getLong("when"), e.getLong("postedAt"), e.getString("text"),
       )
     }
   }

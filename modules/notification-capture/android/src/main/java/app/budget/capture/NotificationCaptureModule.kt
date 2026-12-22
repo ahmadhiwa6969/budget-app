@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import app.budget.capture.core.AppStats
 import expo.modules.kotlin.exception.Exceptions
@@ -110,8 +109,8 @@ class NotificationCaptureModule : Module() {
     }
   }
 
-  /** Budget itself, and the default SMS app: it receives codes and private messages. */
-  private fun neverRead(): Set<String> = setOfNotNull(context.packageName, Telephony.Sms.getDefaultSmsPackage(context))
+  /** Budget itself, and the default SMS app. The service asks again for every notification: the default can change. */
+  private fun neverRead(): Set<String> = setOfNotNull(context.packageName, SmsLookup.defaultSmsApp(context).pkg)
 
   private fun launcherApps(): String {
     val pm = context.packageManager
@@ -140,6 +139,8 @@ class NotificationCaptureModule : Module() {
         true
       } catch (e: ActivityNotFoundException) {
         false
+      } catch (e: SecurityException) {
+        false // some phone makers protect the page
       }
     }
   }

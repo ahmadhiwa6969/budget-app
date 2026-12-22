@@ -144,7 +144,11 @@ Privacy
    or label). It uses a launcher `<queries>` entry, not `QUERY_ALL_PACKAGES`. The list is read only
    while the picker is open and never stored. Budget itself and the default SMS app cannot be chosen.
    *Reason*: the owner picking the app is safer than trusting our unconfirmed package names; an SMS
-   app would expose all messages and codes.
+   app would expose all messages and codes. The default can change later, so the service asks Android for
+   the default SMS app at every notification of a chosen app, also in the catch-up, before any text is
+   read, and does not read that app while it is the default. If Android names none, or the lookup fails,
+   nothing is read, except on a device that cannot receive SMS. *Cost*: on a phone where the lookup never
+   works, capture reads nothing.
 7. **Text stays on the phone**: never synced, exported, shown in Android notifications or widgets, or
    logged. Capture code logs fixed phrases only, never an error object, because a database error can
    carry the row's text. The **transaction** (amount, date, account, payee, category) syncs like any
@@ -303,6 +307,7 @@ applies to the whole budget database.
 6. Capture works with Budget closed for a day, and after a restart of the phone.
 7. Turning off empties the list, and a later payment is not captured. Sign-out does the same.
 8. Moving money between two of the apps creates one transfer.
+9. If one of the chosen apps can be the default SMS app, make it the default: its messages are no longer read.
 
 ## Review Focus inputs
 

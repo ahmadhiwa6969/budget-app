@@ -76,10 +76,11 @@ jobs:
       - name: Publish as a release
         env:
           GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
           TITLE_NOTE: ${{ inputs.capture && ' WITH PAYMENT CAPTURE' || '' }}
           CAPTURE_NOTE: ${{ inputs.capture && ' This build includes payment capture (a notification listener). If Play Protect blocks it, keep the version you have and do not turn Play Protect off.' || '' }}
         run: |
           gh release create "apk-${{ github.run_number }}" budget.apk \
             --prerelease --target "${{ github.sha }}" \
-            --title "APK ${{ github.run_number }}${TITLE_NOTE} (${{ github.ref_name }})" \
-            --notes "Built from ${{ github.ref_name }} at ${{ github.sha }}. Open this page on the phone and tap budget.apk to install.${CAPTURE_NOTE}"
+            --title "APK ${{ github.run_number }}${TITLE_NOTE} (${REF_NAME})" \
+            --notes "Built from ${REF_NAME} at ${{ github.sha }}. Open this page on the phone and tap budget.apk to install.${CAPTURE_NOTE}"
