@@ -128,7 +128,9 @@ Privacy
    *Limits*: a code written directly beside a currency word, or with thousands commas, would look
    like an amount; a code made only of letters in unknown wording would pass.
 5. **A money amount** is a number next to IQD, USD, `$`, `د.ع`, دينار/دینار, دولار/دۆلار, or a number
-   grouped in thousands with commas. Plain ungrouped numbers without a currency are dropped as "no
+   grouped in thousands with `,`, `٬` or the Arabic comma `،`, in strict groups of three. A sign (`-`,
+   `−` or `+`) may stand between the currency and the number, with or without spaces (`IQD -5000`); it
+   stays in the stored text, because it can show the direction. Plain ungrouped numbers without a currency are dropped as "no
    amount". *Reason*: they cannot be told from a code. The settings screen shows how many messages
    were left out and why, so this failure is visible.
 6. **Choosing apps**: the picker lists the phone's launcher apps, likely payment apps first (by package
@@ -181,8 +183,8 @@ Reading a message
     numbers as `#`, line breaks as `⏎`, and the shop's name as `{name}`. Normalising uses the 4b
     search rules (case, digits, Arabic letter forms) and drops zero-width joiners. A rule matches only
     if every other word is the same.
-19. **Amounts**: Western, Arabic-Indic and Persian digits; `,` `٬` and non-breaking spaces group
-    thousands; `٫` is a decimal. Zero decimals on IQD are dropped (`25,000.000` is 25,000).
+19. **Amounts**: Western, Arabic-Indic and Persian digits; `,` `٬` `،` and non-breaking spaces
+    group thousands (`،` only in strict groups of three, never as a decimal); `٫` is a decimal. Zero decimals on IQD are dropped (`25,000.000` is 25,000).
     **Uncertain**, so never entered until taught: one dot before exactly three digits (`25.000`), groups
     split by a normal space, `12,50`, an amount with no currency. The form offers each possible reading;
     the chosen reading is remembered with the rule. IQD with real decimals is not read at all.

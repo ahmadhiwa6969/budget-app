@@ -80,7 +80,7 @@ object CaptureGate {
   // [0-9], never \d: Android's regex engine also matches other scripts' digits with \d, the JVM's does not.
 
   private const val SPACE = "[ \\u00A0\\u202F]"
-  private const val SEPARATOR = "[.,٬٫'\\u00A0\\u202F]"
+  private const val SEPARATOR = "[.,٬،٫'\\u00A0\\u202F]"
   private const val DECIMALS = "[.٫](?:[0-9]{1,2}|000)" // three decimals only as zeros, so no code hides there
   private const val WHOLE = "(?:0|[1-9][0-9]{0,11})" // up to 12 digits, like the keypad; never a card number
 
@@ -88,7 +88,7 @@ object CaptureGate {
   private val NUMBER = Regex(
     "[0-9]{1,3}(?: [0-9]{3}(?![0-9]))+(?:$DECIMALS)?(?!$SEPARATOR?[0-9])|[0-9]+(?:$SEPARATOR[0-9]+)*",
   )
-  private val GROUPED = Regex("[1-9][0-9]{0,2}(?:(?:,[0-9]{3}){1,3}|(?:٬[0-9]{3}){1,3})(?:$DECIMALS)?")
+  private val GROUPED = Regex("[1-9][0-9]{0,2}(?:(?:,[0-9]{3}){1,3}|(?:٬[0-9]{3}){1,3}|(?:،[0-9]{3}){1,3})(?:$DECIMALS)?")
   private val PLAIN = Regex(WHOLE)
   private val SPACED = Regex("[1-9][0-9]{0,2}(?:$SPACE[0-9]{3}){1,2}(?:$DECIMALS)?")
   private val OTHER_AMOUNT = Regex("$WHOLE[.٫][0-9]{1,2}|$WHOLE[.٫]000|[1-9][0-9]{0,2}(?:\\.[0-9]{3}){1,3}|[1-9][0-9]{0,2},[0-9]{2}")
@@ -102,7 +102,8 @@ object CaptureGate {
   private val LATIN_START = Regex("\\A$LATIN")
 
   private val BEFORE_MARKER = Regex("$SPACE?")
-  private val AFTER_MARKER = Regex("[ \\u00A0\\u202F:]{0,2}")
+  /** Also a sign, which stays in the stored text: `IQD -5000`. */
+  private val AFTER_MARKER = Regex("[ \\u00A0\\u202F:]{0,2}(?:[-−+]$SPACE{0,2})?")
 
   /** Between two parts of one longer number: `483-920`, `22/12`, digits split by invisible characters. */
   private const val JOINT = "(?:[\\p{Pd}−/\\\\_.:#*+~•·,٬٫،'’\\p{M}\\p{Cf}]{1,3})"
