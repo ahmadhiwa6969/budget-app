@@ -1,6 +1,6 @@
 import { categoryName } from './budget';
 import { divRoundHalfAway } from './money';
-import type { Category, Payee, ScheduleRule, ScheduledTransaction } from './types';
+import type { Category, Payee, ScheduleRule, ScheduledTransaction, Transaction } from './types';
 import { uuidv5 } from './uuid5';
 
 export const SCHEDULE_NAMESPACE = '3f6c1d2a-8b4e-4f7a-9c15-2d8e6b0a4c71';
@@ -127,6 +127,16 @@ export function planCatchUp(
 /** Deterministic transaction id for a schedule's occurrence; the transfer to-leg uses side 'to'. */
 export function occurrenceId(scheduleId: string, date: string, side: 'from' | 'to' = 'from'): string {
   return uuidv5(side === 'to' ? `${scheduleId}|${date}|to` : `${scheduleId}|${date}`, SCHEDULE_NAMESPACE);
+}
+
+/**
+ * Deterministic id of the schedule whose occurrence 0 is an existing transaction, so a repeated save
+ * or a second device writes the same row. `n` counts earlier schedules of that transaction that were
+ * deleted. A transfer has one id whichever leg is given.
+ */
+export function scheduleIdFrom(first: Pick<Transaction, 'id' | 'transferPeerId'>, n: number): string {
+  const key = first.transferPeerId !== null && first.transferPeerId < first.id ? first.transferPeerId : first.id;
+  return uuidv5(`first|${key}|${n}`, SCHEDULE_NAMESPACE);
 }
 
 /** Every occurrence of live, unfinished schedules dated in [from, to]; sorted by date, then name, then id. */

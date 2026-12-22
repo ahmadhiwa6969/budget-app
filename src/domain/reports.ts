@@ -1,7 +1,7 @@
 import { computeBudget, forEachBudgetLine, type BudgetInput, type BudgetLine, type MonthView } from './budget';
 import { defaultLook } from './categoryLooks';
 import type { CurrencyCode } from './currency';
-import { toIqd } from './money';
+import { divRoundHalfAway, toIqd } from './money';
 import { effectiveRate } from './rates';
 import { MONEY_OWED_GROUP } from './starterCategories';
 import type { Account, Category, CategoryGroup, Payee, RateEntry, Transaction } from './types';
@@ -438,4 +438,162 @@ export function ageOfMoney(input: ReportInput, today: string): number | null {
   if (ages.length < 10) return null;
   const last = ages.slice(-10);
   return Math.round(last.reduce((s, a) => s + a, 0) / last.length);
+}
+
+// ---------- Month review ----------
+
+export type CategoryChange = { categoryId: string; name: string; thisMonth: number; lastMonth: number; change: number; pct: number | null };
+/** Positive amounts: `amountIqd` is booked, `amount` is native in `currency`. */
+export type ReviewExpense = { transactionId: string; date: string; label: string; amountIqd: number; amount: number; currency: CurrencyCode };
+export type NewPayee = { payeeId: string; name: string; firstDate: string; net: number };
+export type MonthReview = {
+  month: string;
+  previous: string;
+  empty: boolean;
+  income: number;
+  spending: number;
+  net: number;
+  increases: CategoryChange[];
+  decreases: CategoryChange[];
+  planned: boolean;
+  overspent: { categoryId: string; name: string; amount: number }[];
+  biggest: ReviewExpense[];
+  newPayees: NewPayee[];
+  leftover: number;
+  readyToAssignNow: number;
+};
+
+const REVIEW_TOP = 3;
+const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+function categorySpending(input: ReportInput, month: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const g of spendingReport(input, month, month).groups) for (const c of g.categories) out.set(c.categoryId, c.amount);
+  return out;
+}
+
+function categoryChanges(input: ReportInput, month: string, previous: string): CategoryChange[] {
+  const now = categorySpending(input, month);
+  const before = categorySpending(input, previous);
+  const names = new Map(input.categories.map((c) => [c.id, c.name]));
+  const out: CategoryChange[] = [];
+  for (const categoryId of new Set([...now.keys(), ...before.keys()])) {
+    const thisMonth = now.get(categoryId) ?? 0;
+    const lastMonth = before.get(categoryId) ?? 0;
+    const change = thisMonth - lastMonth;
+    if (change === 0) continue;
+    out.push({ categoryId, name: names.get(categoryId) ?? '', thisMonth, lastMonth, change, pct: lastMonth > 0 ? divRoundHalfAway(change * 100, lastMonth) : null });
+  }
+  return out;
+}
+
+function biggestExpenses(input: ReportInput, payees: Payee[], month: string): ReviewExpense[] {
+  const counts = spendingLineFilter(input);
+  const sums = new Map<string, number>();
+  forEachBudgetLine(input, (l) => {
+    if (monthOf(l.date) === month && counts(l)) sums.set(l.transactionId, (sums.get(l.transactionId) ?? 0) + l.amountIqd);
+  });
+  const txs = new Map(input.transactions.map((t) => [t.id, t]));
+  const accounts = new Map(input.accounts.map((a) => [a.id, a]));
+  const payeeNames = new Map(payees.map((p) => [p.id, p.name]));
+  const catNames = new Map(input.categories.map((c) => [c.id, c.name]));
+  const rows: ReviewExpense[] = [];
+  for (const [transactionId, sum] of sums) {
+    const t = txs.get(transactionId);
+    if (!t || sum >= 0) continue;
+    const label =
+      (t.payeeId !== null ? payeeNames.get(t.payeeId) : undefined) ||
+      t.name ||
+      (t.kind === 'split' ? 'Split' : t.categoryId !== null ? catNames.get(t.categoryId) : undefined) ||
+      'Expense';
+    const amountIqd = -sum;
+    rows.push({
+      transactionId,
+      date: t.date,
+      label,
+      amountIqd,
+      amount: t.amountIqd !== 0 ? Math.abs(divRoundHalfAway(sum * t.amount, Math.abs(t.amountIqd))) : amountIqd,
+      currency: accounts.get(t.accountId)?.currency ?? 'IQD',
+    });
+  }
+  rows.sort((a, b) => b.amountIqd - a.amountIqd || cmpText(b.date, a.date) || cmpText(a.transactionId, b.transactionId));
+  return rows.slice(0, REVIEW_TOP);
+}
+
+/** Live payees whose earliest live transaction (revaluations aside) falls in `month`, by that date then name. */
+function newPayeesIn(input: ReportInput, payees: Payee[], month: string): NewPayee[] {
+  const first = new Map<string, string>();
+  for (const t of input.transactions) {
+    if (t.deleted || t.kind === 'revaluation' || t.payeeId === null) continue;
+    const f = first.get(t.payeeId);
+    if (f === undefined || t.date < f) first.set(t.payeeId, t.date);
+  }
+  const net = new Map<string, number>();
+  for (const t of input.transactions)
+    if (!t.deleted && t.kind !== 'revaluation' && t.kind !== 'transfer' && t.payeeId !== null && monthOf(t.date) === month)
+      net.set(t.payeeId, (net.get(t.payeeId) ?? 0) + t.amountIqd);
+  const out: NewPayee[] = [];
+  for (const p of payees) {
+    const firstDate = first.get(p.id);
+    if (p.deleted || firstDate === undefined || monthOf(firstDate) !== month) continue;
+    out.push({ payeeId: p.id, name: p.name, firstDate, net: net.get(p.id) ?? 0 });
+  }
+  return out.sort((a, b) => cmpText(a.firstDate, b.firstDate) || cmpText(a.name, b.name));
+}
+
+/** How `month` went: totals, category changes against the month before, overspending, biggest expenses, new payees, Ready to Assign. */
+export function monthReview(input: ReportInput, payees: Payee[], month: string, currentMonth: string): MonthReview {
+  const previous = addMonths(month, -1);
+  let empty = true;
+  forEachBudgetLine(input, (l) => {
+    if (monthOf(l.date) === month) empty = false;
+  });
+  const { income, spending } = incomeVsSpending(input, month, 1).months[0];
+
+  const changes = categoryChanges(input, month, previous);
+  const rank = (a: CategoryChange, b: CategoryChange) => Math.abs(b.change) - Math.abs(a.change) || cmpText(a.name, b.name);
+  const increases = changes.filter((c) => c.change > 0).sort(rank).slice(0, REVIEW_TOP);
+  const decreases = changes.filter((c) => c.change < 0).sort(rank).slice(0, REVIEW_TOP);
+
+  const rows = new Set(input.categories.filter(isRowCategory).map((c) => c.id));
+  const planned = input.assignments.some((a) => !a.deleted && a.month === month && rows.has(a.categoryId));
+  const view = computeBudget(input, month);
+  const owed = moneyOwedGroupId(input);
+  const overspent = planned
+    ? input.categories
+        .filter((c) => isRowCategory(c) && c.groupId !== owed && (view.rows[c.id]?.available ?? 0) < 0)
+        .map((c) => ({ categoryId: c.id, name: c.name, amount: -view.rows[c.id].available }))
+        .sort((a, b) => b.amount - a.amount || cmpText(a.name, b.name))
+    : [];
+
+  return {
+    month,
+    previous,
+    empty,
+    income,
+    spending,
+    net: income - spending,
+    increases,
+    decreases,
+    planned,
+    overspent,
+    biggest: biggestExpenses(input, payees, month),
+    newPayees: newPayeesIn(input, payees, month),
+    leftover: view.readyToAssign,
+    readyToAssignNow: computeBudget(input, currentMonth).readyToAssign,
+  };
+}
+
+/** The month the Plan card offers to review: last month, on days 1–7, not handled, with budget data in or before it. */
+export function reviewCardMonth(today: string, handled: string | null, firstMonth: string | null): string | null {
+  const month = reviewCandidateMonth(today, handled);
+  return month === null || firstMonth === null || firstMonth > month ? null : month;
+}
+
+/** reviewCardMonth before looking at the budget's data: the month the card could offer, or null. */
+export function reviewCandidateMonth(today: string, handled: string | null): string | null {
+  const day = Number(today.slice(8, 10));
+  if (day < 1 || day > 7) return null;
+  const previous = addMonths(monthOf(today), -1);
+  return handled === previous ? null : previous;
 }

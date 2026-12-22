@@ -89,6 +89,9 @@ export type RateEntry = RowBase & {
   cleared: boolean;
 };
 
+/** Synced per-budget key/value setting; the id is budgetSettingId(budgetId, key). */
+export type BudgetSetting = RowBase & { key: string; value: string };
+
 /** Local only, not synced. */
 export type Setting = { key: string; value: string };
 /** Local only. */

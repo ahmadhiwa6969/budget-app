@@ -6,11 +6,13 @@ import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
 import { today } from '../../src/data/serviceUtils';
 import { computeBudget } from '../../src/domain/budget';
+import { budgetSettingId } from '../../src/domain/budgetSettings';
 import type { CurrencyCode } from '../../src/domain/currency';
 import type {
   Account,
   Assignment,
   Budget,
+  BudgetSetting,
   Category,
   CategoryGroup,
   Payee,
@@ -968,5 +970,28 @@ describe('setBalance', () => {
     await expect(svc.setBalance(cash.id, 1, 'nope', D)).rejects.toThrow('Category not found');
     await svc.deleteCategory(byName('Fuel'), byName('Rent'));
     await expect(svc.setBalance(cash.id, 1, byName('Fuel'), D)).rejects.toThrow('Category not found');
+  });
+});
+
+describe('budget settings', () => {
+  test('dismissBill uses a deterministic id per budget and key', async () => {
+    const { repo, svc } = await seeded();
+    await svc.dismissBill('month|IQD|p:pE');
+    await svc.dismissBill('month|IQD|p:pE');
+    const rows = await repo.list<BudgetSetting>('budget_settings');
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row).toMatchObject({ key: 'bill-dismissed:month|IQD|p:pE', value: '1' });
+    expect(row.id).toBe(budgetSettingId(row.budgetId, row.key));
+    await svc.dismissBill('week|USD|n:gym');
+    expect(await repo.list<BudgetSetting>('budget_settings')).toHaveLength(2);
+  });
+
+  test('setBudgetSetting overwrites the value of the same key', async () => {
+    const { repo, svc } = await seeded();
+    await svc.setBudgetSetting('k', 'a');
+    const saved = await svc.setBudgetSetting('k', 'b');
+    expect(saved).toMatchObject({ key: 'k', value: 'b' });
+    expect(await repo.list<BudgetSetting>('budget_settings')).toEqual([saved]);
   });
 });

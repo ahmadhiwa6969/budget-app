@@ -34,6 +34,8 @@ export type FormCommon = {
   /** Repeat / Ends / Remind me (kept when switching tabs). */
   repeat: RepeatDraft;
   setRepeat: (v: RepeatDraft) => void;
+  /** Repeat was preset from a bill suggestion: the form says what saving does. */
+  repeatPreset: boolean;
   /** The row being edited (edit mode). */
   edit?: Transaction;
   onDone: () => void;
@@ -196,6 +198,9 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
     <>
       <ScrollView style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
         <AmountHeader digits={digits} currency={currency} name={common.name} onName={common.setName} />
+        {common.repeatPreset && repeat.rule ? (
+          <Text style={formStyles.caption}>Save to schedule this bill. This transaction becomes the first one.</Text>
+        ) : null}
         {edit?.cleared === 'reconciled' ? (
           <Text style={formStyles.caption}>Reconciled: saving changes a reconciled transaction.</Text>
         ) : null}

@@ -3,6 +3,8 @@ import { defaultLook } from '../../src/domain/categoryLooks';
 import {
   ageOfMoney,
   incomeVsSpending,
+  monthReview,
+  reviewCardMonth,
   moneyPicture,
   netWorthSeries,
   peopleOweYou,
@@ -14,7 +16,7 @@ import {
   type ReportInput,
 } from '../../src/domain/reports';
 import type { Payee } from '../../src/domain/types';
-import { A, aomBase, F, inc, out, sub, times, transfer, tx, withTransferAndRevaluation, acct, cat, grp, base } from '../support/reportFixtures';
+import { asg, rate, A, aomBase, F, inc, out, sub, times, transfer, tx, withTransferAndRevaluation, acct, cat, grp, base } from '../support/reportFixtures';
 
 test('budget lines refactor leaves computeBudget unchanged', () => {
   expect(computeBudget(F, '2026-12').readyToAssign).toBe(681_000);
@@ -235,4 +237,99 @@ test('spendingByPayee: spending lines by payee, refunds net, Money owed and inco
   ]);
   expect(r.noPayee).toBe(430_000);
   expect(spendingByPayee(input, payees, '2026-12', '2026-12', 1).payees).toHaveLength(1);
+});
+
+describe('month review', () => {
+  const pay = (id: string, name: string): Payee => ({ ...base, id, name, defaultCategoryId: null });
+  const payees = [pay('pS', 'Salary Co'), pay('pH', 'Hiwa Market'), pay('pE', 'Earthlink'), pay('pC', 'City Center')];
+  const R: ReportInput = {
+    accounts: [acct('cash', 'cash', 'IQD'), acct('usd', 'wallet', 'USD')],
+    groups: [grp('gS', 'System', 9), grp('gE', 'Everyday', 1), grp('gB', 'Bills', 2), grp('gM', 'Money owed', 3)],
+    categories: [
+      cat('rta', 'gS', 0, { systemKey: 'rta' }),
+      cat('groc', 'gE', 1, { name: 'Groceries' }),
+      cat('fuel', 'gE', 2, { name: 'Fuel' }),
+      cat('travel', 'gE', 3, { name: 'Travel' }),
+      cat('rent', 'gB', 1, { name: 'Rent' }),
+      cat('net', 'gB', 2, { name: 'Internet' }),
+      cat('lent', 'gM', 1, { name: 'Lent to Ali' }),
+    ],
+    transactions: [
+      tx({ account: 'cash', cat: 'rta', date: '2026-10-01', iqd: 1_000_000, payee: 'pS' }),
+      tx({ account: 'cash', cat: 'groc', date: '2026-10-05', iqd: -200_000, payee: 'pH' }),
+      tx({ account: 'cash', cat: 'fuel', date: '2026-10-06', iqd: -50_000 }),
+      tx({ account: 'cash', cat: 'rent', date: '2026-10-01', iqd: -400_000 }),
+      tx({ account: 'cash', cat: 'net', date: '2026-10-08', iqd: -35_000, payee: 'pE' }),
+      tx({ account: 'cash', cat: 'rta', date: '2026-11-01', iqd: 1_000_000, payee: 'pS' }),
+      tx({ id: 'n2', account: 'cash', cat: 'groc', date: '2026-11-05', iqd: -180_000, payee: 'pH' }),
+      tx({ account: 'cash', cat: 'groc', date: '2026-11-20', iqd: -100_000, payee: 'pH' }),
+      tx({ account: 'cash', cat: 'groc', date: '2026-11-22', iqd: 20_000, payee: 'pH' }),
+      tx({ account: 'cash', cat: 'fuel', date: '2026-11-06', iqd: -20_000 }),
+      tx({ id: 'n1', account: 'cash', cat: 'rent', date: '2026-11-01', iqd: -400_000 }),
+      tx({ account: 'cash', cat: 'net', date: '2026-11-08', iqd: -35_000, payee: 'pE' }),
+      tx({ id: 'n6', account: 'usd', cat: 'travel', date: '2026-11-12', amount: -10_000, iqd: -131_000, rateMilli: 1_310_000, payee: 'pC' }),
+      tx({ account: 'cash', cat: 'lent', date: '2026-11-15', iqd: -50_000 }),
+    ],
+    subtransactions: [],
+    assignments: [asg('groc', '2026-11', 200_000), asg('fuel', '2026-11', 50_000), asg('rent', '2026-11', 400_000), asg('net', '2026-11', 35_000)],
+    rates: [rate('USD', 1_310_000)],
+  };
+
+  test('totals, changes, overspent, biggest, new payees, RTA', () => {
+    const r = monthReview(R, payees, '2026-11', '2026-12');
+    expect(r).toMatchObject({ month: '2026-11', previous: '2026-10', empty: false, income: 1_000_000, spending: 846_000, net: 154_000, planned: true, leftover: 630_000, readyToAssignNow: 389_000 });
+    expect(r.increases).toEqual([
+      { categoryId: 'travel', name: 'Travel', thisMonth: 131_000, lastMonth: 0, change: 131_000, pct: null },
+      { categoryId: 'groc', name: 'Groceries', thisMonth: 260_000, lastMonth: 200_000, change: 60_000, pct: 30 },
+    ]);
+    expect(r.decreases).toEqual([{ categoryId: 'fuel', name: 'Fuel', thisMonth: 20_000, lastMonth: 50_000, change: -30_000, pct: -60 }]);
+    expect(r.overspent).toEqual([{ categoryId: 'travel', name: 'Travel', amount: 131_000 }, { categoryId: 'groc', name: 'Groceries', amount: 60_000 }]);
+    expect(r.biggest).toEqual([
+      { transactionId: 'n1', date: '2026-11-01', label: 'Rent', amountIqd: 400_000, amount: 400_000, currency: 'IQD' },
+      { transactionId: 'n2', date: '2026-11-05', label: 'Hiwa Market', amountIqd: 180_000, amount: 180_000, currency: 'IQD' },
+      { transactionId: 'n6', date: '2026-11-12', label: 'City Center', amountIqd: 131_000, amount: 10_000, currency: 'USD' },
+    ]);
+    expect(r.newPayees).toEqual([{ payeeId: 'pC', name: 'City Center', firstDate: '2026-11-12', net: -131_000 }]);
+  });
+
+  test('a month with no assignments is unplanned; changes cap at 3', () => {
+    const r = monthReview(R, payees, '2026-10', '2026-12');
+    expect(r.planned).toBe(false);
+    expect(r.overspent).toEqual([]);
+    expect(r.increases.map((c) => [c.categoryId, c.change, c.pct])).toEqual([['rent', 400_000, null], ['groc', 200_000, null], ['fuel', 50_000, null]]);
+    expect(r.newPayees.map((p) => p.payeeId)).toEqual(['pS', 'pH', 'pE']);
+  });
+
+  test('empty month', () => {
+    expect(monthReview(R, payees, '2026-09', '2026-12')).toMatchObject({ empty: true, income: 0, spending: 0, net: 0, increases: [], biggest: [], newPayees: [] });
+  });
+
+  test('matches spendingReport and computeBudget', () => {
+    const r = monthReview(R, payees, '2026-11', '2026-12');
+    expect(r.spending).toBe(spendingReport(R, '2026-11', '2026-11').total);
+    expect(r.leftover).toBe(computeBudget(R, '2026-11').readyToAssign);
+    expect(r.readyToAssignNow).toBe(computeBudget(R, '2026-12').readyToAssign);
+  });
+
+  test('a split parent is one biggest row labelled Split', () => {
+    const parent = tx({ id: 'sp', account: 'cash', cat: null, date: '2026-11-25', iqd: -500_000, kind: 'split' });
+    const split: ReportInput = {
+      ...R,
+      transactions: [...R.transactions, parent],
+      subtransactions: [sub('sp', 'groc', -300_000), sub('sp', 'fuel', -200_000)],
+    };
+    const r = monthReview(split, payees, '2026-11', '2026-12');
+    expect(r.biggest[0]).toEqual({ transactionId: 'sp', date: '2026-11-25', label: 'Split', amountIqd: 500_000, amount: 500_000, currency: 'IQD' });
+    expect(r.biggest.filter((b) => b.transactionId === 'sp')).toHaveLength(1);
+  });
+
+  test('reviewCardMonth: days 1-7, not handled, data in or before last month', () => {
+    expect(reviewCardMonth('2026-12-03', null, '2026-10')).toBe('2026-11');
+    expect(reviewCardMonth('2026-12-07', null, '2026-10')).toBe('2026-11');
+    expect(reviewCardMonth('2026-12-08', null, '2026-10')).toBeNull();
+    expect(reviewCardMonth('2026-12-03', '2026-11', '2026-10')).toBeNull();
+    expect(reviewCardMonth('2026-12-03', null, '2026-12')).toBeNull();
+    expect(reviewCardMonth('2026-12-03', null, null)).toBeNull();
+    expect(reviewCardMonth('2027-01-01', '2026-11', '2026-10')).toBe('2026-12');
+  });
 });

@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { autoAssign, type AutoAssignStrategy } from '../../domain/autoAssign';
@@ -12,17 +12,20 @@ import { totalNeeded } from '../../domain/targets';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Chip, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useBudget, useServices } from '../data';
+import { useBudget, useBudgetWithRows, useServices } from '../data';
 import { RTA_TIP } from '../onboarding';
 import { AssignSheet } from './AssignSheet';
 import { AUTO_CHOICES, AutoAssignSheet } from './AutoAssignSheet';
+import { BillSuggestions } from './BillSuggestions';
 import { CategoryRow, type PlanRow } from './CategoryRow';
 import { ComingUp } from './ComingUp';
 import { MoveMoneySheet } from './MoveMoneySheet';
+import { useShowCurrentMonth } from './planMonth';
 import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
 import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
+import { ReviewCard } from '../review/ReviewCard';
 import { useRows } from '../shared/useRows';
 
 type Filter = 'all' | 'under' | 'over';
@@ -47,6 +50,7 @@ export function PlanScreen() {
   const router = useRouter();
   const services = useServices();
   const [month, setMonth] = useState(() => today().slice(0, 7));
+  useShowCurrentMonth(useCallback(() => setMonth(today().slice(0, 7)), []));
   const [filter, setFilter] = useState<Filter>('all');
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
@@ -54,7 +58,7 @@ export function PlanScreen() {
   const [explain, setExplain] = useState(false);
   const { folded, toggle } = useFoldedGroups();
 
-  const view = useBudget(month);
+  const { view, transactions } = useBudgetWithRows(month);
   const prev = useBudget(prevMonth(month));
   const groups = useRows<CategoryGroup>('category_groups');
   const categories = useRows<Category>('categories');
@@ -175,6 +179,7 @@ export function PlanScreen() {
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View>
+            <ReviewCard />
             {view && view.needsCategory !== 0 ? (
               <Pressable
                 accessibilityRole="button"
@@ -198,6 +203,7 @@ export function PlanScreen() {
               <Tip {...RTA_TIP} />
             </View>
             <ComingUp folded={folded.has('coming-up')} onToggle={() => toggle('coming-up')} />
+            <BillSuggestions transactions={transactions} />
             <View style={styles.chips}>
               <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
               <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />

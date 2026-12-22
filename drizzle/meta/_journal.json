@@ -15,6 +15,13 @@
       "when": 1797231161476,
       "tag": "0001_scheduled",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797832905786,
+      "tag": "0002_budget_settings",
+      "breakpoints": true
     }
   ]
 }

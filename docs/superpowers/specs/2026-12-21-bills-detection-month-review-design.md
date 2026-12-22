@@ -117,7 +117,10 @@ Detection (`src/domain/bills.ts`)
 3. **Excluded series**:
    - Payees that already have a **live schedule** (`deleted = false` and `nextDate ≠ null`) are
      skipped entirely. A finished schedule does not block.
-   - For name keys, a live schedule with no payee whose normalised `name` equals the key blocks it.
+   - For name keys, a live schedule with no payee whose normalised `name` equals the key blocks it,
+     and so does a live schedule for a payee whose normalised name equals the key (the same bill
+     recorded by memo). In reverse, a live schedule with no payee also blocks every payee whose
+     normalised name equals its normalised `name`. A payee schedule's own `name` blocks nothing.
    - For category keys, a live schedule with no payee, no name and that `categoryId` blocks it.
 4. **Amount clusters**: inside one group, take the newest unused row as the anchor. Its cluster is
    every unused row whose amount is within ±10% of the anchor's
@@ -211,15 +214,23 @@ Month review (`monthReview` in `src/domain/reports.ts`, `src/features/review/`)
     (transfers excluded). It works for imported history because it reads transaction dates, not
     when the payee row was created. Up to 5 are listed, then `and {n} more`.
 25. **Ready to Assign**: `leftover = computeBudget(input, month).readyToAssign`, shown as
-    `Left unassigned at the end of {Month}: IQD …`. `now = computeBudget(input, currentMonth)
-    .readyToAssign`. When `now > 0`: `Ready to Assign now: IQD …` and an **Assign it** button that
-    goes to Plan (`/(tabs)/plan`, current month). Otherwise: `Everything is assigned now.`
+    `Left unassigned at the end of {Month}: IQD …`, or for the current month
+    `Unassigned so far in {Month}: IQD …`. `now = computeBudget(input, currentMonth)
+    .readyToAssign`.
+    - `now > 0`: `Ready to Assign now: IQD …` and an **Assign it** button that closes the review and
+      returns to the existing Plan tab at the current month (`showCurrentMonthOnPlan()`, then
+      `router.dismissTo('/(tabs)/plan')`; `push` and `navigate` stack a second Plan).
+    - `now = 0`: `Everything is assigned now.`
+    - `now < 0`: `Ready to Assign is short by IQD ….` (the positive amount), with no button. Overspending
+      alone can cause it, so the text does not blame assigning.
 26. **Empty month**: with no budget line in the month, the screen shows
     `Nothing was recorded in {Month}.` under the picker and no sections.
 27. **Route** `app/review.tsx` (`/review`, in `DataGate`), param `month` (`YYYY-MM`, default: the
     previous month). The title is `Your {Month}` (e.g. `Your November 2026`), with the existing
     `MonthSwitcher` as the picker, limited to `firstBudgetMonth … currentMonth`; arrows past the
-    limits do nothing (a `month` param outside the range is still shown as given). The current month adds the note `So far this month.`
+    limits do nothing. A malformed `month`, or one after the current month, is ignored (the default
+    shows); one before the first month is shown as given. The current month adds the note
+    `So far this month.`
 28. **Plan card**: `reviewCardMonth(today, handled, firstMonth)` returns the previous month when
     today's day is 1–7, the previous month is not `handled`, and the budget has data in or before
     it (`firstBudgetMonth ≤ previous`). Otherwise it returns null. The card sits at the top of the

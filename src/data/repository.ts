@@ -9,7 +9,8 @@ export type TableName =
   | 'subtransactions'
   | 'assignments'
   | 'transfer_shortcuts'
-  | 'rates';
+  | 'rates'
+  | 'budget_settings';
 
 type SyncMeta = 'updatedAt' | 'deleted' | 'budgetId';
 
@@ -60,6 +61,7 @@ export const ALL_TABLES: TableName[] = [
   'assignments',
   'transfer_shortcuts',
   'rates',
+  'budget_settings',
 ];
 
 /** ISO ms → epoch ms (0 for a missing or malformed value). */

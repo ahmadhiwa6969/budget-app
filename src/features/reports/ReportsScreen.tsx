@@ -1,9 +1,10 @@
+import { type Href, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { PERIODS } from '../../domain/reports';
 import type { Payee, ScheduledTransaction } from '../../domain/types';
-import { Chip } from '../../ui/components';
+import { Chip, ListRow } from '../../ui/components';
 import { useRows } from '../shared/useRows';
 import { theme } from '../../ui/theme';
 import { AgeOfMoneyCard } from './AgeOfMoneyCard';
@@ -18,6 +19,7 @@ import { useReportInput } from './useReportInput';
 import { useReportPeriod } from './useReportPeriod';
 
 export function ReportsScreen() {
+  const router = useRouter();
   const input = useReportInput();
   const { period, setPeriod } = useReportPeriod();
   const { horizon, setHorizon } = useForecastHorizon();
@@ -36,6 +38,15 @@ export function ReportsScreen() {
           {PERIODS.map((p) => (
             <Chip key={p.key} label={p.label} selected={p.key === period} onPress={() => setPeriod(p.key)} />
           ))}
+        </View>
+        <View style={styles.entry}>
+          <ListRow
+            title="Monthly review"
+            subtitle="How a month went"
+            accessibilityLabel="Monthly review"
+            right={<Text style={styles.chevron}>›</Text>}
+            onPress={() => router.push('/review' as Href)}
+          />
         </View>
         {input ? (
           <>
@@ -59,4 +70,6 @@ const styles = StyleSheet.create({
   column: { width: '100%', maxWidth: 720, gap: theme.space(3) },
   heading: { fontFamily: theme.font.bold, fontSize: 28, color: theme.color.ink },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space(2) },
+  entry: { borderRadius: theme.radius.md, borderWidth: 1, borderColor: theme.color.line, overflow: 'hidden' },
+  chevron: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.muted },
 });

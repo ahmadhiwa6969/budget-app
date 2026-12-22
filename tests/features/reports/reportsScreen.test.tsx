@@ -14,6 +14,12 @@ import { testDeviceDb } from '../../support/sessionFakes';
 
 jest.mock('../../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockPush }),
+}));
+
 type Out = { services?: Services; repo?: Repository; setShow?: (v: boolean) => void };
 function Probe({ out }: { out: Out }) {
   return useDataReady() ? <Inner out={out} /> : null;
@@ -86,6 +92,13 @@ describe('reports screen', () => {
 });
 
 describe('reports cards', () => {
+  test('Monthly review opens /review', async () => {
+    await mount();
+    expect(screen.getByText('How a month went')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Monthly review' }));
+    expect(mockPush).toHaveBeenCalledWith('/review');
+  });
+
   test('net worth card shows wallets + people owe you − you owe and opens the sheet', async () => {
     await mount();
     expect(await screen.findByTestId('net-worth')).toHaveTextContent('IQD 650,000');

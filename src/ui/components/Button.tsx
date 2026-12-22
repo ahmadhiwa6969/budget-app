@@ -15,18 +15,21 @@ export function Button({
   variant = 'primary',
   onPress,
   label,
+  accessibilityLabel = label,
   disabled,
 }: {
   variant?: ButtonVariant;
   onPress: () => void;
   label: string;
+  /** Accessible name when the visible label needs context (default: `label`). */
+  accessibilityLabel?: string;
   disabled?: boolean;
 }) {
   const v = VARIANTS[variant];
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}

@@ -3,6 +3,7 @@ import { type Href, useRouter } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
+import type { BillFreq } from '../../domain/bills';
 import type { Transaction } from '../../domain/types';
 import { Button, Chip, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
@@ -18,9 +19,20 @@ import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuick
 
 /**
  * The add screen: Expense / Income / Transfer, or edit mode for `id` (from the register).
- * Adjustment and revaluation rows open read-only.
+ * Adjustment and revaluation rows open read-only. `repeat` (from a bill suggestion) presets Repeat
+ * when editing a plain row that has no schedule yet.
  */
-export function QuickAdd({ mode, accountId, id }: { mode?: Mode; accountId?: string; id?: string }) {
+export function QuickAdd({
+  mode,
+  accountId,
+  id,
+  repeat,
+}: {
+  mode?: Mode;
+  accountId?: string;
+  id?: string;
+  repeat?: BillFreq;
+}) {
   const router = useRouter();
   const data = useQuickAddData();
   // Set when a delete starts: the row then vanishes from `data` while the screen closes.
@@ -33,7 +45,17 @@ export function QuickAdd({ mode, accountId, id }: { mode?: Mode; accountId?: str
   const edit = id ? data.transactions.find((t) => t.id === id) : undefined;
   if (id && !edit) return <Message title="Transaction" body="This transaction no longer exists." onClose={leave} />;
   if (edit && (edit.kind === 'adjustment' || edit.kind === 'revaluation')) return <ReadOnly tx={edit} data={data} onClose={leave} />;
-  return <Editor data={data} initialMode={mode ?? 'expense'} accountId={accountId} edit={edit} deleting={deleting} onDone={leave} />;
+  return (
+    <Editor
+      data={data}
+      initialMode={mode ?? 'expense'}
+      accountId={accountId}
+      edit={edit}
+      presetFreq={edit?.kind === 'normal' && edit.scheduleId === null ? repeat : undefined}
+      deleting={deleting}
+      onDone={leave}
+    />
+  );
 }
 
 function Editor({
@@ -41,6 +63,7 @@ function Editor({
   initialMode,
   accountId,
   edit,
+  presetFreq,
   deleting,
   onDone,
 }: {
@@ -48,6 +71,8 @@ function Editor({
   initialMode: Mode;
   accountId?: string;
   edit?: Transaction;
+  /** Repeat starts on this rhythm (a bill suggestion's Schedule it). */
+  presetFreq?: BillFreq;
   deleting: React.MutableRefObject<boolean>;
   onDone: () => void;
 }) {
@@ -63,7 +88,9 @@ function Editor({
   const [date, setDate] = useState(edit?.date ?? today());
   const [time] = useState(() => (edit ? edit.time : nowTime()));
   const [defaultAccount] = useState(() => defaultAccountId(data.accounts, data.transactions, accountId));
-  const [repeat, setRepeat] = useState<RepeatDraft>(NO_REPEAT);
+  const [repeat, setRepeat] = useState<RepeatDraft>(() =>
+    presetFreq ? { ...NO_REPEAT, rule: { freq: presetFreq, every: 1 } } : NO_REPEAT,
+  );
   const common: FormCommon = {
     data,
     digits,
@@ -76,6 +103,7 @@ function Editor({
     defaultAccountId: defaultAccount,
     repeat,
     setRepeat,
+    repeatPreset: presetFreq !== undefined,
     edit,
     onDone,
   };

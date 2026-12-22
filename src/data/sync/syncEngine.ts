@@ -52,6 +52,7 @@ export const SYNC_ORDER: TableName[] = [
   'assignments',
   'transfer_shortcuts',
   'rates',
+  'budget_settings',
 ];
 
 // ---------------------------------------------------------------- Supabase remote
