@@ -113,7 +113,8 @@ const styles = StyleSheet.create({
   },
   row: { paddingHorizontal: theme.space(3.5), paddingVertical: theme.space(2.5) },
   rowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.color.line },
-  title: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink },
+  // Left, so an Arabic name stays above its line on the web too (its text direction is automatic there).
+  title: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink, textAlign: 'left' },
   line: {
     fontFamily: theme.font.regular,
     fontSize: 13,

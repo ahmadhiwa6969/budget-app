@@ -24,6 +24,7 @@ import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
 import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
+import { ReviewCard } from '../review/ReviewCard';
 import { useRows } from '../shared/useRows';
 
 type Filter = 'all' | 'under' | 'over';
@@ -176,6 +177,7 @@ export function PlanScreen() {
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View>
+            <ReviewCard />
             {view && view.needsCategory !== 0 ? (
               <Pressable
                 accessibilityRole="button"
