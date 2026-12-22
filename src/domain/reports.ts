@@ -586,9 +586,14 @@ export function monthReview(input: ReportInput, payees: Payee[], month: string, 
 
 /** The month the Plan card offers to review: last month, on days 1–7, not handled, with budget data in or before it. */
 export function reviewCardMonth(today: string, handled: string | null, firstMonth: string | null): string | null {
+  const month = reviewCandidateMonth(today, handled);
+  return month === null || firstMonth === null || firstMonth > month ? null : month;
+}
+
+/** reviewCardMonth before looking at the budget's data: the month the card could offer, or null. */
+export function reviewCandidateMonth(today: string, handled: string | null): string | null {
   const day = Number(today.slice(8, 10));
   if (day < 1 || day > 7) return null;
   const previous = addMonths(monthOf(today), -1);
-  if (handled === previous || firstMonth === null || firstMonth > previous) return null;
-  return previous;
+  return handled === previous ? null : previous;
 }

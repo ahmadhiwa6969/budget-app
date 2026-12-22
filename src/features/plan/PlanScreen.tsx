@@ -12,7 +12,7 @@ import { totalNeeded } from '../../domain/targets';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Chip, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useBudget, useServices } from '../data';
+import { useBudget, useBudgetWithRows, useServices } from '../data';
 import { RTA_TIP } from '../onboarding';
 import { AssignSheet } from './AssignSheet';
 import { AUTO_CHOICES, AutoAssignSheet } from './AutoAssignSheet';
@@ -58,7 +58,7 @@ export function PlanScreen() {
   const [explain, setExplain] = useState(false);
   const { folded, toggle } = useFoldedGroups();
 
-  const view = useBudget(month);
+  const { view, transactions } = useBudgetWithRows(month);
   const prev = useBudget(prevMonth(month));
   const groups = useRows<CategoryGroup>('category_groups');
   const categories = useRows<Category>('categories');
@@ -203,7 +203,7 @@ export function PlanScreen() {
               <Tip {...RTA_TIP} />
             </View>
             <ComingUp folded={folded.has('coming-up')} onToggle={() => toggle('coming-up')} />
-            <BillSuggestions />
+            <BillSuggestions transactions={transactions} />
             <View style={styles.chips}>
               <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
               <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />

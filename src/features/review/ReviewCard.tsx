@@ -1,15 +1,29 @@
 import { type Href, useRouter } from 'expo-router';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { today } from '../../data/serviceUtils';
 import { monthLabel } from '../../domain/forecast';
+import { firstBudgetMonth, reviewCandidateMonth, reviewCardMonth } from '../../domain/reports';
 import { Button } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useReviewCard } from './useReviewCard';
+import { useReportInput } from '../reports/useReportInput';
+import { useHandledReview, useMarkReviewHandled } from './useReviewCard';
 
 /** Plan's offer to review last month: days 1–7, until that review is opened or dismissed. */
 export function ReviewCard() {
+  const handled = useHandledReview();
+  // The budget's rows are read only while the card could show.
+  if (handled === undefined || reviewCandidateMonth(today(), handled) === null) return null;
+  return <ReviewOffer handled={handled} />;
+}
+
+/** The card itself, once the budget is known to have data to review. */
+function ReviewOffer({ handled }: { handled: string | null }) {
   const router = useRouter();
-  const { month, dismiss } = useReviewCard();
+  const markHandled = useMarkReviewHandled();
+  const input = useReportInput();
+  const firstMonth = useMemo(() => (input ? firstBudgetMonth(input) : null), [input]);
+  const month = reviewCardMonth(today(), handled, firstMonth);
   if (month === null) return null;
   const name = monthLabel(month);
 
@@ -20,7 +34,7 @@ export function ReviewCard() {
           <Text style={styles.title}>{`Your ${name}`}</Text>
           <Text style={styles.body}>{`See how ${name} went.`}</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Dismiss the ${name} review`} style={styles.close} onPress={dismiss}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Dismiss the ${name} review`} style={styles.close} onPress={() => markHandled(month)}>
           <Text style={styles.closeText}>✕</Text>
         </Pressable>
       </View>

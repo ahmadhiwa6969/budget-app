@@ -1,8 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { today } from '../../data/serviceUtils';
-import { firstBudgetMonth, reviewCardMonth } from '../../domain/reports';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTipStore } from '../../ui/components';
-import { useReportInput } from '../reports/useReportInput';
 
 /** Device key holding the last month whose review was opened or dismissed. */
 export const REVIEW_CARD_KEY = 'review.card';
@@ -22,11 +19,9 @@ export function useMarkReviewHandled(): (month: string) => void {
   );
 }
 
-/** The month Plan's review card offers (null: no card). */
-export function useReviewCard(): { month: string | null; dismiss: () => void; markHandled: (month: string) => void } {
+/** The last month whose review was handled on this device (null: none); undefined until the store answers. */
+export function useHandledReview(): string | null | undefined {
   const store = useTipStore();
-  const input = useReportInput();
-  const markHandled = useMarkReviewHandled();
   // undefined until the store answers, so a handled card never flashes.
   const [handled, setHandled] = useState<string | null | undefined>(undefined);
   // A month handled before the store answers wins over the stored value.
@@ -48,11 +43,5 @@ export function useReviewCard(): { month: string | null; dismiss: () => void; ma
     };
   }, [store]);
 
-  const firstMonth = useMemo(() => (input ? firstBudgetMonth(input) : null), [input]);
-  const month = handled === undefined ? null : reviewCardMonth(today(), handled, firstMonth);
-  const dismiss = useCallback(() => {
-    if (month !== null) markHandled(month);
-  }, [month, markHandled]);
-
-  return { month, dismiss, markHandled };
+  return handled;
 }

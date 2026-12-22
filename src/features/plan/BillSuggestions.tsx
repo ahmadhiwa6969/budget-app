@@ -35,12 +35,11 @@ export function billLine(s: BillSuggestion, now: string = today()): string {
   return `${amount} · ${ruleLabel(s.rule)} · next ${dateLabel(s.nextDate, now)}`;
 }
 
-/** Plan's "Looks like a regular bill": repeating spending with no schedule yet. Hidden when there is none. */
-export function BillSuggestions() {
+/** Plan's "Looks like a regular bill": repeating spending with no schedule yet. Hidden when there is none. `transactions` are Plan's (null: loading). */
+export function BillSuggestions({ transactions }: { transactions: Transaction[] | null }) {
   const accounts = useRows<Account>('accounts');
   const categories = useRows<Category>('categories');
   const payees = useRows<Payee>('payees');
-  const transactions = useRows<Transaction>('transactions');
   const schedules = useRows<ScheduledTransaction>('scheduled_transactions');
   const rates = useRows<RateEntry>('rates');
   const settings = useRows<BudgetSetting>('budget_settings');

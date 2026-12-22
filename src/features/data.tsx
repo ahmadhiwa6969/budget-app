@@ -412,8 +412,16 @@ export const BUDGET_TABLES: TableName[] = [
  * (app/(tabs)/_layout.tsx exports one); its retry remounts the screen, which loads again.
  */
 export function useBudget(month: string): MonthView | null {
+  return useBudgetWithRows(month).view;
+}
+
+/**
+ * useBudget plus the transactions it was computed from, so a screen can use them without reading the
+ * table again. They cover every month, so they stay while another month's view loads; null until first loaded.
+ */
+export function useBudgetWithRows(month: string): { view: MonthView | null; transactions: Transaction[] | null } {
   const repo = useRepo();
-  const [view, setView] = useState<MonthView | null>(null);
+  const [loaded, setLoaded] = useState<{ repo: Repository; view: MonthView; transactions: Transaction[] } | null>(null);
   const [error, setError] = useState<Error | null>(null);
   if (error) throw error;
 
@@ -431,7 +439,11 @@ export function useBudget(month: string): MonthView | null {
         repo.list<Assignment>('assignments'),
       ]);
       if (alive && mine === seq)
-        setView(computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month));
+        setLoaded({
+          repo,
+          view: computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month),
+          transactions,
+        });
     };
     const run = () =>
       load().catch((e) => {
@@ -452,5 +464,8 @@ export function useBudget(month: string): MonthView | null {
     };
   }, [repo, month]);
 
-  return view?.month === month ? view : null;
+  return {
+    view: loaded?.view.month === month ? loaded.view : null,
+    transactions: loaded?.repo === repo ? loaded.transactions : null,
+  };
 }

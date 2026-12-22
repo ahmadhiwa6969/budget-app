@@ -256,4 +256,42 @@ describe('review card', () => {
     await show([<PlanScreen key="plan" />, <ReviewScreen key="review" month="2026-11" />]);
     await waitFor(() => expect(screen.queryByTestId('review-card')).toBeNull());
   });
+
+  /** Transaction-table reads while Plan mounts, and after one write to that table. */
+  async function planReads(before?: (s: Seeded) => Promise<unknown>) {
+    const seeded = await mount(null, before);
+    const list = jest.spyOn(seeded.repo, 'list');
+    const reads = () => list.mock.calls.filter(([table]) => table === 'transactions').length;
+    const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
+    await seeded.show(<PlanScreen />);
+    await settle();
+    const onMount = reads();
+    list.mockClear();
+    await act(async () => {
+      await seeded.services.addTransaction({ accountId: seeded.cashId, date: '2026-12-02', amount: -1_000, categoryId: seeded.ids.Rent });
+    });
+    await settle();
+    const afterWrite = reads();
+    list.mockRestore();
+    return { onMount, afterWrite };
+  }
+
+  // Plan's own two months each read the table once; bill suggestions share those rows.
+  test('reads no report data after day 7', async () => {
+    setDate(2026, 12, 8);
+    expect(await planReads()).toEqual({ onMount: 2, afterWrite: 2 });
+    expect(screen.queryByTestId('review-card')).toBeNull();
+  });
+
+  test('reads no report data once last month is handled', async () => {
+    setDate(2026, 12, 3);
+    expect(await planReads(({ tips }) => tips.set(REVIEW_CARD_KEY, '2026-11'))).toEqual({ onMount: 2, afterWrite: 2 });
+    expect(screen.queryByTestId('review-card')).toBeNull();
+  });
+
+  test('reads report data once while the card can show', async () => {
+    setDate(2026, 12, 3);
+    expect(await planReads()).toEqual({ onMount: 3, afterWrite: 3 });
+    expect(screen.getByTestId('review-card')).toBeTruthy();
+  });
 });
