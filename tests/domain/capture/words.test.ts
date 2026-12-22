@@ -61,6 +61,9 @@ test('guessMessage: where a name ends', () => {
   expect(guessedName('تم دفع 5,000 د.ع إلى متجر علي في أربيل')).toBe('متجر علي');
   expect(guessedName('٥,٠٠٠ دینار درا بۆ هیوا')).toBe('هیوا');
   expect(guessedName('Paid IQD 5,000')).toBeNull();
+  expect(guessedName('دفع 5,000 د.ع إلى «كافيه علي» في أربيل')).toBe('كافيه علي');
+  expect(guessedName('Paid IQD 5,000 at « Hiwa » now')).toBe('Hiwa');
+  expect(guessedName('Paid IQD 5,000 at Ali» Sara')).toBe('Ali');
 });
 
 test('hasStopWord: other forms and spellings of the Arabic and Kurdish words', () => {

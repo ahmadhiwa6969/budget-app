@@ -253,7 +253,7 @@ describe('amounts that no reading can express', () => {
 
 test('long repetitive texts are read quickly', () => {
   const start = Date.now();
-  for (const part of ['5,000 IQD ', '• ', '•• Dec ', 'الف ', 'a•b•', '•-', ' ', 'و ', '$5 x ', '•am ', '« ', 'كانون '])
+  for (const part of ['5,000 IQD ', '• ', '•• Dec ', 'الف ', 'a•b•', '•-', ' ', 'و ', '$5 x ', '•am ', '« ', '«', 'كانون ', 'Tue ', 'Tue ••/•• ', 'یەک شەممە '])
     captureTokens(`${part.repeat(1_000).slice(0, 980)} 5,000 IQD`);
   expect(Date.now() - start).toBeLessThan(2_000);
 });
@@ -324,7 +324,9 @@ describe('tokens and names', () => {
   test('nameText keeps the writing, nameKey does not', () => {
     const text = 'Paid IQD 5,000 at «CARREFOUR  Ebl ••».';
     const tokens = captureTokens(text);
-    expect(nameText(text, tokens, { from: 3, to: 5 })).toBe('CARREFOUR  Ebl ••');
+    expect(nameText(text, tokens, { from: 4, to: 6 })).toBe('CARREFOUR  Ebl ••');
+    // Picked together with its guillemets.
+    expect(nameText(text, tokens, { from: 3, to: 7 })).toBe('CARREFOUR  Ebl ••');
     expect(nameKey('CARREFOUR  Ebl ••')).toBe('carrefour ebl ••');
     expect(nameKey('«Hiwa Market».')).toBe('hiwa market');
     expect(nameKey('مقهى أحمد')).toBe(nameKey('مقهي احمد'));
@@ -376,6 +378,13 @@ describe('shapes', () => {
     ['تحويل إليّ\nعلي 5,000 د.ع', 'تحويل إلى\nعلي 5,000 د.ع'],
     ['Ali » Sara 5,000 IQD', 'Ali « Sara 5,000 IQD'],
     ['Ali › Sara 5,000 IQD', 'Ali ‹ Sara 5,000 IQD'],
+    ['Ali» Sara 5,000 IQD', 'Ali« Sara 5,000 IQD'],
+    ['Ali› Sara 5,000 IQD', 'Ali‹ Sara 5,000 IQD'],
+    ['Ali »Sara 5,000 IQD', 'Ali «Sara 5,000 IQD'],
+    ['Ali»Sara 5,000 IQD', 'Ali«Sara 5,000 IQD'],
+    ['»5,000 IQD', '«5,000 IQD'],
+    ['5,000 IQD»', '5,000 IQD«'],
+    ['Card ••••», 5,000 IQD', 'Card ••••«, 5,000 IQD'],
     ['دَفعت 5,000 د.ع', 'دُفعت 5,000 د.ع'],
     ['••to•• 5,000 IQD', '••from•• 5,000 IQD'],
     ['••-to-•• 5,000 IQD', '••-at-•• 5,000 IQD'],
@@ -388,9 +397,33 @@ describe('shapes', () => {
     expect(shape(a)).not.toBe(shape(b));
   });
 
-  test('quotes on a word are not in the shape', () => {
-    expect(shape('Paid 5,000 IQD at «Hiwa Market»')).toBe('paid {IQD} at hiwa market');
-    expect(shape('«5,000 IQD»')).toBe('{IQD}');
+  test('every arrow is a token of its own', () => {
+    expect(shape('Ali»Sara «5,000 IQD»')).toBe('ali » sara « {IQD} »');
+    expect(shape('Paid “5,000 IQD” at "Hiwa"')).toBe('paid {IQD} at hiwa');
+  });
+
+  test('a name in guillemets is found, replaced and known', () => {
+    for (const [text, expected, name] of [
+      ['دفع 5,000 د.ع إلى «كافيه».', 'دفع {IQD} إلى « {name} »', 'كافيه'],
+      ['Paid 5,000 IQD at « Hiwa Market »', 'paid {IQD} at « {name} »', 'Hiwa Market'],
+      ['٥,٠٠٠ دینار درا بۆ ‹هیوا›', '{IQD} درا بۆ ‹ {name} ›', 'هیوا'],
+    ]) {
+      const tokens = captureTokens(text);
+      const first = tokens.findIndex((t) => /[«‹]/.test(t.norm));
+      const inside = { from: first + 1, to: tokens.length - 2 };
+      const around = { from: first, to: tokens.length - 1 };
+      for (const range of [inside, around]) {
+        expect(shapeOf(tokens, range)).toBe(expected);
+        expect(nameText(text, tokens, range)).toBe(name);
+      }
+      expect(matchShape(expected, tokens)).toEqual({ name: inside });
+    }
+    for (const quoted of ['«كافيه»', '« كافيه »', '‹كافيه›', '«كافيه».']) expect(nameKey(quoted)).toBe(nameKey('كافيه'));
+  });
+
+  test('an arrow cannot hide in a name', () => {
+    for (const text of ['at Ali » Sara 5,000 IQD', 'at Ali« Sara 5,000 IQD', 'at » Ali 5,000 IQD'])
+      expect(matchShape('at {name} {IQD}', captureTokens(text))).toBeNull();
   });
 
   const ENGLISH = [
@@ -416,6 +449,32 @@ describe('shapes', () => {
   ])('a date has the same shape in every month: %s', (date, expected) => {
     for (const month of [...ENGLISH, ...ARABIC, ...KURDISH, 'DECEMBER'])
       expect([month, shape(`${date.replace('MONTH', month)}, 5,000 IQD`)]).toEqual([month, expected]);
+  });
+
+  const WEEKDAYS = [
+    'Mon', 'Tue', 'Tues', 'Wed', 'Thu', 'Thur', 'Thurs', 'Fri', 'Sat', 'Sun', 'Monday', 'TUESDAY', 'Wednesday', 'Thursday', 'Friday',
+    'Saturday', 'Sunday',
+    'الأحد', 'الاثنين', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت',
+    'شەممە', 'یەکشەممە', 'یەک شەممە', 'یەک\u200Cشەممە', 'دووشەممە', 'سێشەممە', 'سێ شەممە', 'چوارشەممە', 'پێنجشەممە', 'هەینی', 'جومعە', 'شەمە', 'دووشەمە',
+    'شەمبی', 'ئێکشەمبی', 'دووشەمبی', 'سێشەمبی', 'چارشەمبی', 'پێنجشەمبی', 'ئەینی',
+  ];
+  test.each([
+    'DAY •• Dec', 'DAY, •• Dec ••••', '•• Dec, DAY', '•• Dec •••• DAY', '•• Dec •••• (DAY)', 'DAY Dec ••, ••••', 'Dec •• DAY', 'DAY-••-Dec-••••',
+    'DAY ••/••/••••', '••/••/•••• DAY ••:••', 'DAY ••••-••-••', '••.••.•••• DAY', 'DAY ••:•• PM', '••:•• PM, DAY', 'DAY ••nd December',
+    'DAY •• كانون الأول ••••', '•• كانون الأول •••• DAY', 'DAY ••ی کانوونی یەکەم',
+  ])('a weekday beside a date is not in the shape: %s', (date) => {
+    const without = shape(`5,000 IQD on ${date.replace(/DAY[-,]?/, ' ')} at Hiwa`);
+    for (const day of WEEKDAYS) expect([day, shape(`5,000 IQD on ${date.replace('DAY', day)} at Hiwa`)]).toEqual([day, without]);
+  });
+
+  test('a weekday that is not beside a date stays', () => {
+    expect(shape('5,000 IQD at Friday Market')).toBe('{IQD} at friday market');
+    expect(shape('5,000 IQD at Black Friday, card ••••')).toBe('{IQD} at black friday card #');
+    expect(shape('5,000 IQD at TGI Friday •••• now')).toBe('{IQD} at tgi friday # now');
+    expect(shape('Friday 5,000 IQD')).toBe('friday {IQD}');
+    expect(shape('5,000 د.ع إلى سوق الجمعة')).toBe('{IQD} إلى سوق الجمعة');
+    expect(shape('٥,٠٠٠ دینار بۆ بازاڕی هەینی')).toBe('{IQD} بۆ بازاڕی هەینی');
+    expect(shape('Sunny •• Dec, 5,000 IQD')).toBe('sunny # # {IQD}');
   });
 
   test('day endings and times', () => {

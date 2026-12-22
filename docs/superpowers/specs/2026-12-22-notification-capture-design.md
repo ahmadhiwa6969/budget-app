@@ -194,11 +194,14 @@ Reading a message
     numbers as `#`, line breaks as `⏎`, and the shop's name as `{name}`. Words are in lower
     case with ASCII digits and without zero-width joiners. Arabic letter forms and vowel marks stay, because
     `إليّ` (to me) and `إلى` (to) are opposites; the 4b search rules are used only for the word lists and for
-    comparing names. Signs, symbols, emoji and a freestanding `»` or `«` stay, and so do brackets right around an amount (`({IQD})`), because they can mean minus. Brackets
-    around only the currency (`Amount (IQD): 5000`) do not count. So that a wording is taught once and not
+    comparing names. Signs, symbols and emoji stay, and so do brackets right around an amount (`({IQD})`), because they can mean minus. Brackets
+    around only the currency (`Amount (IQD): 5000`) do not count. Each `»`, `«`, `›` and `‹` is a word of its
+    own, attached or not, because it can be an arrow (`Ali» Sara`); it is never part of a name, so a name
+    in guillemets gives `« {name} »`. So that a wording is taught once and not
     every month: a month name beside a masked number becomes `#` (a name of two words, such as `كانون الأول`,
-    becomes one `#`), AM or PM after a masked number is dropped (also ص، م، صباحًا، مساءً، پ.ن، د.ن), and a
-    reference that mixes letters and two or more groups of digits becomes `#`. In such a reference, words of
+    becomes one `#`), AM or PM after a masked number is dropped (also ص، م، صباحًا، مساءً، پ.ن، د.ن); a weekday name
+    beside a date or time is dropped (`Tue 22 Dec`, full and short, in English, Arabic and Kurdish) but stays
+    elsewhere, because it can be part of a shop's name; and a reference that mixes letters and two or more groups of digits becomes `#`. In such a reference, words of
     more than three letters, short words such as "to" or "CR", and all Arabic and Kurdish letters stay,
     because they can show the direction. A rule matches only if every other word
     is the same.

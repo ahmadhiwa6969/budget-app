@@ -1,5 +1,5 @@
 import { normaliseText } from '../search';
-import { captureTokens } from './text';
+import { captureTokens, isArrow } from './text';
 import type { CaptureAction, CaptureToken, Guess, NameRange } from './types';
 
 // These word lists are assumptions: nobody has checked them against a real message from any payment app. They only
@@ -83,13 +83,15 @@ function guessAction(tokens: CaptureToken[]): CaptureAction | null {
 function guessName(tokens: CaptureToken[]): NameRange | null {
   for (let i = 0; i < tokens.length; i++) {
     if (!BEFORE_NAME.has(wordOf(tokens[i])) || tokens[i].endsClause) continue;
-    let to = i;
-    while (to - i < MAX_GUESSED_NAME && (to === i || !tokens[to].endsClause)) {
+    // `at «Hiwa»`: the name stands between the guillemets.
+    const from = isArrow(tokens[i + 1]) ? i + 2 : i + 1;
+    let to = from - 1;
+    while (to - from + 1 < MAX_GUESSED_NAME && (to < from || !tokens[to].endsClause)) {
       const next = tokens[to + 1];
       if (next?.kind !== 'word' || !HAS_LETTER.test(next.norm) || AFTER_NAME.has(wordOf(next))) break;
       to++;
     }
-    if (to > i) return { from: i + 1, to };
+    if (to >= from) return { from, to };
   }
   return null;
 }

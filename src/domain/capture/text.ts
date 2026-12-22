@@ -12,7 +12,9 @@ const MASK = '•';
 const INVISIBLE = '\\u00AD\\u200B-\\u200F\\u2060-\\u2064\\uFEFF\\u2800\\u115F\\u1160\\u3164\\uFFA0';
 const INVISIBLES = new RegExp(`[${INVISIBLE}]`, 'g');
 /** Ordinary punctuation. Signs, symbols and emoji are not in it: they can show the direction or a failure. */
-const PUNCTUATION = '.,;:!?…،؛؟٬٫"\'`‘’‚“”„«»‹›()\\[\\]{}';
+const PUNCTUATION = '.,;:!?…،؛؟٬٫"\'`‘’‚“”„()\\[\\]{}';
+/** Quotes, but also arrows, so the shape always shows them: `Ali» Sara` is not `Ali« Sara`. */
+const ARROWS = '«»‹›';
 const LINE_BREAK = '\\n\\r\\v\\f\\u0085\\u2028\\u2029';
 
 /** The text with ASCII digits, at the same length. */
@@ -89,11 +91,11 @@ const AFTER_MARKER = new RegExp(`^[ \\u00A0\\u202F:]{0,2}${SIGN}$`);
 const AFTER_BRACKETED_MARKER = new RegExp(`^[)\\]]${SPACE}?:${SPACE}{0,2}${SIGN}$`);
 const BEFORE_BRACKETED_MARKER = new RegExp(`^${SPACE}?[(\\[]$`);
 
-/** What may stand between two things that are right beside each other. A shape does not show any of it. */
-const GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}]*`;
+/** What may stand between two things that are right beside each other. A shape shows only the arrows. */
+const GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}${ARROWS}]*`;
 const NUMBER_BEFORE = new RegExp(`[0-9${MASK}]${GAP}$`);
 const NUMBER_AFTER = new RegExp(`^${GAP}[0-9${MASK}]`);
-const SIGNED_GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}+−\\u2010-\\u2015-]*`;
+const SIGNED_GAP = `[\\s\\u0085${INVISIBLE}${PUNCTUATION}${ARROWS}+−\\u2010-\\u2015-]*`;
 const HIDDEN_BEFORE = new RegExp(`${MASK}${SIGNED_GAP}$`);
 const HIDDEN_AFTER = new RegExp(`^${SIGNED_GAP}${MASK}`);
 
@@ -281,16 +283,13 @@ export function findAmounts(text: string): AmountToken[] {
 
 // ---------- Tokens ----------
 
-const PIECE = new RegExp(`[${LINE_BREAK}][\\s\\u0085]*|[^\\s\\u0085]+`, 'g');
+const PIECE = new RegExp(`[${LINE_BREAK}][\\s\\u0085]*|[${ARROWS}]|[^\\s\\u0085${ARROWS}]+`, 'g');
 const NEWLINE_START = new RegExp(`^[${LINE_BREAK}]`);
 const LEADING = new RegExp(`^[${INVISIBLE}${PUNCTUATION}]*`);
 const TRAILING = new RegExp(`[${INVISIBLE}${PUNCTUATION}]*$`);
 const CLAUSE_END = /[.,;،؛]/;
 /** Hidden digits with their separators, such as `••/••/••••`. */
 const NUMBERS = /[0-9•](?:[0-9•.,:/\\_٬،٫'’−-]*[0-9•])?/g;
-
-/** Arrows as well as quotes, so one that stands alone is a word: `Ali » Sara`. */
-const LONE_ARROW = /[«»‹›]/;
 
 // ---------- Dates, times and references ----------
 
@@ -310,9 +309,30 @@ const HALF_OF_DAY = new RegExp(
   'gu',
 );
 
+/** English, Arabic, and the Sorani and Badini names used in Iraq, in the letters of `sameLengthLetters`. */
+const WEEKDAY =
+  '(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?' +
+  '|(?:ال)?(?:احد|اثنين|ثلاثاء?|اربعاء?|خميس|جمعه|سبت)' +
+  '|(?:(?:يهك|ئێك|دوو?|سێ|چوار|چار|پێنج)[ \\u200C]?)?شهم(?:مه|ه|بي|به)|ههيني|ئهيني|جومعه)';
+/** Stands for each character of a date. From the private use area, so no ordinary text has it. */
+const DATE_MARK = '\uE000';
+const DIGIT = `[0-9${MASK}]`;
+const NUMERIC_DATE = new RegExp(
+  `(?<![0-9${MASK}][-/.:]?)(?:${DIGIT}{1,2}|${DIGIT}{4})([-/.:])${DIGIT}{1,2}(?:\\1(?:${DIGIT}{4}|${DIGIT}{2}))?(?![-/.:]?${DIGIT})`,
+  'g',
+);
+/** The other numbers of a date with a month name: the day or the year after it. */
+const REST_OF_DATE = new RegExp(`^(?:${DATE_GAP}${DIGIT}{1,4}(?!${DIGIT})){1,2}`);
+const DAY_DIGITS = new RegExp(`${DIGIT}{1,2}$`);
+const WEEKDAY_GAP = "[ \\u00A0\\u202F.,،()\\[\\]/-]{0,12}";
+const WEEKDAY_NAME = new RegExp(
+  `(?<=${DATE_MARK}${WEEKDAY_GAP})(?<!\\p{L})[-/]?${WEEKDAY}${NO_LETTER}|(?<!\\p{L})${WEEKDAY}${NO_LETTER}[-/]?(?=${WEEKDAY_GAP}${DATE_MARK})`,
+  'gu',
+);
+
 /**
- * The text at the same length, with the month of a date hidden like its digits and without AM or PM. Otherwise the
- * wording would have to be taught again every month.
+ * The text at the same length, with the month of a date hidden like its digits, and without AM, PM or the weekday of a
+ * date. Otherwise the wording would have to be taught again every month and every day of the week.
  */
 function hideDates(text: string, amounts: AmountToken[]): string {
   const letters = sameLengthLetters(text);
@@ -320,6 +340,11 @@ function hideDates(text: string, amounts: AmountToken[]): string {
   const out = text.split('');
   const fill = (from: number, to: number, c: string) => {
     for (let i = from; i < to; i++) out[i] = c;
+  };
+  const dates = letters.split('');
+  /** Marks a date, as far as it does not run into an amount. */
+  const markDate = (from: number, to: number) => {
+    for (let i = from; i < to && !isInAmount(i); i++) dates[i] = DATE_MARK;
   };
   for (const m of letters.matchAll(MONTH_NAME)) {
     const end = m.index + m[0].length;
@@ -331,11 +356,19 @@ function hideDates(text: string, amounts: AmountToken[]): string {
     if (!hasDay && !(after && !isInAmount(end + after[0].length - 1))) continue;
     fill(m.index, end, MASK);
     if (hasDay && day[2]) fill(dayAt + 1, dayAt + 1 + day[2].length, MASK);
+    const dayLength = hasDay ? (DAY_DIGITS.exec(letters.slice(0, dayAt + 1))?.[0].length ?? 0) : 0;
+    const rest = REST_OF_DATE.exec(letters.slice(end, end + 20))?.[0].length ?? 0;
+    markDate(hasDay ? dayAt + 1 - dayLength : m.index, end + rest);
   }
   for (const m of letters.matchAll(HALF_OF_DAY)) {
     const before = letters.slice(0, m.index).trimEnd().length - 1;
-    if (!isInAmount(before) && !isInAmount(m.index)) fill(m.index, m.index + m[0].length, ' ');
+    if (!isInAmount(before) && !isInAmount(m.index)) {
+      fill(m.index, m.index + m[0].length, ' ');
+      dates.fill(' ', m.index, m.index + m[0].length);
+    }
   }
+  for (const m of letters.matchAll(NUMERIC_DATE)) markDate(m.index, m.index + m[0].length);
+  for (const m of dates.join('').matchAll(WEEKDAY_NAME)) fill(m.index, m.index + m[0].length, ' ');
   return out.join('');
 }
 
@@ -372,13 +405,6 @@ export function captureTokens(text: string): CaptureToken[] {
         if (!isBlankLine) tokens.push({ kind: 'newline', norm: '⏎', start: at, end: at + m[0].length, endsClause: false });
         continue;
       }
-      // At the edge of an amount it is a quote: `«25,000 IQD»`.
-      const isJoined = (at === from && from > 0) || (at + m[0].length === to && to < text.length);
-      const arrow = isJoined ? -1 : m[0].search(LONE_ARROW);
-      if (arrow >= 0 && LEADING.exec(m[0])![0] === m[0]) {
-        tokens.push({ kind: 'word', norm: m[0][arrow], start: at + arrow, end: at + arrow + 1, endsClause: false });
-        continue;
-      }
       const leading = LEADING.exec(m[0])![0];
       endClause(leading);
       const rest = m[0].slice(leading.length);
@@ -404,14 +430,30 @@ export function captureTokens(text: string): CaptureToken[] {
 
 // ---------- Names ----------
 
+/** Whether a token is a guillemet, which is never part of a name. */
+export const isArrow = (t: CaptureToken | undefined) => t !== undefined && ARROWS.includes(t.norm);
+
+/** The range without the guillemets around it, which the owner may have picked with the name. */
+function insideArrows(tokens: CaptureToken[], r: NameRange): NameRange {
+  let { from, to } = r;
+  while (from < to && isArrow(tokens[from])) from++;
+  while (to > from && isArrow(tokens[to])) to--;
+  return { from, to };
+}
+
 /** The name as written, without outer punctuation. */
 export function nameText(text: string, tokens: CaptureToken[], r: NameRange): string {
-  return text.slice(tokens[r.from].start, tokens[r.to].end);
+  const { from, to } = insideArrows(tokens, r);
+  return text.slice(tokens[from].start, tokens[to].end);
 }
+
+const AROUND_NAME = `[\\s${INVISIBLE}${PUNCTUATION}${ARROWS}]*`;
+const BEFORE_KEY = new RegExp(`^${AROUND_NAME}`);
+const AFTER_KEY = new RegExp(`${AROUND_NAME}$`);
 
 /** One key for the spellings of a name. Hidden digits stay `•`, so `Cafe ••` is not the payee `Cafe 11`. */
 export function nameKey(name: string): string {
-  return normaliseText(name.replace(INVISIBLES, '')).replace(LEADING, '').replace(TRAILING, '');
+  return normaliseText(name.replace(INVISIBLES, '')).replace(BEFORE_KEY, '').replace(AFTER_KEY, '');
 }
 
 // ---------- Shapes ----------
@@ -422,19 +464,22 @@ const MAX_NAME_WORDS = 6;
 /** The wording of a message without its amounts, numbers and name. */
 export function shapeOf(tokens: CaptureToken[], name: NameRange | null): string {
   const norms = tokens.map((t) => t.norm);
-  if (name) norms.splice(name.from, name.to - name.from + 1, NAME);
+  if (name) {
+    const { from, to } = insideArrows(tokens, name);
+    norms.splice(from, to - from + 1, NAME);
+  }
   return norms.join(' ');
 }
 
 const HAS_LETTER = /\p{L}/u;
 const HAS_LETTER_OR_NUMBER = /[\p{L}#]/u;
 
-/** A symbol at the edge of a name is part of the wording: `❌ Hiwa` is not a shop. */
+/** A symbol at the edge of a name, or an arrow anywhere, is part of the wording: `❌ Hiwa` is not a shop. */
 function canBeName(words: CaptureToken[]): boolean {
   return (
     words.length >= 1 &&
     words.length <= MAX_NAME_WORDS &&
-    words.every((t) => t.kind === 'word' || t.kind === 'number') &&
+    words.every((t) => (t.kind === 'word' || t.kind === 'number') && !isArrow(t)) &&
     words.some((t) => HAS_LETTER.test(t.norm)) &&
     HAS_LETTER_OR_NUMBER.test(words[0].norm) &&
     HAS_LETTER_OR_NUMBER.test(words[words.length - 1].norm)
