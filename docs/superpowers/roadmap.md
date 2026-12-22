@@ -47,6 +47,10 @@ reviews → APK → merge to main after tests pass.
 - 4c: unpaired Money Lover transfers and repeated lending can be suggested as bills; Not a bill clears them.
 - 4c: the month review leaves out uncategorised rows without saying so, while its Ready to Assign includes them (add a "Needs a category" line).
 - 4c: on the web, a handled review card stays handled for the next account in the same browser (`review.card` survives sign-out).
+- 4c: deleting and re-scheduling a bill on one device, then scheduling the same row on a device that has not synced since, can still leave two schedules.
+- 4c: retrying a half-saved schedule with a changed rhythm or date keeps the stored ones without a message once it has advanced.
+- 4c: a no-payee transfer or income schedule hides spending suggestions with exactly the same name.
+- 4c needs a device check: upgrade over the installed version keeps the data; Assign it returns to one Plan.
 
 ## APK builds (2026-12-20)
 The EAS cloud quota is used up until 2027-01-01, so APKs build on GitHub Actions instead:
