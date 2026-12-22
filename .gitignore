@@ -55,3 +55,7 @@ playwright-report/
 # Widget core JVM tests (modules/budget-widgets/jvm-test)
 modules/budget-widgets/jvm-test/build/
 modules/budget-widgets/jvm-test/.gradle/
+
+# Capture core JVM tests (modules/notification-capture/jvm-test)
+modules/notification-capture/jvm-test/build/
+modules/notification-capture/jvm-test/.gradle/
