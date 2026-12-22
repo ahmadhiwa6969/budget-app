@@ -15,15 +15,13 @@ reviews → APK → merge to main after tests pass.
   forecast uses schedules).
 - 4b Search and filters, spending by payee, CSV export, Money Lover import (needs a new APK for the
   Android file picker).
+- 4c Regular-bill detection (Schedule it / Not a bill, synced via budget_settings) + Your month review.
 
 ## Next, in order
-1. **4c Subscription detection + monthly review** — detect repeating same-payee amounts, suggest
-   scheduling them; a month-end review card (top changes vs last month, overspent categories,
-   assign leftover).
-2. **4d Notification capture** (Android, sideloaded APK) — read FIB / FastPay / SuperQi / Qi Card
+1. **4d Notification capture** (Android, sideloaded APK) — read FIB / FastPay / SuperQi / Qi Card
    notification texts via NotificationListenerService, parse amount/merchant, create "needs
    approval" transactions; per-app parsers with tests on sample texts; opt-in with clear privacy.
-3. **4e Quality** — keyboard avoidance on sheets with text fields, transaction templates/
+2. **4e Quality** — keyboard avoidance on sheets with text fields, transaction templates/
    favourites, split transactions UI polish, attachments (receipt photo), Google sign-in, backup
    to file.
 
@@ -42,6 +40,8 @@ reviews → APK → merge to main after tests pass.
 - 4b: IQD↔USD exchange transfers in a Money Lover file never pair (each side imports uncategorised); Search/Reports minors (payee amount has no currency code, from>to dates from links not swapped).
 - 4b needs a device check: the file picker cancel; a CSV from Downloads and one from Drive; one over
   10 MB; opening an exported CSV in Excel to confirm Arabic text and the BOM.
+- 4c: Not a bill has no undo UI; two same-rhythm series of one payee are dismissed together; review uses booked IQD (USD history at the import-time rate).
+- 4c: moving the date back or choosing a shorter rhythm before saving a suggested bill enters the occurrences already due; Assign it is not checked on a phone.
 
 ## APK builds (2026-12-20)
 The EAS cloud quota is used up until 2027-01-01, so APKs build on GitHub Actions instead:
