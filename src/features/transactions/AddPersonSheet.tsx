@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CURRENCIES, type CurrencyCode } from '../../domain/currency';
-import type { Account } from '../../domain/types';
+import type { Account, Category } from '../../domain/types';
 import { Button, Chip, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useRepo, useServices } from '../data';
@@ -33,8 +33,11 @@ export function AddPersonSheet({
   const [currency, setCurrency] = useState(initialCurrency);
   const existing = findPerson(kind, name, data);
   const iOwe = !owesMe(kind);
+  // Save also brings back a hidden category or closed account: say so before it happens.
+  const away = existing ? (iOwe ? (existing as Account).closed : (existing as Category).hidden) : false;
+  const back = iOwe ? 'Their account is closed. Save reopens it and picks them.' : 'They are hidden. Save shows them again and picks them.';
   const hint = existing
-    ? `Already added${iOwe ? ` (${(existing as Account).currency})` : ''}. Save picks them.`
+    ? `Already added${iOwe ? ` (${(existing as Account).currency})` : ''}. ${away ? back : 'Save picks them.'}`
     : iOwe
       ? kind === 'paidBack'
         ? 'Adds an "I owe" account starting at 0. Set what you owed in Accounts.'

@@ -212,6 +212,25 @@ describe('the form', () => {
     expect(screen.getByRole('button', { name: 'Lent', selected: true })).toBeTruthy();
   });
 
+  test('a failed save shows the error, and saving again (even with a double tap) writes one loan', async () => {
+    const { repo, services } = await mount();
+    await press('Ali');
+    await type('9');
+    const add = jest.spyOn(services, 'addTransaction').mockRejectedValueOnce(new Error('No connection'));
+    await press('Save loan');
+    expect(await screen.findByText('No connection')).toBeTruthy();
+    expect(await loanRows(repo)).toHaveLength(0);
+    const { onClick } = button('Save loan').props;
+    const tap = { stopPropagation: () => {}, persist: () => {}, nativeEvent: {} };
+    await act(async () => {
+      onClick(tap);
+      onClick(tap); // before the first tap has rendered
+    });
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await loanRows(repo)).toHaveLength(1);
+    add.mockRestore();
+  });
+
   test('editing a loan row offers no Loan tab', async () => {
     await mount({}, {
       more: async (s, repo) => {
@@ -264,6 +283,28 @@ describe('different currencies', () => {
     const rows = await loanRows(repo);
     expect(rows.find((t) => t.amount < 0)).toMatchObject({ amount: -10_000, amountIqd: -148_000 });
     expect(rows.find((t) => t.amount > 0)).toMatchObject({ amount: 148_000, amountIqd: 148_000 });
+  });
+
+  test('changing the person or the choice clears the typed received amount', async () => {
+    await mount({ mode: 'loan', loan: 'borrowed' }, {
+      more: async (s) => {
+        await dollars(s);
+        await s.createAccount({ name: 'Zed', type: 'liability', currency: 'USD', startingBalance: 0 });
+        await s.setManualRate('USD', 1_310_000);
+      },
+    });
+    const typeReceived = async () => {
+      await press(/^You received, /);
+      await type('5', '000');
+      expect(button(/^You received, /)).not.toHaveTextContent(/None/);
+    };
+    await press('Sam');
+    await typeReceived();
+    await press('Zed');
+    expect(button('You received, None')).toBeTruthy();
+    await typeReceived();
+    await press('Paid back');
+    expect(button('They received, None')).toBeTruthy();
   });
 
   test('Paid back: "They received" is in the person\'s currency', async () => {
@@ -361,5 +402,33 @@ describe('adding a person', () => {
     expect(await screen.findByRole('button', { name: 'Mum', selected: true })).toBeTruthy();
     expect((await repo.list<Category>('categories')).filter((c) => c.name === 'Lent to Ali')).toMatchObject([{ hidden: false }]);
     expect((await repo.list<Account>('accounts')).filter((a) => a.name === 'Mum')).toMatchObject([{ closed: false }]);
+  });
+
+  test('says before saving that a hidden or closed person comes back', async () => {
+    await mount({ mode: 'loan' }, {
+      more: async (s, repo) => {
+        await s.hideCategory((await cat(repo, 'Lent to Ali')).id);
+        await s.closeAccount((await repo.list<Account>('accounts')).find((a) => a.name === 'Mum')!.id);
+      },
+    });
+    await press('Add person');
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Ali');
+    expect(screen.getByText('Already added. They are hidden. Save shows them again and picks them.')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Close sheet'));
+    await press('Borrowed');
+    await press('Add person');
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'mum');
+    expect(screen.getByText('Already added (IQD). Their account is closed. Save reopens it and picks them.')).toBeTruthy();
+  });
+
+  test('someone renamed to "lent to Ali" is still listed and not added twice', async () => {
+    const { repo } = await mount({ mode: 'loan' }, {
+      more: async (s, repo) => void (await s.updateCategory((await cat(repo, 'Lent to Ali')).id, { name: 'lent to Ali' })),
+    });
+    expect(button('Ali')).toBeTruthy();
+    const before = (await repo.list('categories')).length;
+    await addPerson('Ali');
+    expect(await screen.findByRole('button', { name: 'Ali', selected: true })).toBeTruthy();
+    expect(await repo.list('categories')).toHaveLength(before);
   });
 });

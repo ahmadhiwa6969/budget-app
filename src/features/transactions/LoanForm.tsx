@@ -158,7 +158,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
         />
         <View style={styles.people}>
           <Text style={styles.label}>{PERSON_LABEL[kind]}</Text>
-          <ScrollView testID="people" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          <ScrollView testID="people" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
             {people.map((p) => (
               <Chip key={p.id} label={p.name} selected={p.id === person?.id} onPress={() => pickPerson(p.id)} />
             ))}

@@ -21,6 +21,8 @@ export const LOAN_KINDS: { kind: LoanKind; label: string }[] = [
 export const owesMe = (kind: LoanKind) => kind === 'lent' || kind === 'repaid';
 
 export const LENT_PREFIX = 'Lent to ';
+/** The prefix as the user may have retyped it (a renamed "lent to Ali" is still a person). */
+const LENT_RE = /^lent to\s+/i;
 
 export type LoanInput = {
   /** Row id (the from-side one of a transfer); generated when omitted. */
@@ -100,9 +102,9 @@ export type LoanPerson = { id: string; name: string };
 export function lentPeople(categories: Category[], groups: CategoryGroup[]): LoanPerson[] {
   const sort = new Map(groups.filter((g) => g.name === MONEY_OWED_GROUP).map((g) => [g.id, g.sort]));
   return categories
-    .filter((c) => !c.deleted && !c.hidden && sort.has(c.groupId) && c.name.startsWith(LENT_PREFIX))
+    .filter((c) => !c.deleted && !c.hidden && sort.has(c.groupId) && LENT_RE.test(c.name))
     .sort((a, b) => sort.get(a.groupId)! - sort.get(b.groupId)! || a.sort - b.sort)
-    .map((c) => ({ id: c.id, name: c.name.slice(LENT_PREFIX.length) }));
+    .map((c) => ({ id: c.id, name: c.name.replace(LENT_RE, '') }));
 }
 
 /** People the user owes: the open "I owe" accounts, in account order. */
@@ -138,7 +140,6 @@ export function lastCategoryByLiability(
 
 type PeopleRows = { accounts: Account[]; categories: Category[]; groups: CategoryGroup[] };
 
-const LENT_RE = /^lent to\s+/i;
 /** A typed name without the prefix its category gets anyway ("lent to Ali" → "Ali"). */
 const personName = (kind: LoanKind, typed: string) => (owesMe(kind) ? typed.trim().replace(LENT_RE, '') : typed.trim());
 
@@ -149,7 +150,7 @@ export function findPerson(kind: LoanKind, typed: string, rows: PeopleRows): Cat
   if (owesMe(kind)) {
     const owed = new Set(rows.groups.filter((g) => g.name === MONEY_OWED_GROUP).map((g) => g.id));
     const same = rows.categories.filter(
-      (c) => owed.has(c.groupId) && c.name.startsWith(LENT_PREFIX) && personName(kind, c.name).toLowerCase() === name,
+      (c) => owed.has(c.groupId) && LENT_RE.test(c.name) && personName(kind, c.name).toLowerCase() === name,
     );
     return same.find((c) => !c.hidden) ?? same[0];
   }
