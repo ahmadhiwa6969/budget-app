@@ -92,9 +92,9 @@ object CaptureGate {
   private const val DECIMALS = "[.٫](?:[0-9]{1,2}|000)" // three decimals only as zeros, so no code hides there
   private const val WHOLE = "(?:0|[1-9][0-9]{0,11})" // up to 12 digits, like the keypad; never a card number
 
-  /** A run of digits with its separators, or groups of three split by single spaces. */
+  /** A run of digits with its separators, or groups of three split by single spaces (not from inside `14:05 500`). */
   private val NUMBER = Regex(
-    "[0-9]{1,3}(?: [0-9]{3}(?![0-9]))+(?:$DECIMALS)?(?!$SEPARATOR?[0-9])|[0-9]+(?:$SEPARATOR[0-9]+)*",
+    "(?<![0-9][:/-])[0-9]{1,3}(?: [0-9]{3}(?![0-9]))+(?:$DECIMALS)?(?!$SEPARATOR?[0-9])|[0-9]+(?:$SEPARATOR[0-9]+)*",
   )
   private val GROUPED = Regex("[1-9][0-9]{0,2}(?:(?:,[0-9]{3}){1,3}|(?:٬[0-9]{3}){1,3}|(?:،[0-9]{3}){1,3})(?:$DECIMALS)?")
   private val PLAIN = Regex(WHOLE)
@@ -136,26 +136,37 @@ object CaptureGate {
       "|(?:كانون|تشرين)(?: ال(?:اول|ثاني))?|شباط|اذار|نيسان|ايار|حزيران|تموز|اب|ايلول" +
       "|يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر" +
       "|(?:كانوو?ني|تشريني)(?: (?:يهكهم|دوو?هم))?|شوبات|ئازار|ئادار|مارت|ئايار|حوزهيران|تهموو?ز|ئاب|ئهيلوو?ل)(?![\\p{L}\\p{N}])"
-  private const val DAY = "(?<![0-9$SEPARATORS/:-])(?:0?[1-9]|[12][0-9]|3[01])(?![0-9])"
-  private const val YEAR = "(?:(?:,? |-)20[0-9]{2}(?![0-9])|-[0-9]{2}(?![0-9]))?"
+  private val MONTH_NAME = Regex("(?<!\\p{L})$MONTH")
 
-  /** `22 Dec`, `22nd December 2026`, `Dec 22`. In `$20 May 14` the day is the 14. */
-  private val DAY_AND_MONTH = Regex(
-    "$DAY(?:st|nd|rd|th|ي)?(?:$SPACE{1,2}|[-/.])?$MONTH(?! $DAY(?!:))$YEAR|(?<!\\p{L})$MONTH\\.? $DAY(?!:)$YEAR",
-  )
+  /** Month names that are also ordinary words: "may", and the Arabic for "father". */
+  private val MONTHS_ALSO_WORDS = setOf("may", "mar", "اب")
+
+  private val DAY = Regex("0?[1-9]|[12][0-9]|3[01]")
+  private val DAY_THEN_AMOUNT = Regex("\\A(?:0?[1-9]|[12][0-9]|3[01])$SPACE")
+  private val DAY_THEN_MONTH = Regex("(?:st|nd|rd|th|ي)?(?:$SPACE{0,2}|[-/.])")
+  private val MONTH_THEN_DAY = Regex("\\.?$SPACE{1,2}|-")
+  private val YEAR = Regex("20[23][0-9]") // not 2000, a common amount in dinars
+  private val YEAR_THEN_AMOUNT = Regex("\\A[23][0-9]$SPACE(?!000)")
+  private val YEAR_GAP = Regex(",?$SPACE{1,2}|-")
+  private val TIME_AFTER = Regex("\\A$SPACE{1,2}[0-9]{1,2}:[0-9]{2}")
 
   private enum class Form { GROUPED, UNGROUPED, SEPARATED, NOT_AN_AMOUNT }
 
   private class Num(val range: IntRange, val digits: String, val form: Form, val isDateOrTime: Boolean)
 
+  /** The numbers beside a currency marker, on each side. */
+  private class Sides(val marker: IntRange, val left: Num?, val right: Num?)
+
   /** The ranges of the money amounts; null when a currency word stands between two numbers that could each be a code. */
   private fun moneyAmounts(text: String): List<IntRange>? {
     val ascii = asciiDigits(text)
     val markers = MARKER.findAll(ascii).map { it.range }.toList()
-    val dates = (DATE_OR_TIME.findAll(ascii) + DAY_AND_MONTH.findAll(foldLetters(ascii))).map { it.range }.toList()
-    val found = NUMBER.findAll(ascii).map { m ->
-      Num(m.range, m.value, formOf(text, ascii, m.range, markers), dates.any { m.range.first in it })
+    val numericDates = DATE_OR_TIME.findAll(ascii).map { it.range }.toList()
+    val read = NUMBER.findAll(ascii).map { m ->
+      Num(m.range, m.value, formOf(text, ascii, m.range, markers), numericDates.any { m.range.first in it && m.range.last in it })
     }.toList()
+    val dates = datesWithMonth(ascii, read, markers.map { sidesOf(ascii, it, read) }) ?: return emptyList()
+    val found = read.map { if (it in dates) Num(it.range, it.digits, it.form, isDateOrTime = true) else it }
     val numbers = found.mapIndexed { i, n ->
       val split = (i > 0 && isSplit(ascii, found[i - 1], n, markers)) || (i < found.lastIndex && isSplit(ascii, n, found[i + 1], markers))
       if (split) Num(n.range, n.digits, Form.NOT_AN_AMOUNT, n.isDateOrTime) else n
@@ -163,16 +174,10 @@ object CaptureGate {
 
     val kept = numbers.filter { it.form == Form.GROUPED }.toMutableSet()
     for (marker in markers) {
-      val previous = numbers.lastOrNull { it.range.last < marker.first }
-      val next = numbers.firstOrNull { it.range.first > marker.last }
-      val gapBefore = previous?.let { ascii.substring(it.range.last + 1, marker.first) }.orEmpty()
-      val gapAfter = next?.let { ascii.substring(marker.last + 1, it.range.first) }.orEmpty()
-      val bracketed = next != null && AFTER_BRACKETED_MARKER.matches(gapAfter)
       // A date or time beside the marker is not a rival for the amount.
-      val left = previous
-        ?.takeIf { BEFORE_MARKER.matches(gapBefore) || (bracketed && BEFORE_BRACKETED_MARKER.matches(gapBefore)) }
-        ?.takeUnless { it.isDateOrTime }
-      val right = next?.takeIf { bracketed || AFTER_MARKER.matches(gapAfter) }?.takeUnless { it.isDateOrTime }
+      val sides = sidesOf(ascii, marker, numbers)
+      val left = sides.left?.takeUnless { it.isDateOrTime }
+      val right = sides.right?.takeUnless { it.isDateOrTime }
       if (left != null && right != null) {
         if (left.form != Form.GROUPED && right.form != Form.GROUPED) return null
         continue // the grouped ones are kept already
@@ -184,6 +189,80 @@ object CaptureGate {
     }
     return kept.map { it.range }
   }
+
+  private fun sidesOf(ascii: String, marker: IntRange, numbers: List<Num>): Sides {
+    val previous = numbers.lastOrNull { it.range.last < marker.first }
+    val next = numbers.firstOrNull { it.range.first > marker.last }
+    val gapBefore = previous?.let { ascii.substring(it.range.last + 1, marker.first) }.orEmpty()
+    val gapAfter = next?.let { ascii.substring(marker.last + 1, it.range.first) }.orEmpty()
+    val bracketed = next != null && AFTER_BRACKETED_MARKER.matches(gapAfter)
+    return Sides(
+      marker,
+      left = previous?.takeIf { BEFORE_MARKER.matches(gapBefore) || (bracketed && BEFORE_BRACKETED_MARKER.matches(gapBefore)) },
+      right = next?.takeIf { bracketed || AFTER_MARKER.matches(gapAfter) },
+    )
+  }
+
+  /**
+   * The days and years written with a month name: `22 Dec`, `22nd December 2026`, `Dec 22`. Null when a number beside
+   * a currency could be either the day or the amount: masking the wrong one would leave another number as the amount.
+   */
+  private fun datesWithMonth(ascii: String, numbers: List<Num>, sides: List<Sides>): Set<Num>? {
+    val dates = mutableSetOf<Num>()
+    val letters = foldLetters(ascii)
+    fun gap(from: Int, to: Int) = letters.substring(from, to)
+    fun isDay(n: Num) = !n.isDateOrTime && DAY.matches(n.digits) &&
+      ascii.getOrNull(n.range.first - 1).let { it == null || (it !in SEPARATORS && it !in "/:-") } &&
+      ascii.getOrNull(n.range.last + 1) != ':'
+    fun isMarked(n: Num) = sides.any { it.left === n || it.right === n }
+
+    for (month in MONTH_NAME.findAll(letters)) {
+      val at = month.range
+      val previous = numbers.lastOrNull { it.range.last < at.first }?.takeIf { DAY_THEN_MONTH.matches(gap(it.range.last + 1, at.first)) }
+      val next = numbers.firstOrNull { it.range.first > at.last }
+      val gapAfter = next?.let { gap(at.last + 1, it.range.first) }.orEmpty()
+      val before = previous?.takeIf(::isDay)
+      val isShortYear = before != null && gapAfter == "-" && letters[at.first - 1] == '-' && next?.digits?.length == 2
+      val after = next?.takeIf { !isShortYear && MONTH_THEN_DAY.matches(gapAfter) && (isDay(it) || startsWithDay(it)) }
+
+      // `Dec 22 500 IQD` is 500 on the 22nd, or 22 500.
+      if (before == null && after != null && !isDay(after)) {
+        if (isMarked(after)) return null
+        continue
+      }
+      if (before != null && after != null && startsWithYear(after) && isMarked(after)) return null
+      // With a number on each side, the one beside the currency is the amount: `22 Dec 25 USD`, `$20 May 14`.
+      val twoDays = before != null && after != null && isDay(after)
+      if (twoDays && isMarked(before!!) && isMarked(after!!)) return null
+      val day = if (twoDays && isMarked(before!!)) after!! else before ?: after ?: continue
+      if (twoDays && !isMarked(before!!) && !isMarked(after!!)) dates += after
+
+      val yearAt = if (day === before) next else numbers.getOrNull(numbers.indexOf(day) + 1)
+      val yearGap = yearAt?.let { gap((if (day === before) at.last else day.range.last) + 1, it.range.first) }.orEmpty()
+      val year = yearAt?.takeIf { (isShortYear && day === before) || (YEAR.matches(it.digits) && YEAR_GAP.matches(yearGap)) }
+
+      for (side in sides) {
+        val taken = listOfNotNull(day, year).find { side.left === it || side.right === it } ?: continue
+        val rival = (if (side.left === taken) side.right else side.left)?.takeUnless { it.isDateOrTime } ?: return null
+        if (rival.form == Form.GROUPED) continue
+        // `Dec 5 USD 4839`, `22 Dec 2026 IQD 4839`: nothing says that 5 or 2026 is not the amount.
+        if (day !== before || taken === year) return null
+        // `Cafe 11 $20 May`: the currency is written onto the number.
+        if (side.marker.last + 1 == day.range.first) return null
+        // `Cafe 11 USD 20 may be refunded`, but not `25 USD 22 May 14:05`.
+        val isConfirmed = year != null || TIME_AFTER.containsMatchIn(letters.substring(at.last + 1))
+        if (month.value in MONTHS_ALSO_WORDS && DAY.matches(rival.digits) && !isConfirmed) return null
+      }
+      dates += listOfNotNull(day, year)
+    }
+    return dates
+  }
+
+  /** `22 500`, which can be a day followed by an amount. */
+  private fun startsWithDay(n: Num) = DAY_THEN_AMOUNT.containsMatchIn(n.digits)
+
+  /** `26 500` after `22 Dec`, which can be a year followed by an amount; `25 000` cannot. */
+  private fun startsWithYear(n: Num) = SPACED.matches(n.digits) && YEAR_THEN_AMOUNT.containsMatchIn(n.digits)
 
   private fun formOf(text: String, ascii: String, range: IntRange, markers: List<IntRange>): Form {
     val number = ascii.substring(range)

@@ -134,7 +134,8 @@ Privacy
    stays in the stored text, because it can show the direction. A closing
    bracket and a colon may stand there too (`Amount (IQD): 5000`). A date, a time, or a day with a month
    name (English, or the Arabic and Kurdish names used in Iraq) beside the currency does not compete with
-   the amount; its digits are hidden. A number split by an unusual space or by invisible characters is
+   the amount; its digits are hidden. A month name never takes the amount as its day: in `22 Dec 25 USD`
+   the amount is 25, and a message where either number could be the amount is dropped. A number split by an unusual space or by invisible characters is
    hidden whole, never stored as a smaller amount. Plain ungrouped numbers without a currency are dropped as "no
    amount". *Reason*: they cannot be told from a code. The settings screen shows how many messages
    were left out and why, so this failure is visible.
