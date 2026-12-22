@@ -211,9 +211,14 @@ Month review (`monthReview` in `src/domain/reports.ts`, `src/features/review/`)
     (transfers excluded). It works for imported history because it reads transaction dates, not
     when the payee row was created. Up to 5 are listed, then `and {n} more`.
 25. **Ready to Assign**: `leftover = computeBudget(input, month).readyToAssign`, shown as
-    `Left unassigned at the end of {Month}: IQD …`. `now = computeBudget(input, currentMonth)
-    .readyToAssign`. When `now > 0`: `Ready to Assign now: IQD …` and an **Assign it** button that
-    goes to Plan (`/(tabs)/plan`, current month). Otherwise: `Everything is assigned now.`
+    `Left unassigned at the end of {Month}: IQD …`, or for the current month
+    `Unassigned so far in {Month}: IQD …`. `now = computeBudget(input, currentMonth)
+    .readyToAssign`.
+    - `now > 0`: `Ready to Assign now: IQD …` and an **Assign it** button that closes the review and
+      returns to the existing Plan tab (`router.dismissTo('/(tabs)/plan')`; `push` and `navigate`
+      stack a second Plan).
+    - `now = 0`: `Everything is assigned now.`
+    - `now < 0`: `You assigned IQD … more than you have.` (the positive amount), with no button.
 26. **Empty month**: with no budget line in the month, the screen shows
     `Nothing was recorded in {Month}.` under the picker and no sections.
 27. **Route** `app/review.tsx` (`/review`, in `DataGate`), param `month` (`YYYY-MM`, default: the

@@ -71,14 +71,14 @@ export function ReviewScreen({ month: initial }: { month?: string }) {
           <MonthSwitcher month={month} onChange={pick} />
           {month === currentMonth ? <Text style={styles.centred}>So far this month.</Text> : null}
           {review?.empty ? <Text style={styles.centred}>{`Nothing was recorded in ${monthLabel(month)}.`}</Text> : null}
-          {review && !review.empty ? <Sections review={review} /> : null}
+          {review && !review.empty ? <Sections review={review} current={month === currentMonth} /> : null}
         </View>
       </ScrollView>
     </View>
   );
 }
 
-function Sections({ review }: { review: MonthReview }) {
+function Sections({ review, current }: { review: MonthReview; current: boolean }) {
   const router = useRouter();
   const name = monthLabel(review.month);
   const morePayees = review.newPayees.length - MAX_PAYEES;
@@ -123,14 +123,21 @@ function Sections({ review }: { review: MonthReview }) {
       </Card>
 
       <Card testID="review-leftover" title="Ready to Assign">
-        <Text style={styles.body}>{`Left unassigned at the end of ${name}: ${iqd(review.leftover)}`}</Text>
+        <Text style={styles.body}>
+          {`${current ? `Unassigned so far in ${name}` : `Left unassigned at the end of ${name}`}: ${iqd(review.leftover)}`}
+        </Text>
         {review.readyToAssignNow > 0 ? (
           <>
             <Text style={styles.body}>{`Ready to Assign now: ${iqd(review.readyToAssignNow)}`}</Text>
-            <Button label="Assign it" onPress={() => router.push('/(tabs)/plan' as Href)} />
+            {/* dismissTo returns to the open tabs; push and navigate would stack a second Plan. */}
+            <Button label="Assign it" onPress={() => router.dismissTo('/(tabs)/plan' as Href)} />
           </>
         ) : (
-          <Text style={styles.body}>Everything is assigned now.</Text>
+          <Text style={styles.body}>
+            {review.readyToAssignNow < 0
+              ? `You assigned ${iqd(-review.readyToAssignNow)} more than you have.`
+              : 'Everything is assigned now.'}
+          </Text>
         )}
       </Card>
     </>

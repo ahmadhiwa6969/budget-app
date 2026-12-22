@@ -20,10 +20,11 @@ jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
+const mockDismissTo = jest.fn();
 let mockCanGoBack = true;
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
-  useRouter: () => ({ push: mockPush, back: mockBack, replace: mockReplace, canGoBack: () => mockCanGoBack }),
+  useRouter: () => ({ push: mockPush, back: mockBack, replace: mockReplace, dismissTo: mockDismissTo, canGoBack: () => mockCanGoBack }),
 }));
 
 type Out = { services?: Services; repo?: Repository; tips?: TipStore; show?: (ui: React.ReactNode) => void };
@@ -100,17 +101,18 @@ describe('review screen', () => {
     expect(screen.getByText('Ready to Assign now: IQD 650,000')).toBeTruthy();
   });
 
-  test('Assign it goes to Plan; a biggest expense opens the row', async () => {
+  test('Assign it returns to the open Plan tab; a biggest expense opens the row', async () => {
     const { repo } = await mount(<ReviewScreen month="2026-11" />);
     const tx = (await repo.list<Transaction>('transactions', { date: '2026-11-12' }))[0];
     await screen.findByTestId('review-summary');
     await press('Assign it');
-    expect(mockPush).toHaveBeenCalledWith('/(tabs)/plan');
+    expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)/plan');
+    expect(mockPush).not.toHaveBeenCalled();
     await press(/^City Center, IQD 250,000, 12 Nov 2026/);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: tx.id } });
   });
 
-  test('a planned month: drops, a new category, overspending, a USD expense and nothing left to assign', async () => {
+  test('a planned month: drops, a new category, overspending, a USD expense and an over-assigned budget', async () => {
     await mount(<ReviewScreen month="2026-11" />, async ({ services, ids }) => {
       const usd = await services.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
       await services.addTransaction({ accountId: usd.id, date: '2026-11-20', amount: -10_000, rateMilli: 1_320_000, categoryId: ids.Rent, payeeName: 'Landlord' });
@@ -125,7 +127,17 @@ describe('review screen', () => {
     expect(screen.getByTestId('review-overspent')).toHaveTextContent('OverspentGroceriesIQD 50,000 over');
     await press('Landlord, USD 100.00 · IQD 132,000, 20 Nov 2026');
     expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Everything is assigned now.')).toBeTruthy();
+    // 1,000,000 income − 900,000 assigned − 496,000 overspent in October − 50,000 overspent in November.
+    expect(screen.getByText('You assigned IQD 446,000 more than you have.')).toBeTruthy();
+    expect(screen.queryByText('Everything is assigned now.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Assign it' })).toBeNull();
+  });
+
+  test('exactly zero left says everything is assigned', async () => {
+    // 1,000,000 income − 100,000 overspent in October − 900,000 assigned.
+    await mount(<ReviewScreen month="2026-11" />, ({ services, ids }) => services.assign(ids.Groceries, '2026-11', 900_000));
+    expect(await screen.findByText('Everything is assigned now.')).toBeTruthy();
+    expect(screen.queryByText(/^You assigned/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Assign it' })).toBeNull();
   });
 
@@ -156,8 +168,12 @@ describe('review screen', () => {
 
   test('the current month says so far, and Next month stops there', async () => {
     const current = today().slice(0, 7);
-    await mount(<ReviewScreen month={current} />);
+    await mount(<ReviewScreen month={current} />, ({ services, ids, cashId }) =>
+      services.addTransaction({ accountId: cashId, date: today(), amount: 50_000, categoryId: ids.rta }),
+    );
     expect(await screen.findByText('So far this month.')).toBeTruthy();
+    expect(screen.getByText(`Unassigned so far in ${monthLabel(current)}: IQD 700,000`)).toBeTruthy();
+    expect(screen.queryByText(/^Left unassigned/)).toBeNull();
     await press('Next month');
     expect(screen.getByRole('header', { name: `Your ${monthLabel(current)}` })).toBeTruthy();
   });
