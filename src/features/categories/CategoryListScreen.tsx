@@ -10,6 +10,7 @@ import { theme } from '../../ui/theme';
 import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
+import { LENT_PREFIX } from '../transactions/loan';
 import { CategoryBadge } from '../../ui/components/CategoryBadge';
 import { NameSheet } from './NameSheet';
 import { ScreenHeader } from './ScreenHeader';
@@ -61,7 +62,7 @@ export function CategoryListScreen() {
   const submit = async (name: string) => {
     if (prompt?.kind === 'group') await services.createGroup(name);
     else if (prompt?.kind === 'rename') await services.updateGroup(prompt.group.id, { name });
-    else if (prompt?.kind === 'person') await services.createCategory({ groupId: prompt.group.id, name: `Lent to ${name}` });
+    else if (prompt?.kind === 'person') await services.createCategory({ groupId: prompt.group.id, name: `${LENT_PREFIX}${name}` });
   };
 
   return (

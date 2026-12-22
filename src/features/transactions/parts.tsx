@@ -8,13 +8,16 @@ import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
 
 export type Mode = 'expense' | 'income' | 'transfer';
-const MODES: { mode: Mode; label: string }[] = [
+/** The Add screen's tabs: Loan is for new entries only (its rows are edited as an expense, income or transfer). */
+export type AddMode = Mode | 'loan';
+const MODES: { mode: AddMode; label: string }[] = [
   { mode: 'expense', label: 'Expense' },
   { mode: 'income', label: 'Income' },
   { mode: 'transfer', label: 'Transfer' },
+  { mode: 'loan', label: 'Loan' },
 ];
 
-export function ModeTabs({ mode, allowed, onChange }: { mode: Mode; allowed: Mode[]; onChange: (m: Mode) => void }) {
+export function ModeTabs({ mode, allowed, onChange }: { mode: AddMode; allowed: AddMode[]; onChange: (m: AddMode) => void }) {
   return (
     <View accessibilityRole="tablist" style={styles.tabs}>
       {MODES.filter((m) => allowed.includes(m.mode)).map((m) => {

@@ -221,19 +221,16 @@ internal object QuickAddRenderer {
     return v
   }
 
-  /** budgetapp://add?mode=…&accountId=… for "Couldn't save — tap to open". */
+  /** budgetapp://add?mode=…&accountId=… (and &loan=… on the Loan tab) for "Couldn't save — tap to open". */
   private fun addLink(state: WidgetState): String {
     val mode = when (state.tab) {
       Tab.EXPENSE -> "expense"
       Tab.INCOME -> "income"
       Tab.TRANSFER -> "transfer"
-      Tab.LOAN -> when (state.loanKind) {
-        LoanKind.LENT -> "expense"
-        LoanKind.REPAID -> "income"
-        LoanKind.BORROWED, LoanKind.PAID_BACK -> "transfer"
-      }
+      Tab.LOAN -> "loan"
     }
     val b = Uri.Builder().scheme("budgetapp").authority("add").appendQueryParameter("mode", mode)
+    if (state.tab == Tab.LOAN) b.appendQueryParameter("loan", state.loanKind.kind)
     state.accountId?.let { b.appendQueryParameter("accountId", it) }
     return b.build().toString()
   }

@@ -4,6 +4,7 @@ import { defaultLook } from '../../domain/categoryLooks';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import type { Account, Category, CategoryGroup, Transaction } from '../../domain/types';
 import { moneyLabel } from '../accounts/balances';
+import { lastCategoryByLiability, lentPeople, owePeople } from '../transactions/loan';
 import { rankByUse, rankInflows } from '../transactions/mostUsedCategories';
 import { categoryName, defaultAccountId, openAccounts } from '../transactions/useQuickAddDefaults';
 import { HIDDEN_AMOUNT, type WidgetSnapshot } from './types';
@@ -22,7 +23,6 @@ export type SnapshotInput = {
 };
 
 const MAX_CHIPS = 4;
-const LENT_PREFIX = 'Lent to ';
 
 /** Pure: the data the widgets show. With showAmounts off, no amount text is produced at all. */
 export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
@@ -52,21 +52,6 @@ export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
   const income = [...(rta ? [rta.id] : []), ...inflowUsed].slice(0, MAX_CHIPS);
 
   const open = openAccounts(accounts);
-  const liabilities = open.filter((a) => a.type === 'liability');
-
-  // Paid back = transfer from an on-budget account to a liability; the on-budget row carries the category.
-  const liabilityIds = new Set(accounts.filter((a) => a.type === 'liability').map((a) => a.id));
-  const onBudgetIds = new Set(accounts.filter((a) => a.type !== 'liability').map((a) => a.id));
-  const latest = new Map<string, Transaction>();
-  for (const t of transactions) {
-    if (t.deleted || t.kind !== 'transfer' || !t.categoryId || !onBudgetIds.has(t.accountId)) continue;
-    if (!t.transferAccountId || !liabilityIds.has(t.transferAccountId)) continue;
-    const prev = latest.get(t.transferAccountId);
-    if (!prev || `${t.date} ${t.time ?? ''} ${t.updatedAt}` > `${prev.date} ${prev.time ?? ''} ${prev.updatedAt}`)
-      latest.set(t.transferAccountId, t);
-  }
-  const lastCategoryByLiability: Record<string, string> = {};
-  for (const [liabilityId, t] of latest) if (liveById.has(t.categoryId!)) lastCategoryByLiability[liabilityId] = t.categoryId!;
 
   return {
     v: 1,
@@ -93,12 +78,10 @@ export function buildSnapshot(input: SnapshotInput): WidgetSnapshot {
     })),
     chips: { expense, income },
     people: {
-      lent: live
-        .filter((c) => owed(c) && c.name.startsWith(LENT_PREFIX))
-        .map((c) => ({ categoryId: c.id, name: c.name.slice(LENT_PREFIX.length) })),
-      owe: liabilities.map((a) => ({ accountId: a.id, name: a.name })),
+      lent: lentPeople(categories, groups).map((p) => ({ categoryId: p.id, name: p.name })),
+      owe: owePeople(accounts).map((p) => ({ accountId: p.id, name: p.name })),
     },
     defaultAccountId: defaultAccountId(accounts, transactions),
-    lastCategoryByLiability,
+    lastCategoryByLiability: lastCategoryByLiability(accounts, transactions, liveById),
   };
 }
