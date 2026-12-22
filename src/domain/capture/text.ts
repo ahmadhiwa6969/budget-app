@@ -108,15 +108,80 @@ export const MONTHS =
   '|(?:كانون|تشرين)(?: ال(?:اول|ثاني))?|شباط|اذار|نيسان|ايار|حزيران|تموز|اب|ايلول' +
   '|يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر' +
   '|(?:كانوو?ني|تشريني)(?: (?:يهكهم|دوو?هم))?|شوبات|ئازار|ئادار|مارت|ئايار|حوزهيران|تهموو?ز|ئاب|ئهيلوو?ل';
-const ENDS_WITH_MONTH = new RegExp(`(?<!\\p{L})(?:${MONTHS})[\\s./'‘’,،+−-]*$`, 'u');
+/** Spellings that the gate does not know. */
+const MORE_MONTHS = 'تهمموو?ز|(?:كانوو?ني|تشريني) دووههم';
+const MONTH = `(?:${MONTHS}|${MORE_MONTHS})`;
+const ENDS_WITH_MONTH = new RegExp(`(?<!\\p{L})${MONTH}[\\s./'‘’,،+−-]*$`, 'u');
 const JOINED_TO_DATE = /[/.'‘’]$/;
 
 /** `••/Dec/26 500 IQD` is 500, not 26,500: the first group of a number split by spaces can belong to a date. */
 function followsDate(before: string): boolean {
   if (JOINED_TO_DATE.test(before)) return true;
-  // The longest month name is far shorter.
-  const letters = normaliseText(before.slice(-40).replace(INVISIBLES, '')).replace(/[ەھ]/g, 'ه');
-  return ENDS_WITH_MONTH.test(letters);
+  return ENDS_WITH_MONTH.test(wordLetters(before));
+}
+
+/** The words of a text in one spelling, for comparing with the word lists here. */
+const wordLetters = (s: string) => normaliseText(s.replace(INVISIBLES, '')).replace(/[ەھ]/g, 'ه');
+
+// Words beside an amount that change what it is worth. They are written in the letters of `wordLetters`. These lists
+// are assumptions too, so a word more costs a question and a word less can cost a wrong amount.
+
+const NO_LETTER = '(?!\\p{L})';
+const AND = '(?:و|and|&)';
+/** The endings of الف are spelled out, because الفرات is the Euphrates. */
+const SCALE_WORD =
+  '(?:thousands?|hundreds?|millions?|billions?|trillions?|mln|mil|lakhs?|crores?' +
+  '|[وف]?[بل]?(?:ال)?(?:الف(?:ا|ي|ين|ان|ات)?|الاف|الوف|ملايين|(?:مليون|مليار|بليون)\\p{L}{0,3}|مئه|مائه|مئات|مئتين|مائتين)' +
+  '|(?:ههزار|هزار|مليۆن)\\p{L}{0,3}|سهد)';
+const SCALE_LETTER = '(?:k|m|mn|b|bn)';
+const PART_WORD = '(?:half|quarter|نصف|ربع|نيو)';
+const SMALL_UNIT = '(?:cents?|سنتا?|فلسا?|سهنت)';
+/** `25 ألف`, `2 million`, `5 and a half`, `5 and 50 cents`. The first letters can be an ending: دینار|ی. */
+const SCALED_AFTER = new RegExp(
+  `^\\p{L}{0,3}${SIGNED_GAP}(?:` +
+    `(?:${AND}${SIGNED_GAP})?(?:${SCALE_WORD}${NO_LETTER}|${SCALE_LETTER}(?![-&'’]?\\p{L})|[0-9${MASK}]{1,12}${SIGNED_GAP}${SMALL_UNIT}${NO_LETTER})` +
+    `|${AND}${SIGNED_GAP}(?:a )?${PART_WORD}${NO_LETTER})`,
+  'u',
+);
+/** `25 ألف و 500`, `25 ألف دينار و 500`, `25K, 500`. */
+const SCALED_BEFORE = new RegExp(
+  `(?:(?<!\\p{L})${SCALE_WORD}|[0-9${MASK}] ?${SCALE_LETTER})${NO_LETTER}` +
+    `${SIGNED_GAP}(?:(?:${MARKERS})\\p{L}{0,3}${SIGNED_GAP})?(?:${AND}${SIGNED_GAP})?$`,
+  'iu',
+);
+/** `5,000 IQD x 3`: the payment is a multiple of the amount. */
+const TIMES_AFTER = new RegExp(`^${SIGNED_GAP}(?:[x×*]${SPACE}?[0-9${MASK}]|each${NO_LETTER})`, 'iu');
+const TIMES_BEFORE = new RegExp(`[0-9${MASK}]${SPACE}?[x×*]${SIGNED_GAP}$`, 'i');
+const HIDDEN_SCALED = new RegExp(`${MASK} ?${SCALE_WORD}${NO_LETTER}`, 'u');
+
+/** Whose dinar or dollar it is, when not Iraq's or the United States'. */
+const NATIONALITY =
+  '(?:kuwaiti|jordanian|bahraini|libyan|tunisian|algerian|serbian|canadian|australian|new zealand|hong kong|singapore|taiwan' +
+  '|كويتي|اردني|بحريني|ليبي|تونسي|جزائري|صربي|كندي|استرالي|نيوزيلندي|هونغ|هونج|سنغافوري|تايواني' +
+  '|كوهيتي|كوێتي|ئوردني|ئۆردني|بهحرهيني|توونسي|جهزائيري|سربي|كهنهدي|ئوسترالي|نيوزلهندي|هۆنگ|سهنگافوري|سينگاپووري)\\p{L}{0,3}';
+const FOREIGN_AFTER = new RegExp(`^\\p{L}{0,3}${SIGNED_GAP}(?:ال)?${NATIONALITY}${NO_LETTER}`, 'u');
+/** Upper case only for the codes that are not a dinar or dollar: some are English words. */
+const CODE =
+  '(?:KWD|JOD|BHD|LYD|TND|DZD|RSD|CAD|AUD|NZD|SGD|HKD|TWD|kwd|jod|bhd|lyd|tnd|dzd|rsd|cad|aud|nzd|sgd|hkd|twd' +
+  '|BBD|BZD|BSD|BMD|BND|FJD|GYD|JMD|KYD|LRD|NAD|SBD|SRD|TTD|XCD|MKD|EUR|GBP|TRY|AED|SAR|QAR|OMR|EGP|SYP|LBP|IRR|YER|ILS' +
+  '|CHF|SEK|NOK|DKK|PLN|CZK|HUF|RON|RUB|UAH|CNY|JPY|KRW|INR|PKR|BDT|THB|MYR|IDR|PHP|VND|ZAR|MAD|NGN|BRL|MXN)';
+const CODE_AFTER = new RegExp(`^${SIGNED_GAP}${CODE}(?!${LATIN})`);
+const CODE_BEFORE = new RegExp(`(?<!${LATIN})${CODE}${SIGNED_GAP}$`);
+
+/** Whether a word beside the amount multiplies it, adds to it or names another currency. */
+function changesWorth(before: string, after: string): boolean {
+  const wordsBefore = wordLetters(before).slice(-80);
+  // The space stays: letters right at the start are an ending of the currency word.
+  const wordsAfter = (/^\s/.test(after) ? ' ' : '') + wordLetters(after).slice(0, 80);
+  return (
+    SCALED_AFTER.test(wordsAfter) ||
+    SCALED_BEFORE.test(wordsBefore) ||
+    FOREIGN_AFTER.test(wordsAfter) ||
+    CODE_AFTER.test(after) ||
+    CODE_BEFORE.test(before) ||
+    TIMES_AFTER.test(after) ||
+    TIMES_BEFORE.test(before)
+  );
 }
 
 type Found = {
@@ -143,7 +208,8 @@ function readAmounts(text: string): ShapedAmount[] {
     sharesMarker: false,
   }));
 
-  let hiddenAmount = false;
+  // A hidden number beside a currency or a scale word may be the real amount.
+  let hiddenAmount = HIDDEN_SCALED.test(wordLetters(ascii));
   const claims: { left?: Found; right?: Found; marker: { start: number; end: number; gap: string } }[] = [];
   for (const m of ascii.matchAll(MARKER)) {
     const start = m.index;
@@ -188,7 +254,8 @@ function readAmounts(text: string): ShapedAmount[] {
           : 'IQD';
       const read = currency ? readAmount(n.number, currency) : { options: [], sure: false };
       const besideNumber = NUMBER_BEFORE.test(ascii.slice(0, n.start)) || NUMBER_AFTER.test(ascii.slice(n.end));
-      const alwaysAsk = SPACE_GROUPED.test(n.number) && followsDate(ascii.slice(0, n.start));
+      const alwaysAsk =
+        (SPACE_GROUPED.test(n.number) && followsDate(ascii.slice(0, n.start))) || changesWorth(ascii.slice(0, start), ascii.slice(end));
       const gap = n.marker && n.marker.start < n.start ? n.marker.gap : '';
       const sign = /[-−+]/.exec(gap)?.[0].replace('−', '-') ?? '';
       // In `Amount (IQD): 5000` the brackets belong to the currency.
@@ -222,19 +289,94 @@ const CLAUSE_END = /[.,;،؛]/;
 /** Hidden digits with their separators, such as `••/••/••••`. */
 const NUMBERS = /[0-9•](?:[0-9•.,:/\\_٬،٫'’−-]*[0-9•])?/g;
 
+/** Arrows as well as quotes, so one that stands alone is a word: `Ali » Sara`. */
+const LONE_ARROW = /[«»‹›]/;
+
+// ---------- Dates, times and references ----------
+
+const LETTER_FORMS: Record<string, string> = {
+  'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ة': 'ه', 'ى': 'ي', 'ی': 'ي', 'ک': 'ك', 'ە': 'ه', 'ھ': 'ه',
+};
+/** Like `wordLetters`, but every letter keeps its position. */
+const sameLengthLetters = (s: string) =>
+  asciiDigits(s).replace(/[A-Zأإآةىیکەھ]/g, (c) => LETTER_FORMS[c] ?? c.toLowerCase());
+
+const DATE_GAP = "[ \\u00A0\\u202F.,،/'’-]{0,4}";
+const MONTH_NAME = new RegExp(`(?<!\\p{L})${MONTH}(?: ?/ ?${MONTH})?${NO_LETTER}`, 'gu');
+const DAY_BEFORE = new RegExp(`([0-9${MASK}])(st|nd|rd|th|ي)?${DATE_GAP}$`);
+const NUMBER_AFTER_MONTH = new RegExp(`^${DATE_GAP}[0-9${MASK}]`);
+const HALF_OF_DAY = new RegExp(
+  `(?<=[0-9${MASK}]${SPACE}{0,2})(?:am|pm|a\\.m|p\\.m|صباح\\p{M}?ا?\\p{M}?|مساء\\p{M}?|ص|م|پ\\.ن|د\\.ن)(?![\\p{L}0-9${MASK}])`,
+  'gu',
+);
+
+/**
+ * The text at the same length, with the month of a date hidden like its digits and without AM or PM. Otherwise the
+ * wording would have to be taught again every month.
+ */
+function hideDates(text: string, amounts: AmountToken[]): string {
+  const letters = sameLengthLetters(text);
+  const isInAmount = (i: number) => amounts.some((a) => i >= a.start && i < a.end);
+  const out = text.split('');
+  const fill = (from: number, to: number, c: string) => {
+    for (let i = from; i < to; i++) out[i] = c;
+  };
+  for (const m of letters.matchAll(MONTH_NAME)) {
+    const end = m.index + m[0].length;
+    if (isInAmount(m.index)) continue;
+    const day = DAY_BEFORE.exec(letters.slice(Math.max(0, m.index - 8), m.index));
+    const dayAt = day ? m.index - day[0].length : -1;
+    const hasDay = day !== null && !isInAmount(dayAt);
+    const after = NUMBER_AFTER_MONTH.exec(letters.slice(end, end + 6));
+    if (!hasDay && !(after && !isInAmount(end + after[0].length - 1))) continue;
+    fill(m.index, end, MASK);
+    if (hasDay && day[2]) fill(dayAt + 1, dayAt + 1 + day[2].length, MASK);
+  }
+  for (const m of letters.matchAll(HALF_OF_DAY)) {
+    const before = letters.slice(0, m.index).trimEnd().length - 1;
+    if (!isInAmount(before) && !isInAmount(m.index)) fill(m.index, m.index + m[0].length, ' ');
+  }
+  return out.join('');
+}
+
+/** Short words that can stand between hidden numbers and say something. */
+const SHORT_WORDS = new Set([
+  'to', 'at', 'in', 'out', 'by', 'of', 'for', 'via', 'me', 'my', 'cr', 'dr', 'db', 'dt', 'ct', 'dep', 'rec', 'up', 'no', 'not', 'ok', 'fee', 'due', 'pay', 'iqd', 'usd',
+]);
+const LETTER_RUN = /[a-z]+/g;
+const NUMBER_RUNS = /#(?:[-./\\_:]{0,3}#)+/g;
+
+/** `a#f#k#`, a random reference, as `#`. Longer words stay, and so do other scripts: they can show the direction. */
+function hideReference(norm: string): string {
+  if (norm.split('#').length < 3) return norm;
+  return norm.replace(LETTER_RUN, (w) => (w.length > 3 || SHORT_WORDS.has(w) ? w : '#')).replace(NUMBER_RUNS, '#');
+}
+
+/** A word as the shape shows it. Marks and letter forms stay: إليّ is "to me", إلى is "to". */
+const shapeWord = (word: string) => hideReference(asciiDigits(word.replace(INVISIBLES, '')).toLowerCase().replace(NUMBERS, '#'));
+
 /** The words, numbers, amounts and line breaks of a text. Pure punctuation gives no token. */
 export function captureTokens(text: string): CaptureToken[] {
   const tokens: CaptureToken[] = [];
+  const amounts = readAmounts(text);
+  const wording = hideDates(text, amounts);
   const endClause = (punctuation: string) => {
     const last = tokens.at(-1);
     if (last && last.kind !== 'newline' && CLAUSE_END.test(punctuation)) last.endsClause = true;
   };
   const addPieces = (from: number, to: number) => {
-    for (const m of text.slice(from, to).matchAll(PIECE)) {
+    for (const m of wording.slice(from, to).matchAll(PIECE)) {
       const at = from + m.index;
       if (NEWLINE_START.test(m[0])) {
         const isBlankLine = tokens.at(-1)?.kind === 'newline';
         if (!isBlankLine) tokens.push({ kind: 'newline', norm: '⏎', start: at, end: at + m[0].length, endsClause: false });
+        continue;
+      }
+      // At the edge of an amount it is a quote: `«25,000 IQD»`.
+      const isJoined = (at === from && from > 0) || (at + m[0].length === to && to < text.length);
+      const arrow = isJoined ? -1 : m[0].search(LONE_ARROW);
+      if (arrow >= 0 && LEADING.exec(m[0])![0] === m[0]) {
+        tokens.push({ kind: 'word', norm: m[0][arrow], start: at + arrow, end: at + arrow + 1, endsClause: false });
         continue;
       }
       const leading = LEADING.exec(m[0])![0];
@@ -242,7 +384,7 @@ export function captureTokens(text: string): CaptureToken[] {
       const rest = m[0].slice(leading.length);
       const trailing = TRAILING.exec(rest)![0];
       const word = rest.slice(0, rest.length - trailing.length);
-      const norm = normaliseText(word.replace(INVISIBLES, '')).replace(NUMBERS, '#');
+      const norm = shapeWord(word);
       if (norm === '') continue;
       const start = at + leading.length;
       tokens.push({ kind: norm === '#' ? 'number' : 'word', norm, start, end: start + word.length, endsClause: false });
@@ -251,7 +393,7 @@ export function captureTokens(text: string): CaptureToken[] {
   };
 
   let at = 0;
-  readAmounts(text).forEach((a, amountIndex) => {
+  amounts.forEach((a, amountIndex) => {
     addPieces(at, a.start);
     tokens.push({ kind: 'amount', norm: a.norm, start: a.start, end: a.end, amountIndex, endsClause: text[a.end - 1] === '.' });
     at = a.end;

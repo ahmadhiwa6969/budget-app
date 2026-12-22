@@ -167,6 +167,97 @@ describe('findAmounts', () => {
   );
 });
 
+describe('amounts that no reading can express', () => {
+  const ALWAYS = { sure: false, alwaysAsk: true };
+
+  test.each([
+    'تم دفع د.ع 25 ألف إلى متجر',
+    'تم دفع •• ألف و 500 دينار',
+    'پارەدان •• هەزار و ٥٠٠ دینار درا',
+    'تم دفع • مليون و 250,000 دينار',
+    'Paid IQD 25 K to Ali',
+    'Paid IQD 25 thousand at Hiwa',
+    'Paid $2 million',
+    'Paid $2 mn',
+    'Paid $2 bn',
+    'IQD 25 (thousand)',
+    '25 IQD thousand',
+    'Amount in thousand IQD 25',
+    '•• thousand and 500 IQD',
+    '••K, 500 IQD',
+    '•• ألف و500 دينار',
+    '•• ألف دينار و 500 دينار',
+    'د.ع 25 ألفاً',
+    'د.ع 5 آلاف',
+    'د.ع 2 مليونين',
+    'د.ع 3 ملايين',
+    'د.ع 1 مليار',
+    'IQD ٢ ملیۆن',
+    'IQD ٢ ملیار',
+    'IQD ٢٥ هەزاری',
+    '$5 and •• cents',
+    '5 دينار و ••• فلس',
+    '5 دۆلار و نیو',
+    // The payment is the amount times a hidden number.
+    'Paid 5,000 IQD x •',
+    'Paid 5,000 IQD x•',
+    'Paid 5,000 IQD each',
+    'Paid • x 5,000 IQD',
+    'دفع 5,000 د.ع × •',
+    'دفع • × 5,000 د.ع',
+  ])('a scale word or a smaller unit: %s', (text) => {
+    expect(only(text)).toMatchObject(ALWAYS);
+  });
+
+  test.each([
+    'تم دفع 5 دينار كويتي',
+    'تم دفع 5 دينار أردني',
+    'دفع 5 دينار بحريني',
+    'دفع 5 دولار كندي',
+    'دفع 5 دولارات أسترالية',
+    'دفع 5 دينارًا كويتيًا',
+    'Paid $100 CAD',
+    'Paid $100 (AUD)',
+    'Paid $100 cad',
+    'Paid CAD $100',
+    'Paid $100 Canadian',
+    '٥ دیناری کوەیتی درا',
+    '٥ دیناری ئوردنی درا',
+    '٥ دۆلاری کەنەدی درا',
+    '٥ دۆلاری ئوسترالی درا',
+    '٥ دیناری بەحرەینی درا',
+  ])("another country's currency: %s", (text) => {
+    expect(only(text)).toMatchObject(ALWAYS);
+  });
+
+  test.each([
+    'Paid 5,000 IQD at Kmart',
+    '5,000 IQD K-Mart',
+    'Cafe K 5,000 IQD',
+    '5,000 IQD Millionaire',
+    'تم دفع 5,000 د.ع الفرات',
+    'تم دفع 5,000 دينار عراقي',
+    'دفع 5 دولار أمريكي',
+    '٥,٠٠٠ دیناری عێراقی درا',
+    '5,000 IQD try again',
+    '5,000 IQD and thanks',
+    '5,000 IQD و شكرا',
+  ])('other words beside an amount leave it certain: %s', (text) => {
+    expect(only(text)).toMatchObject({ sure: true, alwaysAsk: false });
+  });
+
+  test('a hidden number with a scale word may be the real amount', () => {
+    expect(only('Paid •• thousand at Hiwa. Fee 250 IQD')).toMatchObject({ sure: false, alwaysAsk: false });
+  });
+});
+
+test('long repetitive texts are read quickly', () => {
+  const start = Date.now();
+  for (const part of ['5,000 IQD ', '• ', '•• Dec ', 'الف ', 'a•b•', '•-', ' ', 'و ', '$5 x ', '•am ', '« ', 'كانون '])
+    captureTokens(`${part.repeat(1_000).slice(0, 980)} 5,000 IQD`);
+  expect(Date.now() - start).toBeLessThan(2_000);
+});
+
 describe('gate vectors', () => {
   const kept = gate.vectors.flatMap((v) => ('keep' in v && typeof v.keep === 'string' ? [v.keep] : []));
 
@@ -279,6 +370,70 @@ describe('shapes', () => {
     ['Amount (IQD): 5000', ['(Amount (IQD): 5000)']],
   ])('brackets around an amount change the shape: %s', (bare, bracketed) => {
     for (const text of bracketed) expect([text, shape(text)]).not.toEqual([text, shape(bare)]);
+  });
+
+  test.each([
+    ['تحويل إليّ\nعلي 5,000 د.ع', 'تحويل إلى\nعلي 5,000 د.ع'],
+    ['Ali » Sara 5,000 IQD', 'Ali « Sara 5,000 IQD'],
+    ['Ali › Sara 5,000 IQD', 'Ali ‹ Sara 5,000 IQD'],
+    ['دَفعت 5,000 د.ع', 'دُفعت 5,000 د.ع'],
+    ['••to•• 5,000 IQD', '••from•• 5,000 IQD'],
+    ['••-to-•• 5,000 IQD', '••-at-•• 5,000 IQD'],
+    ['••CR•• 5,000 IQD', '••DR•• 5,000 IQD'],
+    ['••paid•• 5,000 IQD', '••sent•• 5,000 IQD'],
+    ['••me•• 5,000 IQD', '••my•• 5,000 IQD'],
+    ['••من•• 5,000 IQD', '••الى•• 5,000 IQD'],
+    ['+A•F• 5,000 IQD', '-A•F• 5,000 IQD'],
+  ])('opposite messages: %s', (a, b) => {
+    expect(shape(a)).not.toBe(shape(b));
+  });
+
+  test('quotes on a word are not in the shape', () => {
+    expect(shape('Paid 5,000 IQD at «Hiwa Market»')).toBe('paid {IQD} at hiwa market');
+    expect(shape('«5,000 IQD»')).toBe('{IQD}');
+  });
+
+  const ENGLISH = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec', 'January', 'February', 'March',
+    'April', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const ARABIC = [
+    'كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول',
+    'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+    'كانون الثاني/يناير', 'نيسان / أبريل',
+  ];
+  const KURDISH = [
+    'کانوونی دووەم', 'شوبات', 'ئازار', 'نیسان', 'ئایار', 'حوزەیران', 'تەممووز', 'تەمووز', 'ئاب', 'ئەیلوول', 'تشرینی یەکەم',
+    'تشرینی دووەم', 'کانوونی یەکەم',
+  ];
+  test.each([
+    ['on •• MONTH •••• ••:••', 'on # # # # {IQD}'],
+    ['on MONTH ••, ••••', 'on # # # {IQD}'],
+    ['on ••-MONTH-••••', 'on # {IQD}'],
+    ['on ••/MONTH/••••', 'on # {IQD}'],
+    ['on MONTH ••', 'on # # {IQD}'],
+    ['on •• MONTH', 'on # # {IQD}'],
+  ])('a date has the same shape in every month: %s', (date, expected) => {
+    for (const month of [...ENGLISH, ...ARABIC, ...KURDISH, 'DECEMBER'])
+      expect([month, shape(`${date.replace('MONTH', month)}, 5,000 IQD`)]).toEqual([month, expected]);
+  });
+
+  test('day endings and times', () => {
+    for (const day of ['•st', '•nd', '•rd', '••th', '••'])
+      expect(shape(`on ${day} December, 5,000 IQD`)).toBe('on # # {IQD}');
+    expect(shape('••ی کانوونی یەکەم 5,000 IQD')).toBe('# # {IQD}');
+    for (const time of ['••:••', '••:•• AM', '••:•• pm', '••:••PM', '••:•• p.m.', '••:•• ص', '••:•• م', '••:•• صباحًا', '••:•• مساءً', '••:•• پ.ن', '••:•• د.ن'])
+      expect([time, shape(`5,000 IQD at ${time} ref`)]).toEqual([time, '{IQD} at # ref']);
+    // Words that only look like a time or a month.
+    expect(shape('I am here, 5,000 IQD')).toBe('i am here {IQD}');
+    expect(shape('You may pay 5,000 IQD in May')).toBe('you may pay {IQD} in may');
+    expect(shape('••:•• من علي')).toBe('# من علي');
+  });
+
+  test('references of letters and digits', () => {
+    for (const ref of ['A•F•K••', 'A•AM•', '•BC••D•', '••••', 'AB-••-C•']) expect([ref, shape(`5,000 IQD ref ${ref}`)]).toEqual([ref, '{IQD} ref #']);
+    expect(shape('G-••••••')).toBe('g-#');
+    expect(shape('TRXN••K•')).toBe('trxn#');
   });
 
   test('other brackets do not change the shape', () => {

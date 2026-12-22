@@ -18,7 +18,10 @@ export type AmountToken = {
   options: AmountOption[];
   /** False when the amount may be wrong. A taught reading settles that, unless `alwaysAsk`. */
   sure: boolean;
-  /** The number may have swallowed part of a date, so no taught reading makes it certain. */
+  /**
+   * The number may have swallowed part of a date, or a word beside it changes its worth (`25 ألف`, `5 دينار كويتي`),
+   * so no taught reading makes it certain.
+   */
   alwaysAsk: boolean;
 };
 

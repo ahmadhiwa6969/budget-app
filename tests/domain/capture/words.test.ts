@@ -68,12 +68,16 @@ test('hasStopWord: other forms and spellings of the Arabic and Kurdish words', (
     // Arabic: endings
     'عملية غير ناجحة', 'رصيد غير كافي', 'رصيد غير كافٍ', 'أرصدة غير كافية', 'العملية مرفوضة', 'رفضت العملية', 'تم رفضها',
     'العملية ملغاة', 'العملية ملغية', 'ألغيت العملية', 'تم إلغاؤها', 'العملية معلقة', 'لم تتمكن من الدفع',
+    'لم تكتمل العملية', 'لم يكتمل الدفع', 'عملية غير مكتملة', 'تعذر الدفع', 'تعذرت العملية', 'وتعذر',
     // Arabic: attached words
     'وفشل الدفع', 'ففشل الدفع', 'وفشلت', 'ولم تتم العملية', 'فلم يتم الدفع', 'وغير ناجحة', 'ورفض', 'وإلغاء', 'بإلغاء', 'العملية المرفوضة', 'والملغاة',
     // Kurdish: endings, tenses, one or two words, and letters typed without their marks
     'ڕەتکرا', 'ڕەتکرانەوە', 'ڕەتکردنەوە', 'ڕەت کرایەوە', 'ڕەتدەکرێتەوە', 'رەت کرایەوە', 'ڕه\u200Cتکرایه\u200Cوه',
     'هەڵوەشێنرایەوە', 'هەڵدەوەشێتەوە', 'هەلوەشایەوە',
     'سەرکەوتوو نییە', 'سەرکەوتوو نیە', 'سەرکەوتو نەبوو', 'سەرکەوتوونەبوو', 'سەرنەکەوت', 'ناسەرکەوتوو', 'سەرکەوتوو نەبووە',
+    'پارەدان شکستی هێنا', 'شکستی هێناوە', 'ئەنجام نەدرا', 'ئەنجامنەدراوە',
+    // English
+    'Reversal of', 'Cancellation', 'Payment failure', 'Denied', 'Card decline', 'Voided', 'Payment not completed',
   ])
     expect([s, hasStopWord(s)]).toEqual([s, true]);
 });
@@ -91,4 +95,33 @@ test('hasStopWord stays fast on long repetitive texts', () => {
   for (const part of ['و', 'ل', 'ال', 'غير ', 'لم ', 'سەرکەوتوو ', 'ڕەت ', 'فش'])
     expect(hasStopWord(part.repeat(1_000).slice(0, 1_000))).toBe(false);
   expect(Date.now() - start).toBeLessThan(1_000);
+});
+
+test('guessMessage: a payment beside a balance is not "Not a payment"', () => {
+  for (const [text, action, amountIndex] of [
+    ['Balance: IQD 1,250,000. Paid 5,000 IQD', 'spent', 1],
+    ['Low balance alert: paid 5,000 IQD', 'spent', 0],
+    ['الرصيد: 1,250,000 د.ع. تم دفع 5,000 د.ع', 'spent', 1],
+    ['الرصيد 1,250,000 د.ع خصم 5,000 د.ع', 'spent', 1],
+    ['باڵانس 1,250,000 دینار، ٥,٠٠٠ دینار درا', 'spent', 1],
+    ['Balance IQD 1,250,000 IQD 5,000', null, 1],
+    ['Low balance. IQD 5,000 at Hiwa', null, 0],
+    ['Balance refund 5,000 IQD', 'refund', 0],
+    // Only the balance is readable, but this still says that something was paid.
+    ['Paid •••• at Hiwa. Balance: IQD 1,250,000', 'spent', null],
+    ['Balance: 1,250,000', 'ignore', null],
+  ] as const)
+    expect([text, guessMessage(text)]).toMatchObject([text, { action, amountIndex }]);
+});
+
+test('guessMessage: attached "and", and fees', () => {
+  expect(guessMessage('دفع 5,000 د.ع والرصيد 1,250,000')).toMatchObject({ action: 'spent', amountIndex: 0 });
+  expect(guessMessage('الرصيد 1,250,000 د.ع وخصم 5,000 د.ع')).toMatchObject({ action: 'spent', amountIndex: 1 });
+  for (const text of ['Paid •••• at Hiwa. Fee 250 IQD', 'Paid •••• at Hiwa. Fees: 250 IQD', 'دفع •••• رسوم 250 د.ع', 'دفع •••• والعمولة 250 د.ع'])
+    expect([text, guessMessage(text)]).toMatchObject([text, { action: 'spent', amountIndex: null }]);
+});
+
+test('guessMessage reads words whatever their marks and letter forms', () => {
+  expect(guessMessage('تمَّ دَفع 5,000 د.ع إلى علي')).toMatchObject({ action: 'spent' });
+  expect(guessedName('تم دفع 5,000 د.ع إلى علي')).toBe('علي');
 });

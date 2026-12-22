@@ -191,16 +191,29 @@ Reading a message
     file containing at least one text marked `"source": "user"`; a test enforces it. Real samples get
     invented names and amounts before they are committed.
 18. **Shape**: the message as normalised words, with each amount as `{IQD}`, `{USD}` or `{?}`, masked
-    numbers as `#`, line breaks as `⏎`, and the shop's name as `{name}`. Normalising uses the 4b
-    search rules (case, digits, Arabic letter forms) and drops zero-width joiners. Signs, symbols and
-    emoji stay, and so do brackets right around an amount (`({IQD})`), because they can mean minus. Brackets
-    around only the currency (`Amount (IQD): 5000`) do not count. A rule matches only if every other word
+    numbers as `#`, line breaks as `⏎`, and the shop's name as `{name}`. Words are in lower
+    case with ASCII digits and without zero-width joiners. Arabic letter forms and vowel marks stay, because
+    `إليّ` (to me) and `إلى` (to) are opposites; the 4b search rules are used only for the word lists and for
+    comparing names. Signs, symbols, emoji and a freestanding `»` or `«` stay, and so do brackets right around an amount (`({IQD})`), because they can mean minus. Brackets
+    around only the currency (`Amount (IQD): 5000`) do not count. So that a wording is taught once and not
+    every month: a month name beside a masked number becomes `#` (a name of two words, such as `كانون الأول`,
+    becomes one `#`), AM or PM after a masked number is dropped (also ص، م، صباحًا، مساءً، پ.ن، د.ن), and a
+    reference that mixes letters and two or more groups of digits becomes `#`. In such a reference, words of
+    more than three letters, short words such as "to" or "CR", and all Arabic and Kurdish letters stay,
+    because they can show the direction. A rule matches only if every other word
     is the same.
 19. **Amounts**: Western, Arabic-Indic and Persian digits; `,` `٬` `،` and non-breaking spaces
     group thousands (`،` only in strict groups of three, never as a decimal); `٫` is a decimal. Zero decimals on IQD are dropped (`25,000.000` is 25,000).
     **Uncertain**, so never entered until taught: one dot before exactly three digits (`25.000`), groups
     split by a normal space, `12,50`, an amount with no currency. The form offers each possible reading;
     the chosen reading is remembered with the rule. IQD with real decimals is not read at all.
+    **Uncertain every time**, even when the wording is taught, because no reading gives the right amount:
+    - groups split by a space right after a date (`•• Dec 26 500 IQD`);
+    - a scale word or smaller unit beside the amount or its currency: `25 ألف`, `هەزار`, `مليون`, `thousand`,
+      `K`, `million`, "and a half", "and 50 cents"; also before it, as in `•• ألف و 500 دينار`;
+    - another country's dinar or dollar, by nationality or currency code: `5 دينار كويتي`, `دیناری کوەیتی`,
+      `$100 CAD`;
+    - a multiple: `5,000 IQD x 3`, `each`.
 20. **Actions** a message can mean: Spent, Money in, Refund, Moved to another account, Moved in from
     another account, Not a payment.
 21. **Entered without asking** only if all hold: one matching rule; action Spent or Moved; the amount
@@ -211,16 +224,18 @@ Reading a message
     assign money that does not exist.
 23. **Stop words** (declined, failed, cancelled, reversed, pending, request, in three languages) force
     a check even for taught wording, unless the rule is Not a payment. **Balance messages** are
-    prefilled as Not a payment; in "spent X, balance Y" the amount after a balance word is not
-    prefilled. These lists are assumptions; the exact-wording rule is the real protection.
+    prefilled as Not a payment, but never when a word for paying, receiving or refunding is present; in
+    "spent X, balance Y" the first amount after a balance word in the same clause is not prefilled, and
+    neither is one after a fee word. These lists are assumptions; the exact-wording rule is the real protection.
     The stop words, chosen to ask too often rather than miss a decline:
     - English, whole words: declined, failed, rejected, refused, cancelled, canceled, reversed, unsuccessful,
-      insufficient, pending, request, requested, unable.
+      insufficient, pending, request, requested, unable, reversal, cancellation, failure, denied, decline,
+      voided, not completed.
     - Arabic, with any ending (`غير ناجحة`, `غير كافية`): مرفوض، رفض، فشل، ملغي، ملغا، معلق، لم تتم، لم يتم،
-      غير ناجح، غير كاف. As whole words: إلغاء, إلغاؤه, إلغاؤها, إلغائه, إلغائها, ألغي, ألغيت. All of them also
+      غير ناجح، غير كاف، لم تكتمل، لم يكتمل، غير مكتمل، تعذر. As whole words: إلغاء, إلغاؤه, إلغاؤها, إلغائه, إلغائها, ألغي, ألغيت. All of them also
       with و, ف, ب, ل or ال attached (`وفشل`).
     - Kurdish, with any ending: ڕەتکر، ڕەتدەکر، هەڵوەش، هەڵدەوەش، سەرکەوتوو نەبوو، سەرکەوتوو نییە، سەرنەکەوت،
-      ناسەرکەوت; also written as two words (`ڕەت کرایەوە`), as one, or with ر and ل for ڕ and ڵ.
+      ناسەرکەوت، شکستی هێنا، ئەنجام نەدرا; also written as two words (`ڕەت کرایەوە`), as one, or with ر and ل for ڕ and ڵ.
 24. **Not a payment** teaches Budget to ignore that wording. **Remove** drops one message and teaches
     nothing.
 25. **Captured rows are unapproved** and, like auto-entered schedules, already count in balances.
@@ -255,6 +270,7 @@ Accounts, payees, categories
     message is remembered for the payee chosen, so `CARREFOUR EBL ••` can become `Carrefour`. A name
     equal to an existing payee is known already. A new name always asks. *Reason*: it needs a category
     anyway, and extra words such as an unknown "was declined" cannot hide in the name's place.
+    *Limit*: digits in a name are masked, so `Cafe 11` and `Cafe 12` are both `Cafe ••` and get the same payee.
 34. **Category guess**: the payee's default category, else the category of most of that payee's
     spending in the last 180 days (at least 2 rows), never a system category. Else none, and the row
     shows under Needs a category. An automatic entry never changes a payee's default category.
