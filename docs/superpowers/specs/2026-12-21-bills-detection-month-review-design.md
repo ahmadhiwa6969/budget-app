@@ -215,16 +215,19 @@ Month review (`monthReview` in `src/domain/reports.ts`, `src/features/review/`)
     `Unassigned so far in {Month}: IQD …`. `now = computeBudget(input, currentMonth)
     .readyToAssign`.
     - `now > 0`: `Ready to Assign now: IQD …` and an **Assign it** button that closes the review and
-      returns to the existing Plan tab (`router.dismissTo('/(tabs)/plan')`; `push` and `navigate`
-      stack a second Plan).
+      returns to the existing Plan tab at the current month (`showCurrentMonthOnPlan()`, then
+      `router.dismissTo('/(tabs)/plan')`; `push` and `navigate` stack a second Plan).
     - `now = 0`: `Everything is assigned now.`
-    - `now < 0`: `You assigned IQD … more than you have.` (the positive amount), with no button.
+    - `now < 0`: `Ready to Assign is short by IQD ….` (the positive amount), with no button. Overspending
+      alone can cause it, so the text does not blame assigning.
 26. **Empty month**: with no budget line in the month, the screen shows
     `Nothing was recorded in {Month}.` under the picker and no sections.
 27. **Route** `app/review.tsx` (`/review`, in `DataGate`), param `month` (`YYYY-MM`, default: the
     previous month). The title is `Your {Month}` (e.g. `Your November 2026`), with the existing
     `MonthSwitcher` as the picker, limited to `firstBudgetMonth … currentMonth`; arrows past the
-    limits do nothing (a `month` param outside the range is still shown as given). The current month adds the note `So far this month.`
+    limits do nothing. A malformed `month`, or one after the current month, is ignored (the default
+    shows); one before the first month is shown as given. The current month adds the note
+    `So far this month.`
 28. **Plan card**: `reviewCardMonth(today, handled, firstMonth)` returns the previous month when
     today's day is 1–7, the previous month is not `handled`, and the budget has data in or before
     it (`firstBudgetMonth ≤ previous`). Otherwise it returns null. The card sits at the top of the

@@ -178,7 +178,8 @@ export function computeBudget(input: BudgetInput, month: string): MonthView {
       if (isTarget) rows[id] = { assigned: a, activity: act, available, carried };
     }
     if (m === lastMonth) result.overspentLastMonth = overspent;
-    if (!isTarget) overspentBefore += overspent;
+    if (isTarget) break; // not only `m <= month`: the month after 9999-12 sorts before it
+    overspentBefore += overspent;
   }
 
   result.needsCategory = needs.get(month) ?? 0;

@@ -252,3 +252,8 @@ test('lifetimeActivity sums a category over every month (Money owed: lent − re
   expect(computeBudget(input, '2026-12').lifetimeActivity).toEqual({ karwan: -60_000 });
   expect(computeBudget(input, '2026-11').lifetimeActivity).toEqual({ karwan: -60_000 });
 });
+
+test('December 9999 ends: the month after it has a longer year and sorts before it', () => {
+  const v = computeBudget({ ...empty, transactions: [tx({ cat: 'rta', date: '9999-11-01', iqd: 5000 })] }, '9999-12');
+  expect(v.readyToAssign).toBe(5000);
+});

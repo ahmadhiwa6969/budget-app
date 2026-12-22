@@ -16,6 +16,7 @@ import type { Payee } from '../../domain/types';
 import { Button, MonthSwitcher } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { ScreenHeader } from '../categories/ScreenHeader';
+import { showCurrentMonthOnPlan } from '../plan/planMonth';
 import { useReportInput } from '../reports/useReportInput';
 import { useRows } from '../shared/useRows';
 import { dateLabel } from '../transactions/format';
@@ -130,12 +131,18 @@ function Sections({ review, current }: { review: MonthReview; current: boolean }
           <>
             <Text style={styles.body}>{`Ready to Assign now: ${iqd(review.readyToAssignNow)}`}</Text>
             {/* dismissTo returns to the open tabs; push and navigate would stack a second Plan. */}
-            <Button label="Assign it" onPress={() => router.dismissTo('/(tabs)/plan' as Href)} />
+            <Button
+              label="Assign it"
+              onPress={() => {
+                showCurrentMonthOnPlan();
+                router.dismissTo('/(tabs)/plan' as Href);
+              }}
+            />
           </>
         ) : (
           <Text style={styles.body}>
             {review.readyToAssignNow < 0
-              ? `You assigned ${iqd(-review.readyToAssignNow)} more than you have.`
+              ? `Ready to Assign is short by ${iqd(-review.readyToAssignNow)}.`
               : 'Everything is assigned now.'}
           </Text>
         )}

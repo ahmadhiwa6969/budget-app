@@ -128,7 +128,7 @@ describe('review screen', () => {
     await press('Landlord, USD 100.00 · IQD 132,000, 20 Nov 2026');
     expect(mockPush).toHaveBeenCalledTimes(1);
     // 1,000,000 income − 900,000 assigned − 496,000 overspent in October − 50,000 overspent in November.
-    expect(screen.getByText('You assigned IQD 446,000 more than you have.')).toBeTruthy();
+    expect(screen.getByText('Ready to Assign is short by IQD 446,000.')).toBeTruthy();
     expect(screen.queryByText('Everything is assigned now.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Assign it' })).toBeNull();
   });
@@ -137,7 +137,7 @@ describe('review screen', () => {
     // 1,000,000 income − 100,000 overspent in October − 900,000 assigned.
     await mount(<ReviewScreen month="2026-11" />, ({ services, ids }) => services.assign(ids.Groceries, '2026-11', 900_000));
     expect(await screen.findByText('Everything is assigned now.')).toBeTruthy();
-    expect(screen.queryByText(/^You assigned/)).toBeNull();
+    expect(screen.queryByText(/short by/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Assign it' })).toBeNull();
   });
 

@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { autoAssign, type AutoAssignStrategy } from '../../domain/autoAssign';
@@ -20,6 +20,7 @@ import { BillSuggestions } from './BillSuggestions';
 import { CategoryRow, type PlanRow } from './CategoryRow';
 import { ComingUp } from './ComingUp';
 import { MoveMoneySheet } from './MoveMoneySheet';
+import { useShowCurrentMonth } from './planMonth';
 import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
@@ -49,6 +50,7 @@ export function PlanScreen() {
   const router = useRouter();
   const services = useServices();
   const [month, setMonth] = useState(() => today().slice(0, 7));
+  useShowCurrentMonth(useCallback(() => setMonth(today().slice(0, 7)), []));
   const [filter, setFilter] = useState<Filter>('all');
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
