@@ -1,9 +1,10 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import AddRoute from '../../app/add';
 import type { Repository } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
+import { occurrenceAt } from '../../src/domain/schedule';
 import type { Account, Category, CategoryGroup, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
 import { addDays } from '../../src/features/transactions/format';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
@@ -1004,6 +1005,94 @@ describe('quick add: repeat', () => {
     expect(screen.queryByRole('button', { name: /^Repeat, / })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Schedule, Edit schedule' }));
     expect(mockPush).toHaveBeenCalledWith(`/schedule/${scheduleId}`);
+  });
+
+  const PRESET_CAPTION = 'Save to schedule this bill. This transaction becomes the first one.';
+
+  test('Schedule it links the newest row and enters nothing new', async () => {
+    const date = addDays(today(), -1);
+    let id = '';
+    let txCountBefore = 0;
+    const { repo } = await mount(async (s, repo) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date, amount: -35_000, payeeName: 'Earthlink' })).id;
+      txCountBefore = (await repo.list('transactions')).length;
+      return { id, repeat: 'month' };
+    });
+    expect(screen.getByText(PRESET_CAPTION)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Repeat, Every month' })).toBeTruthy();
+    expect(remindMe()).toHaveProp('value', true);
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    const all = await schedules(repo);
+    expect(all).toHaveLength(1);
+    // Anchored on the newest row's day, so the next occurrence is one month after it.
+    const shape = { rule: { freq: 'month' as const, every: 1 }, startDate: date, anchorDay: Number(date.slice(8, 10)), endDate: null, maxCount: null };
+    expect(all[0]).toMatchObject({ ...shape, enteredCount: 1, amount: -35_000, remind: true, nextDate: occurrenceAt(shape, 1) });
+    expect((await repo.get<Transaction>('transactions', id))!.scheduleId).toBe(all[0].id);
+    expect(await repo.list('transactions')).toHaveLength(txCountBefore);
+  });
+
+  test('setting a preset Repeat back to Never hides the caption and saves no schedule', async () => {
+    const { repo } = await mount(async (s) => {
+      const c = await cash(s);
+      return { id: (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000 })).id, repeat: 'week' };
+    });
+    await pickRepeat('Never');
+    expect(screen.queryByText(PRESET_CAPTION)).toBeNull();
+    await fireEvent.press(save('Save changes'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await schedules(repo)).toEqual([]);
+  });
+
+  test('repeat param is ignored for a row that already has a schedule', async () => {
+    await mount(async (s, repo) => {
+      const c = await cash(s);
+      const { id: scheduleId } = await s.createSchedule({
+        accountId: c.id, amount: -5_000, name: 'Gym', rule: { freq: 'week', every: 1 }, startDate: today(), remind: true,
+      });
+      const [row] = await repo.list<Transaction>('transactions', { scheduleId });
+      return { id: row.id, repeat: 'month' };
+    });
+    expect(screen.queryByText(PRESET_CAPTION)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Repeat, / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Schedule, Edit schedule' })).toBeTruthy();
+  });
+
+  test('repeat param is ignored for a split, a transfer, a new entry and an unknown value', async () => {
+    const expectNoPreset = () => {
+      expect(screen.queryByText(PRESET_CAPTION)).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Repeat, Every/ })).toBeNull();
+    };
+    const seedRow = async (kind: 'split' | 'transfer' | 'plain', s: Services, repo: Repository) => {
+      const c = await cash(s);
+      if (kind === 'transfer') {
+        const fib = await s.createAccount({ name: 'FIB', type: 'card', currency: 'IQD', startingBalance: 0 });
+        await s.addTransfer({ fromAccountId: c.id, toAccountId: fib.id, date: today(), amount: 5_000 });
+        return (await repo.list<Transaction>('transactions')).find((t) => t.kind === 'transfer')!.id;
+      }
+      const splits =
+        kind === 'split'
+          ? [
+              { categoryId: (await cat(repo, 'Groceries')).id, amount: -2_000 },
+              { categoryId: (await cat(repo, 'Fuel')).id, amount: -3_000 },
+            ]
+          : undefined;
+      return (await s.addTransaction({ accountId: c.id, date: today(), amount: -5_000, splits })).id;
+    };
+    for (const kind of ['split', 'transfer'] as const) {
+      await mount(async (s, repo) => ({ id: await seedRow(kind, s, repo), repeat: 'month' }));
+      expectNoPreset();
+      await cleanup();
+    }
+    await mount(async (s) => {
+      await cash(s);
+      return { repeat: 'month' };
+    });
+    expectNoPreset();
+    await cleanup();
+    await mount(async (s, repo) => ({ id: await seedRow('plain', s, repo), repeat: 'day' }));
+    expectNoPreset();
   });
 });
 

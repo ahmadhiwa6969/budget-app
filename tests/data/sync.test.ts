@@ -15,7 +15,7 @@ import {
 import { backfillLooksAfterFirstSync } from '../../src/data/sync/lookBackfill';
 import { createServices } from '../../src/data/services';
 import type { Account, Assignment, Budget, BudgetSetting, Category, Payee } from '../../src/domain/types';
-import { budgetSettingId } from '../../src/domain/budgetSettings';
+import { budgetSettingId, dismissedBillKeys } from '../../src/domain/budgetSettings';
 
 const BUDGET = '01900000-0000-7000-8000-0000000000b1';
 const ALL: TableName[] = [
@@ -232,6 +232,37 @@ describe('syncEngine', () => {
     expect(remote.get('budget_settings', row.id)).toEqual(row);
     await b.engine.syncNow();
     expect(await b.repo.get<BudgetSetting>('budget_settings', row.id)).toEqual(row);
+  });
+
+  test('bills dismissed offline on two devices: the same one converges on one row, different ones both survive', async () => {
+    const remote = new FakeRemote();
+    const a = device(remote);
+    const b = device(remote);
+    const onA = createServices(a.repo, () => 1000);
+    const onB = createServices(b.repo, () => 1000);
+    await onA.seedBudget('Home', []);
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+
+    remote.offline = true;
+    await onA.dismissBill('month|IQD|p:both');
+    await onA.dismissBill('month|IQD|p:only-a');
+    await onB.dismissBill('month|IQD|p:both');
+    await onB.dismissBill('week|IQD|p:only-b');
+    expect((await a.engine.syncNow()).status).toBe('offline');
+    expect((await b.engine.syncNow()).status).toBe('offline');
+
+    remote.offline = false;
+    for (const d of [a, b, a]) expect((await d.engine.syncNow()).status).toBe('idle');
+
+    const expected = ['month|IQD|p:both', 'month|IQD|p:only-a', 'week|IQD|p:only-b'];
+    const byId = (rows: Row[]) => [...rows].sort((x, y) => (x.id < y.id ? -1 : 1));
+    const rowsA = await a.repo.list<BudgetSetting>('budget_settings');
+    const rowsB = await b.repo.list<BudgetSetting>('budget_settings');
+    expect(rowsA.map((r) => r.key).sort()).toEqual(expected.map((k) => `bill-dismissed:${k}`));
+    expect(byId(rowsB)).toEqual(byId(rowsA));
+    expect(byId(remote.rows('budget_settings'))).toEqual(byId(rowsA));
+    expect([...dismissedBillKeys(rowsA)].sort()).toEqual(expected);
   });
 
   test('retry push is idempotent', async () => {

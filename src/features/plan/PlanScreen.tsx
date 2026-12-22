@@ -16,6 +16,7 @@ import { useBudget, useServices } from '../data';
 import { RTA_TIP } from '../onboarding';
 import { AssignSheet } from './AssignSheet';
 import { AUTO_CHOICES, AutoAssignSheet } from './AutoAssignSheet';
+import { BillSuggestions } from './BillSuggestions';
 import { CategoryRow, type PlanRow } from './CategoryRow';
 import { ComingUp } from './ComingUp';
 import { MoveMoneySheet } from './MoveMoneySheet';
@@ -198,6 +199,7 @@ export function PlanScreen() {
               <Tip {...RTA_TIP} />
             </View>
             <ComingUp folded={folded.has('coming-up')} onToggle={() => toggle('coming-up')} />
+            <BillSuggestions />
             <View style={styles.chips}>
               <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
               <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />
