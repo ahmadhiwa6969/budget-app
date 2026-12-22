@@ -224,6 +224,11 @@ describe('amounts that no reading can express', () => {
     'Paid • x 5,000 IQD',
     'دفع 5,000 د.ع × •',
     'دفع • × 5,000 د.ع',
+    // Also when the hidden number has decimals.
+    'Paid 5,000 IQD x •.•',
+    'Paid 750 IQD x ••.• L',
+    'Paid •.• x 5,000 IQD',
+    'دفع •.•• × 5,000 د.ع',
   ])('a scale word or a smaller unit: %s', (text) => {
     expect(only(text)).toMatchObject(ALWAYS);
   });

@@ -66,6 +66,22 @@ test('guessMessage: where a name ends', () => {
   expect(guessedName('Paid IQD 5,000 at Ali» Sara')).toBe('Ali');
 });
 
+test('guessMessage: no name before a hidden weekday, which can be the last name', () => {
+  for (const text of [
+    'تم دفع 5,000 د.ع إلى علي جمعة ••/••/•••• ••:••',
+    'تم دفع 5,000 د.ع إلى علي الخميس ••/••',
+    '٥,٠٠٠ دینار درا بۆ علي یەک شەممە ••/••',
+    'Paid IQD 5,000 to Ali Tue ••/••',
+    'Paid IQD 5,000 to Ali (Tue) ••/•• from Sara',
+  ])
+    expect([text, guessedName(text)]).toEqual([text, null]);
+  // Other hidden words and numbers after a name, and a weekday further on, leave the guess alone.
+  expect(guessedName('Paid IQD 5,000 to Ali Dec ••')).toBe('Ali');
+  expect(guessedName('Paid IQD 5,000 to Ali ••/•• Tue')).toBe('Ali');
+  expect(guessedName('Paid IQD 5,000 to Ali on Tue ••/••')).toBe('Ali');
+  expect(guessedName('Paid IQD 5,000 to Ali\nTue ••/••')).toBe('Ali');
+});
+
 test('hasStopWord: other forms and spellings of the Arabic and Kurdish words', () => {
   for (const s of [
     // Arabic: endings

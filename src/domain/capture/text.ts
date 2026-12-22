@@ -166,12 +166,15 @@ const LETTER_BEFORE = new RegExp(`[0-9${MASK}] ?(?:k|m|mn|b|bn)${NO_LETTER}${LIN
 const LAST_LINE = new RegExp(`[^${LINE_BREAK}]*$`);
 /** `25 K.` can end a sentence; `5,000 IQD M. Ali` and `IQD 5,000 M. Ali` have an initial. */
 const SMALL_NUMBER = /^[0-9]{1,3}(?:[.٫][0-9]+)?$/;
-/** `5,000 IQD x 3`: the payment is a multiple of the amount. Longer numbers end a card number: `x••••`. */
+/**
+ * `5,000 IQD x 3`: the payment is a multiple of the amount. Longer numbers end a card number: `x••••`.
+ * A dot is a decimal point here, not part of a date: `x •.•` is a multiple too.
+ */
 const TIMES_AFTER = new RegExp(
-  `^${LINE_GAP}(?:[x×*]${SPACE}?[0-9${MASK}]{1,3}(?![-/.:]?[0-9${MASK}])|each${NO_LETTER})`,
+  `^${LINE_GAP}(?:[x×*]${SPACE}?[0-9${MASK}]{1,3}(?![-/:]?[0-9${MASK}])|each${NO_LETTER})`,
   'iu',
 );
-const TIMES_BEFORE = new RegExp(`(?<![0-9${MASK}][-/.:]?)[0-9${MASK}]{1,3}${SPACE}?[x×*]${LINE_GAP}$`, 'i');
+const TIMES_BEFORE = new RegExp(`(?<![0-9${MASK}][-/:]?)[0-9${MASK}]{1,3}${SPACE}?[x×*]${LINE_GAP}$`, 'i');
 const HIDDEN_SCALED = new RegExp(`${MASK} ?${SCALE_WORD}${NO_LETTER}`, 'u');
 
 /** Whose dinar or dollar it is, when not Iraq's or the United States'. */
@@ -355,6 +358,12 @@ const WEEKDAY_NAME = new RegExp(
   `(?<=${DATE_MARK}${WEEKDAY_GAP})(?<!\\p{L})${WEEKDAY}${NO_LETTER}|(?<!\\p{L})${WEEKDAY}${NO_LETTER}(?=${WEEKDAY_GAP}${DATE_MARK})`,
   'gu',
 );
+
+const ONLY_WEEKDAY = new RegExp(`^${WEEKDAY}$`, 'u');
+
+/** Whether a token is a weekday that is hidden because it stands beside a date. It can still be a last name. */
+export const isHiddenWeekday = (text: string, t: CaptureToken | undefined) =>
+  t?.kind === 'number' && ONLY_WEEKDAY.test(sameLengthLetters(text.slice(t.start, t.end)));
 
 /**
  * The text at the same length, with the month and weekday of a date hidden like its digits, and without AM or PM.

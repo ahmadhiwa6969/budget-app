@@ -1,5 +1,5 @@
 import { normaliseText } from '../search';
-import { captureTokens, isArrow } from './text';
+import { captureTokens, isArrow, isHiddenWeekday } from './text';
 import type { CaptureAction, CaptureToken, Guess, NameRange } from './types';
 
 // These word lists are assumptions: nobody has checked them against a real message from any payment app. They only
@@ -79,8 +79,11 @@ function guessAction(tokens: CaptureToken[]): CaptureAction | null {
   return has(OUT) ? 'spent' : 'money_in';
 }
 
-/** The words after the first "at", "to" or "from" that has a name behind it. */
-function guessName(tokens: CaptureToken[]): NameRange | null {
+/**
+ * The words after the first "at", "to" or "from" that has a name behind it. None when a hidden weekday follows them:
+ * in `إلى علي جمعة ••/••` it can be the last name, and علي alone would be another person.
+ */
+function guessName(text: string, tokens: CaptureToken[]): NameRange | null {
   for (let i = 0; i < tokens.length; i++) {
     if (!BEFORE_NAME.has(wordOf(tokens[i])) || tokens[i].endsClause) continue;
     // `at «Hiwa»`: the name stands between the guillemets.
@@ -91,7 +94,7 @@ function guessName(tokens: CaptureToken[]): NameRange | null {
       if (next?.kind !== 'word' || !HAS_LETTER.test(next.norm) || AFTER_NAME.has(wordOf(next))) break;
       to++;
     }
-    if (to >= from) return { from, to };
+    if (to >= from) return isHiddenWeekday(text, tokens[to + 1]) ? null : { from, to };
   }
   return null;
 }
@@ -99,7 +102,7 @@ function guessName(tokens: CaptureToken[]): NameRange | null {
 /** Prefills the form for wording that was never taught. Null where the message does not say. */
 export function guessMessage(text: string): Guess {
   const tokens = captureTokens(text);
-  const name = guessName(tokens);
+  const name = guessName(text, tokens);
 
   let sawBalance = false;
   /** The balance or fee word whose amount has not come yet, and the tokens since. */
