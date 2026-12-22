@@ -5,6 +5,9 @@ import type { ExpoConfig } from 'expo/config';
 const baseUrl = process.env.EXPO_BASE_URL; // web only, e.g. "/budget-app" for GitHub project pages
 const projectId = process.env.EAS_PROJECT_ID ?? '08c691b2-3a9b-4e1e-a514-eb09f706abc5'; // EAS project (not a secret)
 
+// Payment capture is asked for per build: Play Protect may block an APK that has a notification listener.
+const withCapture = process.env.BUDGET_CAPTURE === '1';
+
 const config: ExpoConfig = {
   name: 'Budget',
   slug: 'budget-app',
@@ -42,6 +45,7 @@ const config: ExpoConfig = {
       },
     ],
     './modules/budget-widgets/plugin/withBudgetWidgets',
+    ...(withCapture ? ['./modules/notification-capture/plugin/withNotificationCapture'] : []),
     ['expo-notifications', { icon: './assets/images/android-icon-monochrome.png', defaultChannel: 'bills' }],
   ],
   experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },
