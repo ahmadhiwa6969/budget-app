@@ -96,6 +96,134 @@ describe('createSchedule', () => {
     expect(s.enteredCount).toBe(1);
   });
 
+  test('either leg of a transfer leads to the same schedule', async () => {
+    const { repo, svc, cash, bank } = await seeded();
+    const [from, to] = await svc.addTransfer({ fromAccountId: cash.id, toAccountId: bank.id, amount: 1000, date: TODAY });
+    const input: ScheduleInput = {
+      accountId: cash.id, transferAccountId: bank.id, amount: -1000, rule: { freq: 'week', every: 1 }, startDate: TODAY, remind: false,
+    };
+    const one = await svc.createSchedule({ ...input, firstTransactionId: from.id }, TODAY);
+    const two = await svc.createSchedule({ ...input, firstTransactionId: to.id }, TODAY);
+    expect(two.id).toBe(one.id);
+    expect(await repo.list('scheduled_transactions')).toHaveLength(1);
+    expect((await scheduled(repo, one.id)).map((r) => r.id).sort()).toEqual([from.id, to.id].sort());
+  });
+
+  test('scheduling the same row again keeps a schedule that has moved on, and enters nothing twice', async () => {
+    const { repo, svc, base, cash, rent } = await seeded();
+    const t = await svc.addTransaction({ accountId: cash.id, date: TODAY, amount: -400_000, categoryId: rent });
+    const input = { ...base, firstTransactionId: t.id };
+    const s = await svc.createSchedule(input, TODAY);
+    expect(await svc.autoEnterDue('2027-01-14')).toBe(1);
+
+    const again = await svc.createSchedule({ ...input, amount: -450_000 }, '2027-01-14');
+    expect(again).toMatchObject({ id: s.id, amount: -450_000, enteredCount: 2, nextDate: '2027-02-14' });
+    // Another rhythm does not restart it from the first row.
+    const weekly = await svc.createSchedule({ ...input, rule: { freq: 'week', every: 1 } }, '2027-01-14');
+    expect(weekly).toMatchObject({ id: s.id, rule: { freq: 'month', every: 1 }, enteredCount: 2, nextDate: '2027-02-14' });
+    expect((await scheduled(repo, s.id)).map((r) => r.date)).toEqual([TODAY, '2027-01-14']);
+    expect(await repo.list('scheduled_transactions')).toHaveLength(1);
+  });
+
+  test('scheduling the same row again keeps a schedule re-anchored to a later start', async () => {
+    const { repo, svc, base, cash, rent } = await seeded();
+    const t = await svc.addTransaction({ accountId: cash.id, date: TODAY, amount: -400_000, categoryId: rent });
+    const s = await svc.createSchedule({ ...base, firstTransactionId: t.id }, TODAY);
+    const moved = await svc.updateSchedule(s.id, { rule: { freq: 'week', every: 1 }, startDate: '2027-01-02' }, TODAY);
+    expect(moved).toMatchObject({ enteredCount: 0, nextDate: '2027-01-02' });
+    expect(await svc.createSchedule({ ...base, firstTransactionId: t.id }, TODAY)).toMatchObject({
+      id: s.id, rule: { freq: 'week', every: 1 }, startDate: '2027-01-02', enteredCount: 0, nextDate: '2027-01-02',
+    });
+    // Once it has entered a row, a count of 1 is not mistaken for a new schedule either.
+    expect(await svc.autoEnterDue('2027-01-02')).toBe(1);
+    expect(await svc.createSchedule({ ...base, firstTransactionId: t.id }, '2027-01-02')).toMatchObject({
+      startDate: '2027-01-02', enteredCount: 1, nextDate: '2027-01-09',
+    });
+    expect((await scheduled(repo, s.id)).map((r) => r.date)).toEqual([TODAY, '2027-01-02']);
+  });
+
+  test('scheduling a row again after its schedule was deleted uses a new id', async () => {
+    const { repo, svc, base, cash, rent } = await seeded();
+    const t = await svc.addTransaction({ accountId: cash.id, date: TODAY, amount: -400_000, categoryId: rent });
+    const input = { ...base, firstTransactionId: t.id };
+    const ids = new Set<string>();
+    for (let i = 0; i < 3; i++) {
+      const s = await svc.createSchedule(input, TODAY);
+      expect(s).toMatchObject({ enteredCount: 1, nextDate: '2027-01-14' });
+      // A repeat of the save still finds the live one.
+      expect((await svc.createSchedule(input, TODAY)).id).toBe(s.id);
+      ids.add(s.id);
+      if (i < 2) await svc.deleteSchedule(s.id);
+    }
+    expect(ids.size).toBe(3);
+    const live = await repo.list<ScheduledTransaction>('scheduled_transactions');
+    expect(live).toHaveLength(1);
+    expect((await scheduled(repo, live[0].id)).map((r) => r.id)).toEqual([t.id]);
+  });
+
+  test('a month-end first row keeps its day after a short month', async () => {
+    const { svc, base, cash, rent } = await seeded();
+    const t = await svc.addTransaction({ accountId: cash.id, date: '2027-01-31', amount: -400_000, categoryId: rent });
+    const s = await svc.createSchedule({ ...base, startDate: '2027-01-31', firstTransactionId: t.id }, '2027-01-31');
+    expect(s).toMatchObject({ enteredCount: 1, nextDate: '2027-02-28', anchorDay: 31 });
+    expect(await svc.skipNext(s.id)).toMatchObject({ enteredCount: 2, nextDate: '2027-03-31' });
+  });
+
+  describe('on the web, where each write commits on its own', () => {
+    /** The seeded budget over a repository whose transaction() is not atomic (as supabaseRepository's). */
+    async function web() {
+      const ctx = await seeded();
+      let failing = false;
+      const repo: Repository = {
+        ...ctx.repo,
+        transaction: (fn) => fn(repo),
+        upsert: async (table, row) => {
+          if (failing && table === 'transactions') {
+            failing = false;
+            throw new TypeError('Failed to fetch');
+          }
+          return ctx.repo.upsert(table, row);
+        },
+      };
+      const svc = createServices(repo, (c) => RATES[c] as number);
+      const bill = await svc.addTransaction({
+        accountId: ctx.cash.id, date: '2026-12-05', amount: -35_000, categoryId: ctx.rent, payeeName: 'Earthlink',
+      });
+      const input: ScheduleInput = {
+        ...ctx.base, payeeName: 'Earthlink', name: null, amount: -35_000, startDate: bill.date, firstTransactionId: bill.id,
+      };
+      const failNextTransactionWrite = () => (failing = true);
+      const payments = async () => (await repo.list<Transaction>('transactions', { amount: -35_000 })).map((t) => t.date).sort();
+      return { repo, svc, bill, input, failNextTransactionWrite, payments };
+    }
+
+    test('a save that fails part-way and is saved again leaves one schedule and one payment a month', async () => {
+      const { repo, svc, bill, input, failNextTransactionWrite, payments } = await web();
+      failNextTransactionWrite();
+      await expect(svc.createSchedule(input, TODAY)).rejects.toThrow('Failed to fetch');
+      // The half-saved schedule is not due: the bill already recorded is not entered again.
+      expect(await svc.autoEnterDue(TODAY)).toBe(0);
+      expect(await payments()).toEqual(['2026-12-05']);
+
+      const s = await svc.createSchedule(input, TODAY);
+      expect(await repo.list('scheduled_transactions')).toEqual([s]);
+      expect(s).toMatchObject({ enteredCount: 1, nextDate: '2027-01-05' });
+      expect((await repo.get<Transaction>('transactions', bill.id))!.scheduleId).toBe(s.id);
+      await svc.autoEnterDue(TODAY);
+      await svc.autoEnterDue('2027-01-05');
+      expect(await payments()).toEqual(['2026-12-05', '2027-01-05']);
+    });
+
+    test('saving again with another rhythm applies it', async () => {
+      const { repo, svc, input, failNextTransactionWrite } = await web();
+      failNextTransactionWrite();
+      await expect(svc.createSchedule(input, TODAY)).rejects.toThrow('Failed to fetch');
+      const s = await svc.createSchedule({ ...input, rule: { freq: 'year', every: 1 } }, TODAY);
+      expect(s).toMatchObject({ rule: { freq: 'year', every: 1 }, enteredCount: 1, nextDate: '2027-12-05' });
+      expect(await repo.list('scheduled_transactions')).toHaveLength(1);
+    });
+  });
+
   test('transfer schedule writes both legs with deterministic linked ids', async () => {
     const { repo, svc, cash, bank } = await seeded();
     const s = await svc.createSchedule(

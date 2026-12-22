@@ -14,7 +14,7 @@ import {
 } from '../../src/data/sync/syncEngine';
 import { backfillLooksAfterFirstSync } from '../../src/data/sync/lookBackfill';
 import { createServices } from '../../src/data/services';
-import type { Account, Assignment, Budget, BudgetSetting, Category, Payee } from '../../src/domain/types';
+import type { Account, Assignment, Budget, BudgetSetting, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
 import { budgetSettingId, dismissedBillKeys } from '../../src/domain/budgetSettings';
 
 const BUDGET = '01900000-0000-7000-8000-0000000000b1';
@@ -263,6 +263,50 @@ describe('syncEngine', () => {
     expect(byId(rowsB)).toEqual(byId(rowsA));
     expect(byId(remote.rows('budget_settings'))).toEqual(byId(rowsA));
     expect([...dismissedBillKeys(rowsA)].sort()).toEqual(expected);
+  });
+
+  test('the same bill scheduled offline on two devices gives one schedule and one payment a month', async () => {
+    const remote = new FakeRemote();
+    const tables: TableName[] = [...ALL, 'scheduled_transactions'];
+    const a = device(remote, tables);
+    const b = device(remote, tables);
+    const onA = createServices(a.repo, () => 1000);
+    const onB = createServices(b.repo, () => 1000);
+    await onA.seedBudget('Home', []);
+    const cash = await onA.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const bill = await onA.addTransaction({ accountId: cash.id, date: '2026-12-05', amount: -35_000, payeeName: 'Earthlink' });
+    const sync = async () => {
+      for (const d of [a, b, a]) expect((await d.engine.syncNow()).status).toBe('idle');
+    };
+    await sync();
+
+    const input = {
+      accountId: cash.id,
+      payeeName: 'Earthlink',
+      amount: -35_000,
+      rule: { freq: 'month' as const, every: 1 },
+      startDate: '2026-12-05',
+      remind: true,
+      firstTransactionId: bill.id,
+    };
+    remote.offline = true;
+    await onA.createSchedule(input, '2026-12-21');
+    await onB.createSchedule(input, '2026-12-21');
+    remote.offline = false;
+    await sync();
+    await onA.autoEnterDue('2027-01-05');
+    await onB.autoEnterDue('2027-01-05');
+    await sync();
+
+    for (const d of [a, b]) {
+      const schedules = await d.repo.list<ScheduledTransaction>('scheduled_transactions');
+      expect(schedules).toEqual([expect.objectContaining({ enteredCount: 2, nextDate: '2027-02-05' })]);
+      const payments = await d.repo.list<Transaction>('transactions', { amount: -35_000 });
+      expect(payments.map((t) => [t.date, t.scheduleId]).sort()).toEqual([
+        ['2026-12-05', schedules[0].id],
+        ['2027-01-05', schedules[0].id],
+      ]);
+    }
   });
 
   test('retry push is idempotent', async () => {

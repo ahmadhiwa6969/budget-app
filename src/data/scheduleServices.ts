@@ -1,7 +1,7 @@
-import { assertRule, occurrenceAt, occurrenceId, planCatchUp, type Occurrence } from '../domain/schedule';
+import { assertRule, occurrenceAt, occurrenceId, planCatchUp, scheduleIdFrom, type Occurrence } from '../domain/schedule';
 import { assertDate, assertInt, isLiabilityTransfer } from '../domain/transfers';
 import type { Account, Category, Payee, ScheduleRule, ScheduledTransaction, Transaction } from '../domain/types';
-import type { Repository } from './repository';
+import type { Repository, UpsertInput } from './repository';
 import { editable, must, today as localToday } from './serviceUtils';
 import type { AddTransactionInput, AddTransferInput } from './services';
 
@@ -144,6 +144,47 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     return { schedule: await saveCounts(tx, s, plan.nextIndex), entered };
   }
 
+  /**
+   * Saves the schedule whose occurrence 0 is the stored transaction `firstId`, then links that row
+   * (both legs of a transfer). Safe to repeat after a part-way failure (web writes are not atomic)
+   * and on a second device: the id comes from the transaction, and the schedule is written already
+   * past occurrence 0, so it is never due for a row the user has recorded.
+   */
+  async function saveFromFirst(tx: Repository, fields: ScheduleFields, firstId: string): Promise<ScheduledTransaction> {
+    const first = await must<Transaction>(tx, 'transactions', firstId, 'Transaction');
+    const peer = first.transferPeerId ? await tx.get<Transaction>('transactions', first.transferPeerId) : null;
+    const rows = peer ? [first, peer] : [first];
+
+    // A deleted schedule's id is not reused: its occurrence ids may belong to rows it entered.
+    const storedAt = (n: number) =>
+      tx.getIncludingDeleted<ScheduledTransaction>('scheduled_transactions', scheduleIdFrom(first, n));
+    let n = 0;
+    let stored = await storedAt(n);
+    while (stored?.deleted) stored = await storedAt(++n);
+
+    const anchorDay = anchorOf(fields.startDate);
+    let timing: Partial<ScheduledTransaction> = {
+      anchorDay,
+      enteredCount: 1,
+      nextDate: occurrenceAt({ ...fields, anchorDay }, 1),
+    };
+    if (stored) {
+      const entered = await tx.list<Transaction>('transactions', { scheduleId: stored.id });
+      if (stored.enteredCount !== 1 || entered.some((t) => rows.every((r) => r.id !== t.id))) {
+        // Already running (entered, skipped or re-anchored since): its dates and counters stand.
+        const { rule, startDate, endDate, maxCount, enteredCount, nextDate } = stored;
+        timing = { rule, startDate, anchorDay: stored.anchorDay, endDate, maxCount, enteredCount, nextDate };
+      }
+    }
+    const s = await tx.upsert<ScheduledTransaction>('scheduled_transactions', {
+      ...fields,
+      ...timing,
+      id: scheduleIdFrom(first, n),
+    } as UpsertInput<ScheduledTransaction>);
+    for (const row of rows) await tx.upsert<Transaction>('transactions', { ...editable(row), scheduleId: s.id });
+    return s;
+  }
+
   /** Stores enteredCount and the nextDate it implies (null once finished). */
   function saveCounts(tx: Repository, s: ScheduledTransaction, enteredCount: number): Promise<ScheduledTransaction> {
     return tx.upsert<ScheduledTransaction>('scheduled_transactions', {
@@ -156,7 +197,8 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
   return {
     /**
      * Saves a schedule starting at `startDate` and enters its occurrences due by `today` approved
-     * (the user just confirmed them). With `firstTransactionId`, that row is occurrence 0.
+     * (the user just confirmed them). With `firstTransactionId`, that row is occurrence 0, and
+     * repeating the call updates the same schedule (see saveFromFirst).
      */
     async createSchedule(input: ScheduleInput, today: string = localToday()): Promise<ScheduledTransaction> {
       return repo.transaction(async (tx) => {
@@ -175,19 +217,14 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
         };
         await validate(tx, fields);
         if (fields.transferAccountId === null) fields.payeeId = await payeeIdFor(tx, input.payeeName);
-        let s = await tx.upsert<ScheduledTransaction>('scheduled_transactions', {
-          ...fields,
-          anchorDay: anchorOf(fields.startDate),
-          enteredCount: 0,
-          nextDate: fields.startDate,
-        });
-        if (input.firstTransactionId) {
-          const first = await must<Transaction>(tx, 'transactions', input.firstTransactionId, 'Transaction');
-          const peer = first.transferPeerId ? await tx.get<Transaction>('transactions', first.transferPeerId) : null;
-          for (const row of peer ? [first, peer] : [first])
-            await tx.upsert<Transaction>('transactions', { ...editable(row), scheduleId: s.id });
-          s = await saveCounts(tx, s, 1);
-        }
+        const s = input.firstTransactionId
+          ? await saveFromFirst(tx, fields, input.firstTransactionId)
+          : await tx.upsert<ScheduledTransaction>('scheduled_transactions', {
+              ...fields,
+              anchorDay: anchorOf(fields.startDate),
+              enteredCount: 0,
+              nextDate: fields.startDate,
+            });
         return (await catchUp(tx, s, today, true)).schedule;
       });
     },
