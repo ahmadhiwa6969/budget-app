@@ -1,0 +1,304 @@
+# Stage 4d — Notification capture — design
+
+Base: branch `feat/stage4d-notification-capture` from `main` (after 4c). Roadmap item "4d Notification
+capture". The owner asked for no interviews, so every choice below is a ruling (§ Rulings).
+
+**What we do not know.** We have no real notification from SuperQi / Qi Card, FIB or FastPay; the owner
+has been asked for some. A web search found none either. Every sample text in this document and in the
+tests is **invented** and says nothing about how these apps really write. The design therefore depends
+on no wording: the app learns each kind of message from the owner's own notifications.
+
+## What the user gets
+
+1. **More → Payment capture** (Android only, off by default). It explains what is read and kept, lets
+   the owner pick the payment apps and which account each belongs to, and walks through Android's
+   notification-access settings.
+2. **From your payment apps**, a card on Plan: `2 to approve · 1 to check`. It opens **Captured**.
+3. **Captured** has three parts:
+   - **Check these**: messages Budget will not enter alone. The form is prefilled from the message:
+     what it was, the amount, who was paid, account, category. **Save** enters it and teaches Budget
+     that kind of message.
+   - **Ready to approve**: transactions entered because the owner had already taught that kind of
+     message and that shop. Each has **Approve**; tapping the row opens it to edit or delete.
+   - **Possible duplicates**: captured transactions that also appear by hand, from a schedule, or from
+     a Money Lover import.
+4. The first message of each kind, and the first from each shop, always asks. After that, spending
+   and moves between own accounts enter by themselves and wait for approval.
+
+## Approaches considered
+
+**Who decides what a message means**
+
+- **A. Learn from the owner's own messages (picked).** The first message of a kind goes to Check
+  these. Saving it stores the wording with amounts, numbers and the shop's name taken out, plus what
+  it meant. Only an exact match of that wording is entered later. It works on day one with unknown
+  formats, in any language, and cannot turn a guess into money.
+- B. A generic parser that enters whatever it is fairly sure of. It has to guess direction from word
+  lists nobody has checked against these apps. We keep the parser, but only to prefill the check form.
+- C. Hand-written parsers per app. Best once real samples exist, impossible honestly today. The slot
+  for them is built and empty (Ruling 17).
+
+**Where the text is processed while the app is closed**
+
+- **A. Kotlin filters and queues; TypeScript processes the queue when Budget is opened (picked).** The
+  owner must open Budget to approve anyway, so nothing is lost by waiting.
+- B. Start the headless JS task from the listener, as the widget does. A widget tap is a documented
+  exemption for starting a foreground service from the background; receiving a notification as a
+  listener is not on that list [A5]. It would also start React for each payment.
+- C. Parse and write SQLite in Kotlin. That duplicates the money rules in untested code.
+
+**Where the privacy filter runs**
+
+- **A. A small pure-Kotlin gate before anything is stored (picked)**, tested on the JVM with
+  shared vectors, like the widget's keypad core.
+- B. Filter in TypeScript. One-time codes would already be on disk when the filter ran.
+
+## Facts and assumptions
+
+Checked on 22 Dec 2026. "Official" means the page itself was read.
+
+| # | Fact | Source |
+|---|---|---|
+| A1 | A listener is a service protected by `BIND_NOTIFICATION_LISTENER_SERVICE` with the `android.service.notification.NotificationListenerService` action. It should wait for `onListenerConnected()` before doing anything; `requestRebind()` (API 24) is the only call that is safe before that or after a disconnect. Callbacks run on the main thread. `getActiveNotifications()` returns what is still in the shade. Not available on low-RAM phones up to Android 10, or in a work profile. | Official: [NotificationListenerService](https://developer.android.com/reference/android/service/notification/NotificationListenerService) |
+| A2 | `isNotificationListenerAccessGranted()` exists from API 27. `ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS` (API 30) opens our own page; `ACTION_NOTIFICATION_LISTENER_SETTINGS` (API 22) opens the list and may be missing on some phones. | Official: [NotificationManager](https://developer.android.com/reference/android/app/NotificationManager), [Settings](https://developer.android.com/reference/android/provider/Settings) |
+| A3 | Android 15+ hides the content of notifications in which it detects a one-time code from ordinary listeners. The replacement text in AOSP is "Sensitive notification content hidden". | Official: [Android 15 behaviour changes](https://developer.android.com/about/versions/15/behavior-changes-all); text from [AOSP source](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/core/res/res/values/strings.xml) |
+| A4 | From Android 15, a force-stopped app stays stopped until the user opens it (or uses its widget). | Official: same page as A3 |
+| A5 | Apps targeting Android 12+ cannot start foreground services from the background except in listed cases. A widget tap is listed; a notification listener event is not. | Official: [Background start restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start) |
+| A6 | Doze suspends network and defers jobs, syncs and alarms. The page does not mention notification listeners. | Official: [Doze and App Standby](https://developer.android.com/training/monitoring-device-state/doze-standby) |
+| A7 | In AOSP the system itself binds the listener (`BIND_AUTO_CREATE`, `BIND_FOREGROUND_SERVICE`) and retries once, 10 s after a binding dies. | Read in [ManagedServices.java](https://github.com/aosp-mirror/platform_frameworks_base/blob/master/services/core/java/com/android/server/notification/ManagedServices.java); an implementation detail that phone makers may change |
+| A8 | Other apps are invisible to an app targeting Android 11+ unless declared in `<queries>`. | Official: [Package visibility](https://developer.android.com/training/package-visibility/declaring) |
+| A9 | Restricted settings: Settings → Apps → the app → More (⋮) → **Allow restricted settings**, then the on-screen steps (Android 13+). | Google's help page [12623953](https://support.google.com/android/answer/12623953), seen **only as a search extract** (the site is blocked in this environment) |
+| A10 | Notification access is one of the restricted settings for apps not installed from a store, and **Allow restricted settings** appears only after one blocked attempt. | Third parties, search extracts only: [Kaspersky](https://www.kaspersky.com/blog/android-restricted-settings/49991/), [CleanBrowsing](https://cleanbrowsing.org/support/mobile/disable-restricted-settings-android) |
+| A11 | **Play Protect may block installing the APK.** Google's guidance lists the notification listener among the permissions for which it automatically blocks apps installed from a browser, messaging app or file manager. Google reports the feature in 185 markets. Whether Iraq is one is **unknown**. | Search extracts only: [developer guidance](https://developers.google.com/android/play-protect/warning-dev-guidance), [Google blog](https://blog.google/security/keeping-google-play-android-app-ecosystem-safe-2025/) |
+| A12 | Android developer verification goes worldwide for all apps on certified phones in 2027. It affects every sideloaded build, not only this stage. | Official: [Developer verification](https://developer.android.com/developer-verification) |
+
+Package names (all from third-party pages in search results; Google Play could not be opened here):
+FIB `com.firstiraqibank.personal` ([AppGoblin](https://appgoblin.info/apps/com.firstiraqibank.personal)),
+FastPay `com.sslwireless.fastpay` ([AppGoblin](https://appgoblin.info/apps/com.sslwireless.fastpay)),
+SuperQi `iq.qicard.qipay.prod` ([Exodus](https://reports.exodus-privacy.eu.org/en/reports/541365)).
+They only sort the picker; a wrong one costs nothing (Ruling 6).
+
+Assumptions, all checkable only on the owner's phone: the apps post normal notifications with the
+amount in the title or text; a currency word or thousands separator accompanies the amount; the
+Arabic and Kurdish word lists fit; Android 15 does not hide ordinary payment messages; the phone maker
+does not stop the listener.
+
+## How it works
+
+```
+payment app posts → Android → CaptureListenerService (Kotlin)
+   app not chosen, capture off, ongoing or group summary → return, text never read
+   CaptureGate (pure Kotlin): looks like a code → drop · no money amount → drop · other digits → •
+   → private queue (at most 200, 30 days)
+Budget opened, after sync and scheduled entries → drain (TypeScript)
+   → capture_items (local SQLite) → decide():
+        taught wording + known name + nothing similar → unapproved transaction
+        anything else → Check these
+```
+
+## Data
+
+- **Local-only SQLite tables**, like `settings` and `outbox`: not in `TableName`, so never synced or
+  exported. A generated migration `0003_capture`.
+  - `capture_apps`: package, label, IQD account, USD account.
+  - `capture_items`: id, package, time posted, masked text (nullable), status, reason, amount,
+    currency, direction, transaction id, whether a duplicate was dismissed.
+  - `capture_rules`: package, shape, action, which amount, currency, reading, fixed payee, other account.
+  - `capture_names`: a name as written in messages → payee.
+- **No Supabase change.** `transactions.category_source` already allows `'captured'` in SQLite and on
+  the server; it marks captured rows. `approved = false` already exists.
+- **Native**: one private SharedPreferences file with the on/off flag, chosen packages, the queue and
+  counters. `allowBackup` is already false.
+
+## Rulings
+
+Privacy
+1. **Off by default.** Nothing is read until the owner turns it on in Budget *and* allows it in
+   Android. The Budget switch is checked first on every notification, so either one alone stops it.
+2. **Order in native code**: on? → chosen app? → posted after turning on? → not ongoing, not a group
+   summary? Only then is the text read. Everything else returns at once. Nothing about other apps is
+   stored or counted.
+3. **Text read** is the title plus the expanded text (else the short text). Over 1,000 characters is
+   dropped.
+4. **Codes are never stored.** The gate drops a message that contains a code or login word (English,
+   Arabic, Kurdish), even when it also has an amount. "QR code" is not a code word. It drops a message
+   with no money amount. In what is left it replaces **every digit outside the money amounts** with
+   `•`, so a code in wording we do not know, a card number, a phone number or a reference never
+   reaches storage. *Reason*: word lists alone will miss something; masking does not depend on them.
+   *Limits*: a code written directly beside a currency word, or with thousands commas, would look
+   like an amount; a code made only of letters in unknown wording would pass.
+5. **A money amount** is a number next to IQD, USD, `$`, `د.ع`, دينار/دینار, دولار/دۆلار, or a number
+   grouped in thousands with commas. Plain ungrouped numbers without a currency are dropped as "no
+   amount". *Reason*: they cannot be told from a code. The settings screen shows how many messages
+   were left out and why, so this failure is visible.
+6. **Choosing apps**: the picker lists the phone's launcher apps, likely payment apps first (by package
+   or label). It uses a launcher `<queries>` entry, not `QUERY_ALL_PACKAGES`. The list is read only
+   while the picker is open and never stored. Budget itself and the default SMS app cannot be chosen.
+   *Reason*: the owner picking the app is safer than trusting our unconfirmed package names; an SMS
+   app would expose all messages and codes.
+7. **Text stays on the phone**: never synced, exported, shown in Android notifications or widgets, or
+   logged. Capture code logs fixed phrases only, never an error object, because a database error can
+   carry the row's text. The **transaction** (amount, date, account, payee, category) syncs like any
+   other, and the consent text says so. The memo is left empty; no message text goes in it.
+8. **Kept for**: text of a waiting message at most 30 days, then the message is removed. Text of an
+   entered one until it is approved or deleted, at most 30 days. Text of an ignored one is erased at
+   once. An id without text is kept 90 days, to recognise repeats and duplicates. The learned wording
+   (without numbers and names) and the name list stay until forgotten or turned off.
+9. **Turning off** deletes the native queue, chosen apps, waiting messages, learned wording and names.
+   Transactions stay. Budget also unbinds the listener, and unbinds it again if Android reconnects it
+   while off. Android's own permission can only be removed by the owner; a button opens that page.
+   *Reason*: "off" should mean gone. The cost is teaching again after turning it back on.
+10. **Sign-out**, account switch and every other change to "no signed-in user" do the same, before the
+    database is erased. A run in progress is stopped by a generation counter, as widgets do.
+11. **App lock**: capture continues while Budget is locked; nothing captured shows until it is
+    unlocked. Budget posts no notification of its own about captures. *Reason*: it would repeat
+    payment details on the lock screen.
+
+Android
+12. **Supported** on Android 8.1+ (API 27), except low-RAM phones on Android 10 or older. Elsewhere
+    and on the web the settings screen says so. Rows captured on the phone still sync to the web,
+    where they show as `Captured` and can be approved.
+13. **While the app is closed** the service only filters and queues. No foreground service, no JS, no
+    network. When the listener reconnects it reads what is still in the shade, limited to messages
+    posted after capture was turned on. A message dismissed while it was disconnected is lost, and the
+    copy says capture can miss payments.
+14. **Rebinding**: on start and whenever the settings screen opens, if access is granted but the
+    listener is not connected, call `requestRebind`.
+15. **Battery**: no exemption is requested. By A7 the system binds the listener itself. If messages
+    stop, the settings screen shows the last time each app was read and tells the owner what to
+    change. Force-stopping Budget stops capture until it is opened.
+16. **A build without capture must be possible** (A11). `BUDGET_CAPTURE=0` leaves the service out of
+    the manifest, and the app then reports capture as unavailable. *Reason*: if Play Protect refuses
+    the APK, the owner must still be able to install other updates. The owner should not switch off
+    Play Protect for this.
+
+Reading a message
+17. **Order**: learned rule, then a per-app parser, then the generic guess. Parsers live in
+    `src/domain/capture/parsers/`; the list is empty in 4d. A parser may be added only with a fixture
+    file containing at least one text marked `"source": "user"`; a test enforces it. Real samples get
+    invented names and amounts before they are committed.
+18. **Shape**: the message as normalised words, with each amount as `{IQD}`, `{USD}` or `{?}`, masked
+    numbers as `#`, line breaks as `⏎`, and the shop's name as `{name}`. Normalising uses the 4b
+    search rules (case, digits, Arabic letter forms) and drops zero-width joiners. A rule matches only
+    if every other word is the same.
+19. **Amounts**: Western, Arabic-Indic and Persian digits; `,` `٬` and non-breaking spaces group
+    thousands; `٫` is a decimal. Zero decimals on IQD are dropped (`25,000.000` is 25,000).
+    **Uncertain**, so never entered until taught: one dot before exactly three digits (`25.000`), groups
+    split by a normal space, `12,50`, an amount with no currency. The form offers each possible reading;
+    the chosen reading is remembered with the rule. IQD with real decimals is not read at all.
+20. **Actions** a message can mean: Spent, Money in, Refund, Moved to another account, Moved in from
+    another account, Not a payment.
+21. **Entered without asking** only if all hold: one matching rule; action Spent or Moved; the amount
+    is certain; no stop word; the name (if any) is already known; the app has an open account in that
+    currency; nothing similar exists (Rulings 26–30).
+22. **Money in and refunds always ask**, prefilled. *Reason*: an uncategorised or Ready to Assign
+    inflow raises Ready to Assign in this app even before approval, so a wrong one would let the owner
+    assign money that does not exist.
+23. **Stop words** (declined, failed, cancelled, reversed, pending, request, in three languages) force
+    a check even for taught wording, unless the rule is Not a payment. **Balance messages** are
+    prefilled as Not a payment; in "spent X, balance Y" the amount after a balance word is not
+    prefilled. These lists are assumptions; the exact-wording rule is the real protection.
+24. **Not a payment** teaches Budget to ignore that wording. **Remove** drops one message and teaches
+    nothing.
+25. **Captured rows are unapproved** and, like auto-entered schedules, already count in balances.
+    **Save** in the check form enters the row approved, because the owner has just reviewed every
+    field. Nothing is ever approved without a tap.
+
+Duplicates (the owner decides; nothing is dropped or doubled silently)
+26. **Re-posted or updated**: the item id is derived from app, notification key, its time and the
+    masked text, so the same post read twice is one item. The same amount from the same app within
+    **10 minutes** goes to Check these. *Reason*: two equal coffees and one updated notification look
+    alike.
+27. **Typed by hand, from the widget, or on the web**: a live transaction in the same account with the
+    same amount within **1 day** holds the message, offering **Same payment**. Processing waits for the
+    session's first sync, so web entries are seen.
+28. **Schedules**: a schedule of the same account and amount due within **3 days** holds it, offering
+    **It's this bill**, which enters that occurrence on the payment date. An occurrence already entered
+    counts as in 27, with 3 days.
+29. **Moves between own accounts**: when both apps report one move and both wordings are taught as
+    moves between those two accounts, the second is marked done against the first, one to one. If the
+    first was entered as a plain payment, the second is held, offering **It was a move**, which
+    replaces the row with a transfer in one write.
+30. **Entered later by other means** (typed afterwards, auto-entered, Money Lover import): Possible
+    duplicates compares captured rows of the last 90 days with the ledger by the rules of 27 and 28,
+    offering **Remove the captured one** or **Keep both**. The import itself is unchanged.
+
+Accounts, payees, categories
+31. **Each app maps to one IQD account and one USD account**, either may be empty. An amount whose
+    currency has no open account goes to Check these. Nothing is converted. USD rows use the stored
+    rate, as elsewhere; without a rate the message waits.
+32. **Moves** use another open, on-budget account in the same currency. Others are typed by hand.
+33. **Names**: the owner taps the words of the message that are the shop or person. The name in the
+    message is remembered for the payee chosen, so `CARREFOUR EBL ••` can become `Carrefour`. A name
+    equal to an existing payee is known already. A new name always asks. *Reason*: it needs a category
+    anyway, and extra words such as an unknown "was declined" cannot hide in the name's place.
+34. **Category guess**: the payee's default category, else the category of most of that payee's
+    spending in the last 180 days (at least 2 rows), never a system category. Else none, and the row
+    shows under Needs a category. An automatic entry never changes a payee's default category.
+35. **Date and time** are when the notification was posted, in the phone's time zone.
+
+UI
+36. **Plan card** above Needs a category, hidden when empty, `testID="captured-card"`. **More** gains
+    an Android-only group Payment capture. Registers show a `Captured` tag on unapproved captured rows.
+37. Theme tokens only; every control has a role and an accessible name; message text is shown with
+    automatic direction so Arabic and Kurdish read correctly.
+
+## Copy (exact)
+
+- More row: `Payment capture` / `Read payments from your bank apps`
+- Off: `Add payments automatically` · `Budget can read notifications from the payment apps you choose and add the payments for you to approve.` · button `Set up`
+- Consent, title `Before you turn this on`:
+  - `Android will let Budget see all notifications. Budget ignores every app except the ones you choose here.`
+  - `Messages that look like login or one-time codes are not kept. Other numbers, such as card numbers, are hidden before a message is saved.`
+  - `Messages stay on this phone for up to 30 days. They are never synced or exported.`
+  - `The payment itself (amount, date, shop, account) is saved to your budget and syncs like any other transaction.`
+  - `Capture can miss payments, so keep checking your balances.`
+  - button `Choose apps`
+- Picker: `Choose your payment apps` · `LIKELY PAYMENT APPS` · `ALL APPS` · `Your messages app can't be chosen, because it receives codes and private messages.`
+- Accounts: `Which account does {app} use?` · `IQD account` · `USD account` · `None` · button `Turn on`
+- Access: `Allow notification access` · `Find Budget in the list and turn it on.` · button `Open Android settings`
+  - Android 13+: `If Android says "Restricted setting"` · `1. Tap OK.` · `2. Tap Open app info below.` · `3. Tap ⋮ at the top right, then Allow restricted settings.` · `4. Come back here and tap Open Android settings again.` · `Android asks this for apps installed outside the Play Store. The wording can differ on your phone.` · button `Open app info`
+- On: `Capture is on` / `Waiting for Android` · per app `Last read {date} {time}` or `Nothing read yet` · `{n} not kept: looked like a code` · `{n} not kept: no amount found` · `{n} not kept: too long or too many waiting`
+  - `Not seeing payments? Check that the app shows notifications, and set Budget's battery use to Unrestricted in Android's app settings.`
+  - `LEARNED MESSAGES` · `Forget`
+  - `Turn off` → `Turn off payment capture?` · `This deletes waiting messages and everything Budget learned. Your transactions stay.` · `Turn off and delete` · `Cancel`
+  - after: `Android still lists Budget under notification access. You can turn that off too.`
+- Unsupported: web `Payment capture works in the Android app.` · build without it `This version of Budget was built without payment capture.` · phone `This phone's Android version doesn't support payment capture.`
+- Plan card: `From your payment apps` · `{n} to approve`, `{n} to check`, `{n} possible duplicates`, joined by ` · `
+- Captured: `CHECK THESE` · `READY TO APPROVE` · `POSSIBLE DUPLICATES` · `Nothing to review.` · `Approve` · `Also entered: {title}, {date}` · `Remove the captured one` · `Keep both`
+- Reasons: `New kind of message` · `First time from {name}` · `May not have gone through` · `Check the amount` · `Money coming in` · `No account for {currency}` · `Same amount a few minutes earlier` · `You may have entered this already` · `This looks like {schedule}, due {date}` · `This may be the other side of a move` · `Couldn't be saved: {message}`
+- Form: `What was this?` · `Spent` · `Money in` · `Refund` · `Moved to another account` · `Moved in from another account` · `Not a payment` · `Amount` · `Tap the shop or person in the message` · `Payee` · `Account` · `Other account` · `Category` · `Date` · `Save` · `Remove`
+  - `Next time, Budget will enter messages like this for you to approve.` (Spent and Moved) · `Next time, Budget will fill this in and ask you.` (Money in, Refund) · `Budget will ignore messages like this from now on.` (Not a payment)
+  - `Same payment` · `It's this bill` · `It was a move`
+
+## Out of scope
+
+Reading SMS; sources other than notifications; fees listed beside the amount (the chosen amount is
+entered; Reconcile catches the rest); exchange between currencies; repayments to "I owe" accounts;
+approving from a notification; syncing learned wording to a second phone; encrypting local data beyond
+Android's app sandbox. Android may copy app data when moving to a new phone by cable; that already
+applies to the whole budget database.
+
+## What the owner must check on a phone
+
+1. The APK installs. If Play Protect blocks it, stop, keep the installed version and tell us; do not
+   turn Play Protect off.
+2. The notification-access page opens; note the exact wording and steps of "Allow restricted settings"
+   on this phone, and whether an APK update asks for it again.
+3. The three payment apps show in the picker under Likely payment apps.
+4. A small real payment in each app appears in Check these with the right amount and name; a second
+   one is entered on its own. Screenshots of these notifications, with private details hidden, let us
+   write parsers.
+5. A login code from each app does **not** appear, and the "looked like a code" (or "no amount") count
+   goes up. On Android 15+, note whether payments arrive hidden.
+6. Capture works with Budget closed for a day, and after a restart of the phone.
+7. Turning off empties the list, and a later payment is not captured. Sign-out does the same.
+8. Moving money between two of the apps creates one transfer.
+
+## Review Focus inputs
+
+1. A one-time code beside an amount, in Arabic or Kurdish, with Arabic digits, or in unknown wording.
+2. A declined or pending payment whose text resembles a taught one.
+3. The same payment seen twice: updated notification, typed by hand, scheduled, imported.
+4. An amount with unusual separators, or a balance beside the amount.
+5. Sign-out or turn-off while a queue is being processed.
