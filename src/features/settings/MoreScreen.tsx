@@ -6,7 +6,13 @@ import { Button, ListRow, Sheet, useTipStore } from "../../ui/components";
 import { readAppearanceChoice } from "../../ui/appearanceStore";
 import { theme } from "../../ui/theme";
 import { useSyncStatus } from "../data";
-import { UnsyncedChangesError, useSession } from "../session";
+import { signOutLosses } from "../restore/sessionCopies";
+import { copiesDeleted, RESTORE_UNSENT } from "../restore/words";
+import {
+  UnsyncedChangesError,
+  useSession,
+  useSessionInternals,
+} from "../session";
 import { APPEARANCE_LABELS } from "./AppearanceScreen";
 
 function syncLine(
@@ -59,7 +65,14 @@ export function MoreScreen() {
   const sync = useSyncStatus();
   const router = useRouter();
   const tips = useTipStore();
-  const [confirm, setConfirm] = useState(false);
+  const { native, db } = useSessionInternals();
+  // What the sheet says stays while it slides away.
+  const [confirm, setConfirm] = useState({
+    isOpen: false,
+    isUnsynced: false,
+    lines: [] as string[],
+  });
+  const closeConfirm = () => setConfirm((c) => ({ ...c, isOpen: false }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tipsMessage, setTipsMessage] = useState<string | null>(null);
@@ -68,13 +81,36 @@ export function MoreScreen() {
   useFocusEffect(useCallback(() => setAppearance(readAppearanceChoice()), []));
   const goto = (href: string) => router.push(href as Href); // settings routes are not in the typed table yet
 
-  async function signOut(force: boolean) {
+  /** What goes besides unsent changes: copies made before a restore, and part of a restored budget. */
+  async function lossLines() {
+    if (!native || !db || !session.budgetId) return [];
+    const { copies, isRestoreUnsent } = await signOutLosses(
+      db,
+      session.budgetId,
+    );
+    return [
+      ...(isRestoreUnsent ? [RESTORE_UNSENT] : []),
+      ...(copies > 0 ? [copiesDeleted(copies)] : []),
+    ];
+  }
+
+  /** Asks first when that takes more than what the server has: `isAsked` once the owner has seen it. */
+  async function signOut({ isAsked = false, force = false } = {}) {
+    closeConfirm();
     setBusy(true);
     setError(null);
     try {
-      await session.signOut({ force });
+      const lines = isAsked ? [] : await lossLines();
+      if (lines.length > 0)
+        setConfirm({ isOpen: true, isUnsynced: false, lines });
+      else await session.signOut({ force });
     } catch (e) {
-      if (e instanceof UnsyncedChangesError) setConfirm(true);
+      if (e instanceof UnsyncedChangesError)
+        setConfirm({
+          isOpen: true,
+          isUnsynced: true,
+          lines: await lossLines(),
+        });
       else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -163,8 +199,8 @@ export function MoreScreen() {
       ) : null}
       <Group title="Data">
         <ListRow
-          title="Export"
-          subtitle="JSON backup or CSV of transactions"
+          title="Backup and export"
+          subtitle="Save or restore a backup, or a CSV of transactions"
           right={icon("download")}
           onPress={() => goto("/settings/export")}
         />
@@ -196,29 +232,35 @@ export function MoreScreen() {
             variant="chip"
             label="Sign out"
             disabled={busy}
-            onPress={() => void signOut(false)}
+            onPress={() => void signOut()}
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}
         </View>
       ) : null}
-      <Sheet visible={confirm} onClose={() => setConfirm(false)}>
-        <Text style={styles.sheetText}>
-          You have changes that haven't synced. Sign out and lose them?
-        </Text>
-        <View style={styles.sheetButtons}>
-          <Button
-            variant="dark"
-            label="Sign out and lose changes"
-            onPress={() => {
-              setConfirm(false);
-              void signOut(true);
-            }}
-          />
-          <Button
-            variant="ghost"
-            label="Cancel"
-            onPress={() => setConfirm(false)}
-          />
+      <Sheet visible={confirm.isOpen} onClose={closeConfirm}>
+        <View testID="sign-out-sheet">
+          <Text style={styles.sheetText}>
+            {confirm.isUnsynced
+              ? "You have changes that haven't synced. Sign out and lose them?"
+              : "Sign out?"}
+          </Text>
+          {confirm.lines.map((line) => (
+            <Text key={line} style={styles.sheetLine}>
+              {line}
+            </Text>
+          ))}
+          <View style={styles.sheetButtons}>
+            <Button
+              variant="dark"
+              label={
+                confirm.isUnsynced ? "Sign out and lose changes" : "Sign out"
+              }
+              onPress={() =>
+                void signOut({ isAsked: true, force: confirm.isUnsynced })
+              }
+            />
+            <Button variant="ghost" label="Cancel" onPress={closeConfirm} />
+          </View>
         </View>
       </Sheet>
     </ScrollView>
@@ -266,6 +308,12 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.medium,
     fontSize: 16,
     color: theme.color.ink,
+    marginBottom: theme.space(4),
+  },
+  sheetLine: {
+    fontFamily: theme.font.regular,
+    fontSize: 15,
+    color: theme.color.ink2,
     marginBottom: theme.space(4),
   },
   sheetButtons: { gap: theme.space(2) },

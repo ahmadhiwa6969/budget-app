@@ -139,12 +139,15 @@ function ReadyShell() {
         {/* Sheets are native modals drawn above this tree: close them while a cover is up. */}
         <SheetsHidden hidden={!!cover}>
           <Stack
-            screenOptions={{
+            screenOptions={({ route }) => ({
               headerShown: false,
               // Screens draw their own headers and footers: keep them clear of the phone's status and
               // navigation bars.
               contentStyle: { backgroundColor: theme.color.bg, paddingTop: insets.top, paddingBottom: insets.bottom },
-            }}
+              // Otherwise it follows the screens below. A restore takes those away, and with another presentation this
+              // screen would be mounted anew, without what it has to say.
+              ...(route.name === 'settings/export' && { presentation: 'card' as const }),
+            })}
           >
             {/* The bottom tab bar adds the bottom inset itself; the wide layout's side navigation does not. */}
             <Stack.Screen

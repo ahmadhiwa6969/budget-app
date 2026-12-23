@@ -62,6 +62,9 @@ one or losing the present one by accident.
      rows only is damage.
    Messages: `This file isn't a Budget backup.` · `This backup is from a newer version of Budget. Update the app first.` ·
    `This backup is damaged, so nothing was changed.` · `This file is too big to restore (over 50 MB).` No file content goes to a log or an error.
+   The bytes are decoded by the app's own strict UTF-8 decoder (`src/domain/utf8.ts`), since Hermes isn't sure to have a `TextDecoder`; a file with a
+   wrong byte is damaged, or no backup. The size is checked before reading. A file that can't be opened:
+   `This file couldn't be opened. Save it on this phone first, then choose it again.` Anything unforeseen: `Something went wrong, so nothing was changed. Try again.`
 6. **Show first, then ask.** After choosing a file, the screen shows both sides: `In the file` and `In the app now`, each with the budget's name, the
    date of the export or `Today`, the number of accounts, categories and transactions, the date of the latest transaction, and the total
    money on hand. A warning when the app has transactions later than the file's last one:
@@ -72,13 +75,27 @@ one or losing the present one by accident.
    `This backup was made by an older version, so Budget can't tell whether something is missing from it.`
    Transactions are counted as in a register (no revaluations, both sides of a transfer), categories without Ready to Assign and Rate change;
    money on hand is the Total of the Accounts screen.
+   Rows that differ are marked, and read out as `different` (the date isn't marked, since it always differs). When none does: `Both sides show the same numbers.`
+   With large text the two sides stand under each other. With a balance that has no rate: `Some foreign balances have no exchange rate.` Settings left out
+   (Ruling 5): `{n} settings in this backup can't be restored. Your money isn't affected.` The warnings stand above `Use this backup` and `Cancel`.
 7. **A copy of the present budget comes first.** Before writing, the present budget is exported to a file in the app's own documents
    folder (`before-restore-<date>-<time>.json`), read back and compared. When that fails, nothing is restored: `Your present budget couldn't be saved
    first, so nothing was changed.` It gets its name only after it was read back, checked with `readBackup` and found equal. No file is ever written
-   over. The last 3 are kept; older ones are deleted only after the restore. A copy is deleted when the owner cancels before the database was asked. They are listed as `Copies made before a restore`, each with `Restore` and `Share`.
-   They hold financial data: deleted on sign-out like the rest of the local data, and said so on the sign-out sheet when any exist.
+   over. The last 3 are kept; older ones are deleted only after the restore. A copy is deleted when the owner cancels before the database was asked. They are listed as `Copies on this phone`, each with `Restore` and `Share`.
+   `Restore` goes through the same summary and question.
+   They hold financial data: deleted on sign-out like the rest of the local data, and said so on the sign-out sheet when any exist:
+   `Sign out?` · `The {n} copies of your budget on this phone will be deleted.` When one can't be deleted, `Some data couldn't be deleted from this phone. Try
+   again.` stays with `Retry`. While a restored budget isn't uploaded completely, the sheet about changes that haven't synced also says:
+   `Your restored budget isn't uploaded completely. If you sign out now, your account keeps a mix of the old and the restored budget.`
+   **When the session ends on its own, the copies stay,** since the server may hold half of a restore. The database on the phone, which stays too,
+   keeps whose they are (the user id). If changes wait to be sent then, the present budget is saved as a copy first, once until the next sign-in; it counts
+   among the 3. Nothing shows without a sign-in that copies exist. The same user finds them again; they are deleted when another user takes the phone over
+   (after `Erase`, if changes wait) or when that user signs out.
 8. **Confirm:** a sheet, `Replace your budget?` · `Everything in the app now is replaced by the backup, on all your devices. A copy of the present
-   budget is kept on this phone.` · `Replace budget` · `Cancel`.
+   budget is kept on this phone.` · `Replace budget` · `Cancel`. The copy is made before the sheet opens. Back, closing the sheet, leaving the screen and
+   the end of the session all cancel. During `Replacing your budget…` nothing can be tapped and Back does nothing. An error returns to the comparison.
+   After it, `Your budget was replaced.` says which backup the app has, that other devices follow once they have synced, and where the copy is. All other
+   open screens are closed and the tabs start again at Plan, so that no form or address holds a row of the old budget.
 9. **Sync:** on a device that syncs, a sync run must end cleanly first (as for import, `syncBeforeImport`), so the copy and the deletions
    include what other devices wrote. The summary and the copy are made after it. No sync run and no other writer (payment capture, schedules, the widget's
    save, rates) may write between the copy and the commit; a change found then cancels: `Your budget changed meanwhile. Look at it again.`
@@ -94,8 +111,8 @@ one or losing the present one by accident.
     on its day: its deleted row loses its `scheduleId`, and such a row no longer keeps the occurrence from being entered. Payment capture keeps running; its chosen accounts
     that no longer exist are handled as for a deleted account; its links to transactions that went away are cleared, and an
     entered payment that the restore removed isn't entered again. Widgets and reminders refresh.
-11. **Where:** `More → Export` becomes `Backup and export`, with a card `Restore a backup` below the export cards, button `Choose a file`. The import
-    screen isn't changed.
+11. **Where:** `More → Export` becomes `Backup and export`, with a card `Restore a backup` below the export cards, button `Choose a file`. On the web the card says
+    `Restore works in the Android app.` The import screen isn't changed.
 12. **The export states what it holds.** `exportJson` stays version 1 and readable by the versions that made it; a test restores
     a file made by the present export of a budget that uses every table, and gets equal rows.
     It has a `checksum` (`src/domain/checksum.ts`) over all rows and over `version`, `exportedAt` and `budget`, so that a missing row or a changed
