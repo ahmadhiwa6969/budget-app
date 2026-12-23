@@ -22,6 +22,7 @@ import { captureStatus, clearNativeCapture, enableCapture, readCaptureQueue } fr
 import {
   type CaptureForm, isScheduledBill, keepBoth, removeCapture, removeDuplicate, samePayment, saveCapture, turnOffCapture, turnOnCapture, wasAMove,
 } from '../../../src/features/capture/actions';
+import { checkDraft, startDraft } from '../../../src/features/capture/checkForm';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
 import { allowDeciding, captureIdle, drainCaptures, loadContext } from '../../../src/features/capture/drain';
 import { safeMessage } from '../../../src/features/capture/transaction';
@@ -64,6 +65,34 @@ afterEach(async () => {
   await captureIdle(s.db);
   expect(warn).not.toHaveBeenCalled();
   jest.restoreAllMocks();
+});
+
+describe('two shops one after the other, with only the payee typed', () => {
+  // The first message of each pair guesses a wrong name, the second one the right name.
+  test.each([
+    ['a guess that is not the shop', (shop: string) => `Paid 12,000 IQD to counter, ${shop}`],
+    ['English', (shop: string) => `Paid 12,000 IQD from your card at ${shop}`],
+    ['Arabic', (shop: string) => `تم خصم 12,000 د.ع من بطاقتك •••• لدى ${shop}`],
+  ])('the third message never gets the payee of the second (%s)', async (_, text) => {
+    const pay = async (id: string, shop: string, payee: string, category: string) => {
+      await add(check({ id, text: text(shop), signedAmount: -12_000 }));
+      const ctx = await loadContext(s.target);
+      const i = ctx.items.find((x) => x.id === id)!;
+      const draft = { ...startDraft(i, ctx), payee, isPayeeTyped: true, categoryId: s.cat(category) };
+      await saveCapture(s.target, id, checkDraft(i, draft, ctx).form!);
+      await captureIdle(s.db);
+    };
+    await pay('a', 'yasmin', 'Yasmin Cafe', 'Fuel');
+    await pay('b', 'carrefour', 'Carrefour', 'Groceries');
+    await add(item({ id: 'c', postedAt: POSTED + 3 * HOUR, text: text('yasmin') }));
+    await drainCaptures(s.target);
+    const third = (await s.stored('c'))!;
+    const payees = await s.repo.list<Payee>('payees');
+    expect(payees.find((p) => p.id === third.payeeId)?.name).toBe('Yasmin Cafe');
+    expect(third).toMatchObject({ amount: -12_000, categoryId: s.cat('Fuel'), approved: false });
+    // Only a name that is the payee as typed is remembered.
+    expect((await s.store.names()).filter((n) => n.key !== 'carrefour')).toEqual([]);
+  });
 });
 
 describe('Save', () => {

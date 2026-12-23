@@ -464,7 +464,7 @@ describe('on', () => {
     ])
       expect(fib.getByText(line)).toBeTruthy();
     const fast = within(screen.getByTestId(`capture-app-${FAST.pkg}`));
-    expect(fast.getByText('Nothing read yet')).toBeTruthy();
+    expect(fast.getByText('Nothing read yet. Only payments from now on are read.')).toBeTruthy();
     expect(fast.queryByText(/not kept/)).toBeNull();
     expect(fast.queryByText(/USD account/)).toBeNull();
     expect(

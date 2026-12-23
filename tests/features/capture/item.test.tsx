@@ -284,6 +284,25 @@ describe('the name', () => {
     expect(screen.getByTestId('message-line-0').props.selectable).toBe(false);
   });
 
+  test('another payee typed over a guessed name: the name is no longer chosen, and the exact wording is taught', async () => {
+    const s = await form();
+    expect(screen.getByTestId('chosen-name')).toHaveTextContent('Hiwa Market');
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Carrefour');
+    expect(screen.queryByTestId('chosen-name')).toBeNull();
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await s.store.names()).toEqual([]);
+    expect((await s.store.rules()).map((r) => r.shape)).toEqual(['payment ⏎ you paid {IQD} at hiwa market ref #']);
+  });
+
+  test('a message with "declined": nothing is chosen, so Save waits', async () => {
+    await form({ text: 'Declined: you paid IQD 25,000 at Hiwa Market', reason: 'stop_word' });
+    expect(isChosen('Spent')).toBe(false);
+    expect(isOff()).toBe(true);
+    await press('Spent');
+    expect(isOff()).toBe(false);
+  });
+
   test('a payee typed by hand is kept, and the name teaches it', async () => {
     const s = await form({ text: paid('HW MKT') });
     await fireEvent.changeText(screen.getByLabelText('Payee'), 'Hiwa Market');

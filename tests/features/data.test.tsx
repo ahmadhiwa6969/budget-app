@@ -6,7 +6,7 @@ import { fakeSupabase, testDeviceDb } from '../support/sessionFakes';
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 
 /** The phone's queue of captured messages. */
-const mockPhone = { queue: [] as any[], reads: 0, onRead: () => {} };
+const mockPhone = { queue: [] as any[], reads: 0, onRead: () => {}, onStatus: jest.fn(async () => ({})) };
 jest.mock('../../src/platform/notificationCapture', () => ({
   captureAvailable: true,
   readCaptureQueue: async () => {
@@ -18,6 +18,7 @@ jest.mock('../../src/platform/notificationCapture', () => ({
     mockPhone.queue = [];
   },
   clearNativeCapture: async () => {},
+  captureStatus: () => mockPhone.onStatus(),
 }));
 
 /** A sync engine the test drives: `emit` reports a status (and, for a success, a lastSyncedAt). */
@@ -69,6 +70,7 @@ import {
   defaultRepoFactory,
   type RepoFactory,
   useBudget,
+  useCheckCaptures,
   useDataReady,
   useDataStatus,
   useRepo,
@@ -591,17 +593,24 @@ describe('captured payments', () => {
       id: 'r1', pkg: 'test.pay', shape: 'invented {IQD}', action: 'spent', amountIndex: 0, currency: 'IQD', reading: 'plain', payeeId: null, otherAccountId: null,
     });
   };
+  /** The function that Plan and Captured call when they get focus. */
+  let onFocus = () => {};
+  const Focus = () => {
+    onFocus = useCheckCaptures();
+    return null;
+  };
   const items = async (device: ReturnType<typeof testDeviceDb>) => (await captureStore(device.opened[0]).items()).map((i) => [i.status, i.reason]);
   const mount = (client: any, device: any, repoFactory?: RepoFactory) =>
     render(
       <SessionProvider client={client} deviceDb={device}>
         <DataProvider repoFactory={repoFactory}>
           <Probe out={{}} />
+          <Focus />
         </DataProvider>
       </SessionProvider>,
     );
   beforeEach(() => {
-    Object.assign(mockPhone, { queue: [], reads: 0, onRead: () => {} });
+    Object.assign(mockPhone, { queue: [], reads: 0, onRead: () => {}, onStatus: jest.fn(async () => ({})) });
     mockEngine.listeners.clear();
     mockEngine.status = 'idle';
     mockEngine.lastSyncedAt = null;
@@ -671,6 +680,94 @@ describe('captured payments', () => {
     await waitFor(async () => expect(await items(device)).toEqual([['check', 'already_entered']]));
   });
 
+  test('are read when a screen that shows them gets focus, after the due schedules', async () => {
+    const device = testDeviceDb({ 'budget.id': 'b1' }, prepare);
+    await mount(null, device);
+    await screen.findByTestId('rta');
+    await waitFor(async () => expect(await items(device)).toHaveLength(1));
+    post();
+    // Calls close together share a run.
+    await act(async () => [1, 2, 3, 4, 5].forEach(() => onFocus()));
+    await waitFor(async () => expect(await items(device)).toHaveLength(2));
+    await settle();
+    expect(mockPhone.reads).toBeLessThanOrEqual(3);
+  });
+
+  test('are read after each sync run; before the first one, focus only stores them', async () => {
+    const device = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, prepare);
+    await mount(fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } }), device);
+    await screen.findByTestId('rta');
+    await settle();
+    await act(async () => onFocus());
+    await waitFor(async () => expect(await items(device)).toEqual([['waiting', null]]));
+    const sync = async () => {
+      await act(async () => mockEngine.emit('syncing'));
+      await settle();
+      await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+      await settle();
+    };
+    await sync();
+    expect(await items(device)).toEqual([['check', 'already_entered']]);
+    const { reads } = mockPhone;
+    post();
+    await settle();
+    expect(mockPhone.reads).toBe(reads);
+    await sync();
+    expect(await items(device)).toHaveLength(2);
+    expect(mockPhone.reads).toBe(reads + 1);
+  });
+
+  describe('the listener', () => {
+    const local = (prep?: (db: any) => Promise<void>) => testDeviceDb({ 'budget.id': 'b1' }, prep);
+    const resume = async (run: (foreground: () => Promise<void>) => Promise<void>) => {
+      const appState: ((s: string) => void)[] = [];
+      const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {
+        appState.push(cb);
+        return { remove: () => appState.splice(appState.indexOf(cb), 1) } as any;
+      });
+      try {
+        await run(async () => void (await act(async () => appState.forEach((cb) => cb('active')))));
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    test('is reconnected on load and on every return, when the budget has chosen apps', () =>
+      resume(async (foreground) => {
+        await mount(null, local(prepare));
+        await screen.findByTestId('rta');
+        await waitFor(() => expect(mockPhone.onStatus).toHaveBeenCalledTimes(1));
+        await foreground();
+        await waitFor(() => expect(mockPhone.onStatus).toHaveBeenCalledTimes(2));
+      }));
+
+    test('is left alone for a budget without chosen apps', () =>
+      resume(async (foreground) => {
+        await mount(null, local());
+        await screen.findByTestId('rta');
+        await foreground();
+        await settle();
+        expect(mockPhone.onStatus).not.toHaveBeenCalled();
+      }));
+
+    test('never delays opening or fails it', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockPhone.onStatus.mockReturnValue(new Promise<never>(() => {}));
+      const device = local(prepare);
+      const first = await mount(null, device);
+      await screen.findByTestId('rta');
+      await waitFor(async () => expect(await items(device)).toHaveLength(1));
+      await first.unmount();
+      mockPhone.onStatus.mockReset().mockRejectedValue(new Error('no answer'));
+      await mount(null, local(prepare));
+      await screen.findByTestId('rta');
+      await waitFor(() => expect(mockPhone.onStatus).toHaveBeenCalled());
+      await settle();
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+  });
+
   test('are not read on the web, which has no device database', async () => {
     const real = Platform.OS;
     Platform.OS = 'web' as any;
@@ -680,8 +777,10 @@ describe('captured payments', () => {
       const client = fakeSupabase({ user: { id: 'u1', email: 'a@example.com' }, members: [{ budget_id: 'b1' }] });
       await mount(client, null, () => repo);
       await screen.findByTestId('rta');
+      await act(async () => onFocus());
       await settle();
       expect(mockPhone.reads).toBe(0);
+      expect(mockPhone.onStatus).not.toHaveBeenCalled();
     } finally {
       Platform.OS = real;
     }

@@ -15,11 +15,13 @@ const mockPush = jest.fn();
 const mockBack = jest.fn();
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
+  useFocusEffect: (cb: () => void) => jest.requireActual('react').useEffect(() => cb(), [cb]),
   useRouter: () => ({ push: mockPush, back: mockBack, canGoBack: () => true, replace: jest.fn() }),
 }));
 
 import { CapturedCard } from '../../../src/features/capture/CapturedCard';
 import { CapturedScreen } from '../../../src/features/capture/CapturedScreen';
+import * as drain from '../../../src/features/capture/drain';
 import { useRows } from '../../../src/features/shared/useRows';
 
 beforeEach(() => {
@@ -58,6 +60,11 @@ describe('the Plan card', () => {
     await fireEvent.press(card);
     await fireEvent.press(card);
     expect(mockPush.mock.calls).toEqual([['/captured']]);
+  });
+
+  test('messages that came in while Budget was open are decided when Plan gets focus', async () => {
+    const s = await mountCapture(() => <Card />, (x) => x.store.addItem(item({ id: 'w' })));
+    await waitFor(async () => expect((await s.store.items())[0]).toMatchObject({ status: 'check', reason: 'new_message' }));
   });
 
   test('counts possible duplicates and messages that wait to be decided', async () => {
@@ -194,8 +201,15 @@ describe('check these', () => {
   });
 
   test('a message that waits to be decided is shown as such', async () => {
+    const spy = jest.spyOn(drain, 'drainCaptures').mockResolvedValue(undefined);
     await list((x) => x.store.addItem(item({ id: 'w' })));
     expect(await screen.findByText('Budget has not looked at this yet')).toBeTruthy();
+    spy.mockRestore();
+  });
+
+  test('a message that came in while Budget was open is decided when the list opens', async () => {
+    await list((x) => x.store.addItem(item({ id: 'w' })));
+    expect(await screen.findByText('New kind of message')).toBeTruthy();
   });
 
   test('Arabic text has automatic direction and starts at the right; it cannot be selected', async () => {
@@ -276,6 +290,7 @@ test('damaged rules are read before the others, so that one taught again meanwhi
 
 test('a list that cannot be read says so instead of "Nothing to review."', async () => {
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const spy = jest.spyOn(drain, 'drainCaptures').mockResolvedValue(undefined); // it has warnings of its own
   await list(async (x) => {
     await entered(x, 'a');
     jest.spyOn(x.store, 'items').mockRejectedValue(new Error('technical'));
@@ -285,4 +300,5 @@ test('a list that cannot be read says so instead of "Nothing to review."', async
   expect(screen.queryByText('Nothing to review.')).toBeNull();
   expect(warn.mock.calls).toEqual([['Captured payments could not be read.']]);
   warn.mockRestore();
+  spy.mockRestore();
 });

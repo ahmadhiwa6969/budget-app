@@ -15,6 +15,7 @@ import { testDeviceDb } from '../support/sessionFakes';
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
+  useFocusEffect: (cb: () => void) => jest.requireActual('react').useEffect(() => cb(), [cb]),
   useRouter: () => ({ push: mockPush }),
 }));
 

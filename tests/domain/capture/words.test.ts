@@ -66,6 +66,26 @@ test('guessMessage: where a name ends', () => {
   expect(guessedName('Paid IQD 5,000 at Ali» Sara')).toBe('Ali');
 });
 
+test('guessMessage: the place of the payment comes before "from" and "to"; the own card or account is no name', () => {
+  for (const [text, name] of [
+    ['Paid 5,000 IQD from your card at Carrefour Erbil', 'Carrefour Erbil'],
+    ['Paid 5,000 IQD from your account at Carrefour', 'Carrefour'],
+    ['Paid 5,000 IQD from Salary Card at Carrefour', 'Carrefour'],
+    ['Paid 5,000 IQD from my wallet to Ali', 'Ali'],
+    ['Paid 5,000 IQD from card ••••', null],
+    ['Paid 5,000 IQD at Carrefour from your account', 'Carrefour'],
+    ['تم خصم 12,500 د.ع من بطاقتك •••• لدى كافيه الياسمين', 'كافيه الياسمين'],
+    ['تم خصم 12,500 د.ع من حسابك لدى كافيه الياسمين', 'كافيه الياسمين'],
+    ['تم تحويل 12,500 د.ع من محفظتك إلى علي', 'علي'],
+    ['تم خصم 12,500 د.ع من البطاقة ••••', null],
+    ['12,500 د.ع لە کارتەکەت درا بۆ هیوا', 'هیوا'],
+    ['12,500 د.ع لە هەژمارەکەت لەلای هیوا', 'هیوا'],
+    ['12,500 د.ع لە جزدانەکەت درا', null],
+    ['12,500 د.ع درا بۆ هیوا لە هەولێر', 'هیوا'],
+  ])
+    expect([text, guessedName(text!)]).toEqual([text, name]);
+});
+
 test('guessMessage: no name before a hidden weekday, which can be the last name', () => {
   for (const text of [
     'تم دفع 5,000 د.ع إلى علي جمعة ••/••/•••• ••:••',

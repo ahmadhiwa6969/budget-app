@@ -12,8 +12,8 @@ jest.mock('../../../src/features/session', () => ({
   useSessionInternals: () => ({ native: false, db: null, client: null }),
 }));
 const mockData: { repo?: unknown; services?: unknown } = {};
-jest.mock('../../../src/features/data', () => ({ useRepo: () => mockData.repo, useServices: () => mockData.services }));
-jest.mock('expo-router', () => ({ useNavigation: () => ({ addListener: () => () => {} }), useRouter: () => ({ push: jest.fn(), back: jest.fn(), canGoBack: () => true }) }));
+jest.mock('../../../src/features/data', () => ({ useRepo: () => mockData.repo, useServices: () => mockData.services, useCheckCaptures: () => () => {} }));
+jest.mock('expo-router', () => ({ useFocusEffect: () => {}, useNavigation: () => ({ addListener: () => () => {} }), useRouter: () => ({ push: jest.fn(), back: jest.fn(), canGoBack: () => true }) }));
 
 import { CapturedScreen } from '../../../src/features/capture/CapturedScreen';
 import { CaptureItemScreen } from '../../../src/features/capture/CaptureItemScreen';

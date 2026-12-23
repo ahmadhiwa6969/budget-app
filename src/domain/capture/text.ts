@@ -409,11 +409,12 @@ export const isHiddenWeekday = (text: string, t: CaptureToken | undefined) =>
   t?.kind === 'number' && ONLY_WEEKDAY.test(sameLengthLetters(text.slice(t.start, t.end)));
 
 /**
- * The text at the same length, with the month and weekday of a date hidden like its digits, and without AM or PM.
- * Otherwise the wording would have to be taught again every month and every day of the week. A weekday leaves a `#`,
- * because جمعة and خميس are also last names: علي جمعة must not become علي.
+ * `wording` is the text at the same length, with the month and weekday of a date hidden like its digits, and without AM
+ * or PM. Otherwise the wording would have to be taught again every month and every day of the week. A weekday leaves a
+ * `#`, because جمعة and خميس are also last names: علي جمعة must not become علي. In `dates` each character of a date is
+ * a DATE_MARK.
  */
-function hideDates(text: string, amounts: AmountToken[]): string {
+function hideDates(text: string, amounts: AmountToken[]): { wording: string; dates: string } {
   const letters = sameLengthLetters(text);
   const isInAmount = (i: number) => amounts.some((a) => i >= a.start && i < a.end);
   const out = text.split('');
@@ -448,8 +449,39 @@ function hideDates(text: string, amounts: AmountToken[]): string {
   }
   for (const m of letters.matchAll(NUMERIC_DATE)) markDate(m.index, m.index + m[0].length);
   for (const m of dates.join('').matchAll(WEEKDAY_NAME)) fill(m.index, m.index + m[0].length, MASK);
-  return out.join('');
+  return { wording: out.join(''), dates: dates.join('') };
 }
+
+/** Numbers with their separators, groups of three after a space, and the groups of four of a card number. */
+const HIDDEN_NUMBER = new RegExp(
+  `${DIGIT}+(?:(?:[.,٬،٫'’:/_\\u00A0\\u202F-]|(?<=(?<!${DIGIT})${DIGIT}{4}) (?=${DIGIT}{4}(?!${DIGIT}))| (?=${DIGIT}{3}(?!${DIGIT})))${DIGIT}+)*`,
+  'g',
+);
+
+/** A number outside the amounts: a date or time, or something that may be an amount without a currency. */
+export type OtherNumber = { start: number; end: number; digits: number; isBare: boolean; isDate: boolean };
+
+/** Every number of the text that is not in an amount, whether its digits are hidden or not. */
+export function otherNumbers(text: string): OtherNumber[] {
+  const amounts = findAmounts(text);
+  const { dates } = hideDates(text, amounts);
+  // One character for each of an amount, so that no number reaches over it.
+  const rest = asciiDigits(text).split('');
+  for (const { start, end } of amounts) rest.fill(AMOUNT_MARK, start, end);
+  return [...rest.join('').matchAll(HIDDEN_NUMBER)].map((m) => {
+    const start = m.index;
+    const end = start + m[0].length;
+    const digits = [...m[0]].filter((c) => /[0-9•]/.test(c)).length;
+    const isMarked = [...m[0]].every((c, i) => !/[0-9•]/.test(c) || dates[start + i] === DATE_MARK);
+    // `12.50` can be an amount as well as a day and a month, and `5000.00` as well as a year.
+    const isDate = isMarked && !new RegExp(`^${DIGIT}+[.]${DIGIT}+$`).test(m[0]);
+    return { start, end, digits, isBare: digits === m[0].length, isDate };
+  });
+}
+
+const NUMBER_WORDS = new RegExp(`^(?:[وفبل]{0,2}(?:ال)?${NUMBER_WORD}-?){1,3}$`, 'u');
+/** Whether a token is a number in words, as `twenty-five`. */
+export const isNumberWord = (t: CaptureToken) => t.kind === 'word' && NUMBER_WORDS.test(wordLetters(t.norm));
 
 /** Short words that can stand between hidden numbers and say something. */
 const SHORT_WORDS = new Set([
@@ -474,7 +506,7 @@ const shapeWord = (word: string) => hideReference(asciiDigits(word.replace(INVIS
 export function captureTokens(text: string): CaptureToken[] {
   const tokens: CaptureToken[] = [];
   const amounts = readAmounts(text);
-  const wording = hideDates(text, amounts);
+  const { wording } = hideDates(text, amounts);
   const endClause = (punctuation: string) => {
     const last = tokens.at(-1);
     if (last && last.kind !== 'newline' && CLAUSE_END.test(punctuation)) last.endsClause = true;

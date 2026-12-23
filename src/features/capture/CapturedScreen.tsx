@@ -18,7 +18,7 @@ import { GONE, keepBoth, removeDuplicate, whyNotRemoved } from './actions';
 import { isolated, messageDirection } from './bidi';
 import { isInPair, isOpen, readyToApprove } from './captured';
 import { alsoEntered, checkReasons } from './labels';
-import { type CaptureTarget, useCaptureContext, useCaptureTarget } from './useCapture';
+import { type CaptureTarget, useCaptureContext, useCaptureTarget, useCheckOnFocus } from './useCapture';
 import { useOneTap, useSettled } from './useTapGuard';
 
 type Row =
@@ -60,6 +60,7 @@ function sectionsOf(ctx: CaptureContext & Parameters<typeof registerItems>[0]): 
 
 /** What came from the payment apps: messages to check, payments to approve, and payments that may be there twice. */
 export function CapturedScreen() {
+  useCheckOnFocus();
   const router = useRouter();
   const services = useServices();
   const target = useCaptureTarget();

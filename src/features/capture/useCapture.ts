@@ -5,7 +5,7 @@ import { type CaptureStore, captureStore } from '../../data/captureStore';
 import type { Db } from '../../data/sqliteRepository';
 import type { CaptureApp, CaptureContext, CaptureItem, CaptureRule } from '../../domain/capture/types';
 import { type CaptureStatus, captureStatus, type LauncherApp } from '../../platform/notificationCapture';
-import { useRepo, useServices } from '../data';
+import { useCheckCaptures, useRepo, useServices } from '../data';
 import { useSession, useSessionInternals } from '../session';
 import { type QuickAddData, useQuickAddData } from '../transactions/useQuickAddDefaults';
 import type { CaptureTarget } from './transaction';
@@ -56,6 +56,11 @@ function useStored<T>(read: (store: CaptureStore) => Promise<T>, empty: T): { da
 
 const NO_ITEMS: CaptureItem[] = [];
 const readItems = (store: CaptureStore) => store.items();
+
+/** Looks for new messages whenever the screen gets focus. */
+export function useCheckOnFocus(): void {
+  useFocusEffect(useCheckCaptures());
+}
 
 /** The captured messages, oldest first; [] without a device database and until they are read. */
 export const useCaptureItems = (): CaptureItem[] => useStored(readItems, NO_ITEMS).data ?? NO_ITEMS;

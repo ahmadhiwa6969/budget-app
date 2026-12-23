@@ -40,6 +40,7 @@ jest.mock('../../src/platform/notificationCapture', () => ({
   readCaptureQueue: jest.fn(async () => []),
   ackCaptureQueue: jest.fn(async () => {}),
   clearNativeCapture: jest.fn(async () => {}),
+  captureStatus: jest.fn(async () => ({})),
 }));
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 jest.mock('expo-local-authentication', () => ({

@@ -130,8 +130,8 @@ function CheckForm({
     if (isTyping) scroll.current?.scrollTo({ y: payeeTop.current, animated: true });
   }, [isTyping]);
 
-  const { action, amount, name } = draft;
-  const { accounts, others, currency, currencies, account, other, categoryId, notices, form, nextTime } = checked;
+  const { action, amount } = draft;
+  const { accounts, others, currency, currencies, account, other, categoryId, name, notices, form, nextTime } = checked;
   const isMove = action === 'move_out' || action === 'move_in';
   const isPayment = action !== 'ignore';
   const hasPayee = isPayment && !isMove;
@@ -143,7 +143,7 @@ function CheckForm({
   const pickAction = (next: CaptureAction) =>
     // Money in has categories of its own, so none is carried in or out of it.
     change({ action: next, ...((next === 'money_in') !== (action === 'money_in') ? { categoryId: null } : {}) });
-  const pickName = (next: Draft['name']) => change({ name: next, ...(draft.isPayeeTyped ? {} : { payee: payeeOfName(text, next, ctx) }) });
+  const pickName = (next: Draft['name']) => change({ name: next, isNameTapped: true, ...(draft.isPayeeTyped ? {} : { payee: payeeOfName(text, next, ctx) }) });
   const answer = (a: Answer) =>
     onAct(answerKey(a), (t) => {
       if (a.kind === 'same') return samePayment(t, item.id, a.transactionId);

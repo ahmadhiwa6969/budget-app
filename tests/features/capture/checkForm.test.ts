@@ -72,6 +72,26 @@ describe('what is filled in at the start', () => {
     expect(startDraft(check({ text }), taught).amount).toEqual({ minor: 25_000, currency: 'IQD', index: 0, reading: 'thousands' });
   });
 
+  test('a message that may not have gone through has no action chosen, also when its wording was taught', () => {
+    for (const text of ['Declined: you paid IQD 25,000 at Hiwa', 'Payment of IQD 25,000 failed', 'You paid IQD 25,000 at Hiwa. Pending', 'لم يتم دفع 25,000 د.ع الى Hiwa']) {
+      const v = view({}, {}, { text });
+      expect([text, v.form]).toEqual([text, null]);
+      expect(startDraft(check({ text }), ctxOf())).toMatchObject({ action: null, amount: { minor: 25_000 } });
+    }
+    const rules = [rule({ shape: 'declined you paid {IQD} at {name}' })];
+    expect(startDraft(check({ text: 'Declined, you paid IQD 25,000 at Hiwa' }), ctxOf({ rules })).action).toBeNull();
+  });
+
+  test('a guessed name is taught only for the payee that it stands for, unless it was tapped', () => {
+    const name = { from: 6, to: 7 };
+    expect(view().form).toMatchObject({ name });
+    expect(view({ payee: ' hiwa market ', isPayeeTyped: true }).form).toMatchObject({ name });
+    expect(view({ payee: 'Carrefour', isPayeeTyped: true })).toMatchObject({ name: null, form: { name: null, payeeName: 'Carrefour' } });
+    expect(view({ payee: 'Carrefour', isPayeeTyped: true, isNameTapped: true })).toMatchObject({ name, form: { name } });
+    // The place of a name that was taught before is no guess.
+    expect(view({ payee: 'Carrefour', isPayeeTyped: true }, { rules: [rule()] }).form).toMatchObject({ name });
+  });
+
   test('a move that was taught brings its other account', () => {
     const rules: CaptureRule[] = [rule({ shape: SENT_SHAPE, action: 'move_out', otherAccountId: 'Wallet' })];
     expect(view({}, { rules }, { text: SENT }).form).toMatchObject({ action: 'move_out', accountId: 'Card', otherAccountId: 'Wallet', name: null, payeeName: '' });
@@ -314,7 +334,7 @@ describe('what Budget will do next time', () => {
     expect(v.nextTime).toBeNull();
     // These ask every time: a name without a payee, and words such as "declined".
     expect(next({ payee: '' })).toBe(ASK);
-    expect(next({}, { text: 'Declined: you paid IQD 25,000 at Hiwa Market' })).toBe(ASK);
+    expect(next({ action: 'spent' }, { text: 'Declined: you paid IQD 25,000 at Hiwa Market' })).toBe(ASK);
   });
 });
 

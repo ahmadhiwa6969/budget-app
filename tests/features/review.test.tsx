@@ -24,6 +24,7 @@ const mockDismissTo = jest.fn();
 let mockCanGoBack = true;
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
+  useFocusEffect: (cb: () => void) => jest.requireActual('react').useEffect(() => cb(), [cb]),
   useRouter: () => ({ push: mockPush, back: mockBack, replace: mockReplace, dismissTo: mockDismissTo, canGoBack: () => mockCanGoBack }),
 }));
 

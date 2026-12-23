@@ -424,7 +424,7 @@ function AppCard({
           );
         return account ? <Text key={currency} style={screen.text}>{`${currency} account: ${account.name}`}</Text> : null;
       })}
-      <Text style={screen.muted}>{stats?.lastAt == null ? 'Nothing read yet' : lastRead(stats.lastAt)}</Text>
+      <Text style={screen.muted}>{stats?.lastAt == null ? 'Nothing read yet. Only payments from now on are read.' : lastRead(stats.lastAt)}</Text>
       {counts.map(([n, why]) => (n > 0 ? <Text key={why} style={screen.muted}>{`${n} not kept: ${why}`}</Text> : null))}
     </View>
   );

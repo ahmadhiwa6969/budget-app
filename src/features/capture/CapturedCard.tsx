@@ -6,13 +6,14 @@ import { possibleDuplicates } from '../../domain/capture/decide';
 import type { Transaction } from '../../domain/types';
 import { theme } from '../../ui/theme';
 import { countsLabel, isOpen, readyToApprove } from './captured';
-import { useCaptureItems } from './useCapture';
+import { useCaptureItems, useCheckOnFocus } from './useCapture';
 import { useOneTap } from './useTapGuard';
 
 /** Plan's way to what came from the payment apps. Hidden when nothing waits there. */
 export function CapturedCard({ transactions }: { transactions: Transaction[] | null }) {
   const router = useRouter();
   const tap = useOneTap();
+  useCheckOnFocus();
   const items = useCaptureItems();
   const counts = useMemo(
     () =>

@@ -91,6 +91,7 @@ payment app posts → Android → CaptureListenerService (Kotlin)
    CaptureGate (pure Kotlin): looks like a code → drop · no money amount → drop · other digits → •
    → private queue (at most 200, 30 days)
 Budget opened, after sync and scheduled entries → drain (TypeScript)
+   (again on each return, after each sync run, and when Plan or Captured gets focus; runs never overlap)
    → capture_items (local SQLite) → decide():
         taught wording + known name + nothing similar → unapproved transaction
         anything else → Check these
@@ -181,8 +182,10 @@ Android
     network. When the listener reconnects it reads what is still in the shade, limited to messages
     posted after capture was turned on. A message dismissed while it was disconnected is lost, and the
     copy says capture can miss payments.
-14. **Rebinding**: on start and whenever the settings screen opens, if access is granted but the
-    listener is not connected, call `requestRebind`.
+14. **Rebinding**: whenever the budget has loaded, on every return to the app and whenever the settings screen
+    opens, if access is granted but the listener is not connected, call `requestRebind`. Android can drop the
+    listener, as after an update. Reading the phone's status does this, so the app reads it, only when this budget has chosen
+    apps. It never holds up opening, and a failure is silent.
 15. **Battery**: no exemption is requested. By A7 the system binds the listener itself. If messages
     stop, the settings screen shows the last time each app was read and tells the owner what to
     change. Force-stopping Budget stops capture until it is opened.
@@ -228,17 +231,29 @@ Reading a message
       `$100 CAD`;
     - a multiple of up to three digits: `5,000 IQD x 3`, `each`. A longer hidden number, as in `x••••`, is the
       end of a card number.
-    **Only the payment is taught**, because a wrong place would be entered without a question from then on. Save
-    enters the payment but teaches no wording when:
-    - the amount is not in the message, or stands in it more than once, even beside a balance word;
-    - its place comes after a balance or fee word (Ruling 23);
-    - the message has another amount that may be the payment but cannot be read: one of those that are uncertain
-      every time, one in words, one in another currency, or a hidden number beside a currency or where the payment
-      stands (`Paid •••• at …`). An amount of zero does not count;
-    - the amount was typed, and the message has it at another place than the one it points at. A tap on an
-      amount is a clear choice.
+    **Only a certain payment is taught**, because a wrong place would be entered without a question from then on.
+    Budget cannot know every word for a balance, so the message has to show that this amount is the payment. Save
+    teaches the wording only when the amount stands in the message exactly once, not after a balance or fee word
+    (Ruling 23), and one of these holds:
+    - **its own clause says so**: it has a word for paying, receiving or refunding (or is `Amount: …`), and no word for a
+      balance, a rest or a fee; or
+    - **it is the only number of the message**, amounts of zero and the numbers named below aside.
 
-    `saveCapture` checks this itself. *Cost*: messages that write amounts as `25 ألف` ask every time.
+    In both cases no other number may be left that can be the payment, in the whole message: none of those that are
+    uncertain every time, none in words or in another currency, and no hidden number. A hidden number is let through only when it is
+    recognised as a date or time; a reference (after `ref`, `no.`, `رقم`, `ژمارە` and the like, with letters written onto
+    it, or of eight digits and more with no word after it); a card or account ending (`ending ••••`, `****••••`, or four
+    digits after a card word); a percentage; or, for the first case only, one or two digits that end a name (`Cafe ••`).
+    Four digits after a plain card word are not let through when the payment has four digits too, because `card 5,000`
+    looks the same.
+
+    A guard on top: remaining, available, left, total, after, المتبقي, المتاح, المتوفر, المجموع, الباقي, بعد, ماوە, بەردەست,
+    کۆی, دوای before an amount, or in its clause, keep it from being taught.
+
+    An amount that was typed counts only at the place the message points at, or when it is the only one; a tap on an amount is a
+    clear choice. In all other cases Save enters the payment and teaches nothing. `saveCapture` checks this itself. *Cost*: some
+    clear messages ask every time, such as those with `25 ألف`, with an unnamed number (`Purchase •••• at …`) or a
+    number word in the shop's name.
 20. **Actions** a message can mean: Spent, Money in, Refund, Moved to another account, Moved in from
     another account, Not a payment.
 21. **Entered without asking** only if all hold: one matching rule; action Spent or Moved; the amount
@@ -250,7 +265,8 @@ Reading a message
     inflow raises Ready to Assign in this app even before approval, so a wrong one would let the owner
     assign money that does not exist.
 23. **Stop words** (declined, failed, cancelled, reversed, pending, request, in three languages) force
-    a check even for taught wording, unless the rule is Not a payment. **Balance messages** are
+    a check even for taught wording, unless the rule is Not a payment. The form then has no action chosen, so Save
+    cannot record a declined payment by accident. **Balance messages** are
     prefilled as Not a payment, but never when a word for paying, receiving or refunding is present; in
     "spent X, balance Y" the first amount after a balance word in the same clause is not prefilled, and
     neither is one after a fee word. These lists are assumptions; the exact-wording rule is the real protection.
@@ -307,6 +323,9 @@ Accounts, payees, categories
     message is remembered for the payee chosen, so `CARREFOUR EBL ••` can become `Carrefour`. A name
     equal to an existing payee is known already. A new name always asks. *Reason*: it needs a category
     anyway, and extra words such as an unknown "was declined" cannot hide in the name's place.
+    Budget guesses the words after at/لدى/عند/لای, else after the first to/from/إلى/من/بۆ/لە, and never the owner's own
+    card, account or wallet (`your card`, `بطاقتك`). A name that was only guessed is not remembered when the owner typed or picked another payee:
+    then the exact wording is taught, and the name is no longer shown as chosen. A tap on the words does teach them.
     *Limit*: digits in a name are masked, so `Cafe 11` and `Cafe 12` are both `Cafe ••` and get the same payee.
 34. **Category guess**: the payee's default category, else the category of most of that payee's
     spending in the last 180 days (at least 2 rows), never a system category. Else none, and the row
@@ -344,7 +363,7 @@ UI
   - `Budget could not open that page. In Android's settings, search for "notification access" and find Budget there.`
   - `Budget could not open that page. In Android's settings, open Apps, then Budget.`
   - Android 13+: `If Android says "Restricted setting"` · `1. Tap OK.` · `2. Tap Open app info below.` · `3. Tap ⋮ at the top right, then Allow restricted settings.` · `4. Come back here and tap Open Android settings again.` · `Android asks this for apps installed outside the Play Store. The wording can differ on your phone.` · button `Open app info`
-- On: `Capture is on` / `Waiting for Android` · per app `Last read {date} {time}` or `Nothing read yet` · `{n} not kept: looked like a code` · `{n} not kept: no amount found` · `{n} not kept: too long or too many waiting`
+- On: `Capture is on` / `Waiting for Android` · per app `Last read {date} {time}` or `Nothing read yet. Only payments from now on are read.` · `{n} not kept: looked like a code` · `{n} not kept: no amount found` · `{n} not kept: too long or too many waiting`
   - `Not seeing payments? Check that the app shows notifications, and set Budget's battery use to Unrestricted in Android's app settings.`
   - button `Open app info` · button `Change apps and accounts`
   - Waiting: `Nothing is read until Android connects Budget. If this stays, turn notification access for Budget off and on again.` · button `Open Android settings`
@@ -367,7 +386,7 @@ UI
 - Form: `What was this?` · `Spent` · `Money in` · `Refund` · `Moved to another account` · `Moved in from another account` · `Not a payment` · `Amount` · `Tap the shop or person in the message` · `Payee` · `Account` · `Other account` · `Category` · `Date` · `Save` · `Remove`
   - `Next time, Budget will enter messages like this for you to approve.` (Spent and Moved) · `Next time, Budget will fill this in and ask you.` (Money in, Refund) · `Budget will ignore messages like this from now on.` (Not a payment)
   - `Next time, Budget will enter messages like this in {account} for you to approve.` when another account than the app's was picked; the "ask you" text when the app has no account in that currency
-  - `Next time, Budget will ask about messages like this again.` when Save teaches nothing: the amount is not in the message, or its place is not certain to be the payment's (Ruling 19)
+  - `Next time, Budget will ask about messages like this again.` when Save teaches nothing: the amount is not in the message, or it is not certain to be the payment (Ruling 19)
   - `Same payment` · `It's this bill` · `It was a move` · `Also entered: {title}, {date}` · `Other message: {date} {time}` (it has no payment)
   - every match with an answer is shown, at most three, the strongest first: a repeat, a payment that is there, the other side of a move, a bill. When any message that this one repeats has a payment here, no move is offered.
   - when the payment is in this account already, typed or captured, no bill is offered, and neither is a scheduled transfer whose other side is there: `This payment is entered already. If it is this bill, skip the bill in Coming up.`

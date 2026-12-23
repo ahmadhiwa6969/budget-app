@@ -23,6 +23,8 @@ export type Draft = {
   action: CaptureAction | null;
   amount: Amount | null;
   name: NameRange | null;
+  /** Chosen or cleared by the owner; otherwise it is what the message or its rule says. */
+  isNameTapped: boolean;
   payee: string;
   /** Typed by the owner, so that a tap on the message no longer replaces it. */
   isPayeeTyped: boolean;
@@ -100,9 +102,11 @@ export function startDraft(item: CaptureItem, ctx: CaptureContext): Draft {
   // The amount can be certain while its direction is not.
   else if (index !== null && token?.sure && token.currency && token.options.length > 0) amount = { ...token.options[0], currency: token.currency, index };
   return {
-    action: prefill.action,
+    // What may not have gone through is never one tap from being entered.
+    action: hasStopWord(text) ? null : prefill.action,
     amount,
     name,
+    isNameTapped: false,
     payee: name ? payeeOfName(text, name, ctx) : (ctx.payees.find((p) => p.id === prefill.payeeId)?.name ?? ''),
     isPayeeTyped: false,
     accountId: null,
@@ -141,6 +145,8 @@ export type CheckedDraft = {
   account: Account | null;
   other: Account | null;
   categoryId: string | null;
+  /** The name in the message that stands for the payee, and that Save teaches. */
+  name: NameRange | null;
   /** What may already stand for this payment: all that can be answered or skipped, or else the strongest one. */
   notices: Notice[];
   /** What Save writes; null while something is missing. */
@@ -171,6 +177,8 @@ export function checkDraft(item: CaptureItem, d: Draft, ctx: CaptureContext): Ch
   const live = (id: string) => ctx.categories.find((c) => c.id === id && !c.deleted)?.id ?? null;
   const categoryId = move ? null : d.categoryId === null ? follows : live(d.categoryId);
 
+  const name = nameFor(text, d, reading, ctx);
+
   let notices: Notice[] = [];
   if (action && action !== 'ignore' && amount && account) {
     const read = { accountId: account.id, currency: amount.currency, signedAmount: signedFor(action, amount.minor), otherAccountId: other?.id ?? null };
@@ -185,7 +193,7 @@ export function checkDraft(item: CaptureItem, d: Draft, ctx: CaptureContext): Ch
       amountIndex: amount?.index ?? reading.prefill.amountIndex ?? 0,
       reading: amount?.reading ?? 'plain',
       amount: amount?.minor ?? 0,
-      name: move ? null : d.name,
+      name: move ? null : name,
       payeeName: move ? '' : d.payee.trim(),
       accountId: account?.id ?? '',
       otherAccountId: other?.id ?? null,
@@ -194,7 +202,14 @@ export function checkDraft(item: CaptureItem, d: Draft, ctx: CaptureContext): Ch
     };
   }
   const nextTime = form && nextTimeOf(text, form, amount?.currency ?? 'IQD', reading, ownAccount);
-  return { accounts, others, currency, currencies, account, other, categoryId, notices, form, nextTime };
+  return { accounts, others, currency, currencies, account, other, categoryId, name, notices, form, nextTime };
+}
+
+/** A guessed name does not stand for another payee that the owner chose: then the exact wording is taught. */
+function nameFor(text: string, d: Draft, { rule }: MessageReading, ctx: CaptureContext): NameRange | null {
+  const payee = d.payee.trim().toLowerCase();
+  if (d.isNameTapped || rule || payee === '') return d.name;
+  return payee === payeeOfName(text, d.name, ctx).trim().toLowerCase() ? d.name : null;
 }
 
 const SKIP_BILL = 'This payment is entered already. If it is this bill, skip the bill in Coming up.';
