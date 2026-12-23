@@ -3,6 +3,7 @@ import type { Repository } from '../../data/repository';
 import { type Db, readRows } from '../../data/sqliteRepository';
 import { decide } from '../../domain/capture/decide';
 import type { CaptureContext, CaptureEntry, CaptureItem } from '../../domain/capture/types';
+import { pacer } from '../../domain/pacer';
 import { effectiveRate, noRateMessage } from '../../domain/rates';
 import type { Account, Category, Payee, RateEntry, ScheduledTransaction, Transaction } from '../../domain/types';
 import { uuidv5 } from '../../domain/uuid5';
@@ -56,19 +57,6 @@ export const loadContext = (t: CaptureTarget): Promise<CaptureContext> => readCo
 /** Whether what a run read is still to be used: not after a stop, a clear, or a call for another repository. */
 type Pass = { generation: number; isWanted: () => boolean };
 const isOver = (p: Pass) => captureGeneration() !== p.generation || !p.isWanted();
-
-/** How long a run may keep the app from drawing and hearing touches. */
-const SLICE_MS = 30;
-
-/** A pause that lets the app go on, once a slice is used up. The device's database calls block everything else. */
-function pacer(): () => Promise<void> {
-  let since = Date.now();
-  return async () => {
-    if (Date.now() - since < SLICE_MS) return;
-    await new Promise((r) => setTimeout(r, 0));
-    since = Date.now();
-  };
-}
 
 /** Moves the phone's queue into the database, then removes from the phone what is stored. */
 async function storeQueue(t: CaptureTarget, pass: Pass): Promise<void> {

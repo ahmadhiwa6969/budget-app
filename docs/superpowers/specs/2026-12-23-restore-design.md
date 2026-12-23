@@ -19,17 +19,37 @@ one or losing the present one by accident.
 4. **All or nothing on the phone:** one SQLite transaction. An error leaves the budget as it was.
    **Android only in this version.** The web writes straight to the server, row by row, and can't undo: there the card says
    `Restore works in the Android app.`
-5. **The file is outside data and is checked completely before anything is written:** version 1; every table a list; known columns only, each
-   with the right type; safe integers; allowed enum values; ids are uuids and unique; every reference points to a row in the file;
-   transfer pairs point at each other; a split's parts add up to it in both amounts; exactly one of each system category the app needs; at most 50 MB.
-   Unknown tables or columns come from a newer app: refuse. A known table or column that is missing because the file is older:
-   use the documented default where the schema has one, else refuse.
+5. **The file is outside data and is checked completely before anything is written.** The app's own export of a real budget is never
+   refused; what the app can't have written is.
+   - **The file:** version 1; every table a list; known columns only, each with the right type; allowed enum values; exactly one budget, the same
+     as `budget`, and every row in it; live rows only; at most 50 MB.
+   - **One row:** ids are uuids in small letters (as every client writes them) and unique in their table; whole numbers that are safe, also added
+     up, and that fit the server's column; days, months and times that exist; a dinar value that belongs to the amount, the rate and the
+     account's currency; the sides and category a row of its kind has; a schedule whose next date follows from its rule and count; one
+     assignment per category and month; settings under their own id. A row is written and synced whole, so these always hold.
+   - **Rows that don't fit together are accepted,** because the app itself can hold and export them: rows sync one by one, the last write wins.
+     They are counted, by kind, and stay as they are, so the app treats them after the restore as it did before:
+     a transaction in a deleted account (in no account, but in the budget's sums) · in a deleted category (`Needs a category`; an
+     assignment there is ignored) · without its payee · a category without its group (not in Plan) · a transfer whose other side was deleted
+     or says something else (each side counts in its own account) · a split whose parts don't add up (the rest needs a category).
+     Not counted, since one device alone leaves them behind: a deleted account in shortcuts, favourites and schedules, a deleted schedule
+     in the payments it entered, and parts of a deleted split.
+   - **System categories:** at least one Ready to Assign. Two devices that set up at once give two; the other two may be missing in a
+     budget set up only half, and the app adds them at its next start (`repairSystemCategories`).
+   - **Characters the server refuses** in a name or memo (0, half an emoji) are taken out.
+   - **Unknown** tables or columns come from a newer app: refuse. **Missing** ones because the file is older: `scheduled_transactions` and
+     `budget_settings` are empty; a column that no row has gets the default of the schema (`schedule_id`: none), else refuse. Missing in some
+     rows only is damage.
    Messages: `This file isn't a Budget backup.` · `This backup is from a newer version of Budget. Update the app first.` ·
-   `This backup is damaged, so nothing was changed.` No file content goes to a log.
+   `This backup is damaged, so nothing was changed.` · `This file is too big to restore (over 50 MB).` No file content goes to a log or an error.
 6. **Show first, then ask.** After choosing a file, the screen shows both sides: `In the file` and `In the app now`, each with the budget's name, the
    date of the export or `Today`, the number of accounts, categories and transactions, the date of the latest transaction, and the total
    money on hand. A warning when the app has transactions later than the file's last one:
    `{n} transactions in the app are newer than this backup. They will be removed.`
+   Another when rows of the file don't fit together (Ruling 5), since a rare kind of damage looks the same:
+   `{n} rows in this backup don't fit together. Check the numbers before you replace your budget.`
+   Transactions are counted as in a register (no revaluations, both sides of a transfer), categories without Ready to Assign and Rate change;
+   money on hand is the Total of the Accounts screen.
 7. **A copy of the present budget comes first.** Before writing, the present budget is exported to a file in the app's own documents
    folder (`before-restore-<date>-<time>.json`), read back and compared. When that fails, nothing is restored: `Your present budget couldn't be saved
    first, so nothing was changed.` The last 3 are kept. They are listed as `Copies made before a restore`, each with `Restore` and `Share`.

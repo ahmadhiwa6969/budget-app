@@ -1,9 +1,9 @@
+import { isLiability } from '../../domain/balances';
 import type { CurrencyCode } from '../../domain/currency';
-import { formatMoney, toIqd } from '../../domain/money';
-import { effectiveRate } from '../../domain/rates';
-import type { Account, Category, Payee, RateEntry, Transaction } from '../../domain/types';
+import { formatMoney } from '../../domain/money';
+import type { Account, Category, Payee, Transaction } from '../../domain/types';
 
-export const isLiability = (a: Account) => a.type === 'liability';
+export { accountTotals, iqdValue, isLiability, type Totals } from '../../domain/balances';
 
 /** Native amount with the IQD code where a label is needed ("IQD 350,000", "$420.00"). */
 export const moneyLabel = (minor: number, currency: CurrencyCode) =>
@@ -11,28 +11,6 @@ export const moneyLabel = (minor: number, currency: CurrencyCode) =>
 
 /** "You owe 250,000": a liability's (negative) balance shown as the positive amount owed. */
 export const owedLabel = (balance: number, currency: CurrencyCode) => `You owe ${formatMoney(-balance, currency)}`;
-
-export type Totals = { balance: number; cleared: number };
-
-/** Native balance and cleared balance per account (revaluation rows have amount 0 and change neither). */
-export function accountTotals(transactions: Transaction[]): Map<string, Totals> {
-  const out = new Map<string, Totals>();
-  for (const t of transactions) {
-    if (t.deleted) continue;
-    const s = out.get(t.accountId) ?? { balance: 0, cleared: 0 };
-    s.balance += t.amount;
-    if (t.cleared !== 'uncleared') s.cleared += t.amount;
-    out.set(t.accountId, s);
-  }
-  return out;
-}
-
-/** IQD value at the current effective rate (the one revaluation uses); null when there is no rate. */
-export function iqdValue(minor: number, currency: CurrencyCode, rates: RateEntry[]): number | null {
-  if (currency === 'IQD') return minor;
-  const rate = effectiveRate(currency, rates);
-  return rate === null ? null : toIqd(minor, currency, rate);
-}
 
 export type Ledger = {
   accounts: Account[];

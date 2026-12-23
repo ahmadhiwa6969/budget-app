@@ -45,7 +45,7 @@ export function assertRate(rateMilli: number): void {
 }
 
 /** rateMilli implied by `minor` units being worth `iqd` (half away from zero). */
-function impliedRate(minor: number, currency: Account['currency'], iqd: number): number {
+export function impliedRate(minor: number, currency: Account['currency'], iqd: number): number {
   const num = BigInt(Math.abs(iqd)) * 1000n * 10n ** BigInt(CURRENCIES[currency].decimals);
   const den = BigInt(Math.abs(minor));
   return Number((num * 2n + den) / (den * 2n));

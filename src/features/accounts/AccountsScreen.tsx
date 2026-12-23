@@ -2,6 +2,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { moneyOnHand } from '../../domain/balances';
 import { formatMoney } from '../../domain/money';
 import type { Account } from '../../domain/types';
 import { Button } from '../../ui/components';
@@ -39,9 +40,7 @@ function AccountList() {
     const budget = rows.filter((r) => !isLiability(r.account));
     const owed = rows.filter((r) => isLiability(r.account));
     return {
-      // Closed accounts still hold whatever is left in them, so they count toward the totals.
-      total: sum(budget),
-      missingRate: budget.some((r) => r.iqd === null),
+      ...moneyOnHand(ledger.accounts, totals, ledger.rates),
       owedTotal: -sum(owed),
       open: budget.filter((r) => !r.account.closed),
       owed: owed.filter((r) => !r.account.closed),
