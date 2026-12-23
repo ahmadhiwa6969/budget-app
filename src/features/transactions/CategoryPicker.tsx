@@ -4,7 +4,7 @@ import type { CategoryMonth } from '../../domain/budget';
 import { formatMoney } from '../../domain/money';
 import { today } from '../../data/serviceUtils';
 import type { Category, CategoryGroup, Transaction } from '../../domain/types';
-import { CategoryBadge, Sheet } from '../../ui/components';
+import { CategoryBadge, Sheet, useSheetContentMax } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { mostUsedCategories } from './mostUsedCategories';
 import { categoryName } from './useQuickAddDefaults';
@@ -40,6 +40,7 @@ export function CategoryList({
 }: CategoryListProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const maxHeight = useSheetContentMax();
   const live = categories.filter((c) => !c.deleted);
   const rta = allowReadyToAssign ? live.find((c) => c.systemKey === 'rta') : undefined;
   const pickable = (c: Category) => !c.hidden && c.systemKey !== 'rta' && c.systemKey !== 'fx_rate_change';
@@ -116,7 +117,7 @@ export function CategoryList({
     );
   }
   return (
-    <View>
+    <View testID="category-list" style={{ maxHeight }}>
       <TextInput
         accessibilityLabel="Search categories"
         placeholder="Search"
@@ -125,7 +126,7 @@ export function CategoryList({
         onChangeText={setSearch}
         style={styles.search}
       />
-      <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
         {body}
       </ScrollView>
     </View>

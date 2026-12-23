@@ -1,5 +1,5 @@
-import React, { createContext, useContext } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../theme';
 
@@ -14,6 +14,22 @@ export function SheetsHidden({ hidden, children }: { hidden: boolean; children?:
   return <HiddenCtx.Provider value={hidden}>{children}</HiddenCtx.Provider>;
 }
 
+const ContentMaxCtx = createContext<number | undefined>(undefined);
+
+/**
+ * The height a lifted sheet has for its content, undefined while the keyboard is closed. A long list caps
+ * itself to it, so that the list and the field above it can be on screen together.
+ */
+export const useSheetContentMax = () => useContext(ContentMaxCtx);
+
+const subscribeKeyboard = (onChange: () => void) => {
+  const subs = [Keyboard.addListener('keyboardDidShow', onChange), Keyboard.addListener('keyboardDidHide', onChange)];
+  return () => subs.forEach((s) => s.remove());
+};
+// Always 0 on the web, where Keyboard is a stub. A floating keyboard covers nothing, and Android reports it as a
+// negative height (0 minus the navigation bar).
+const keyboardHeight = () => (Keyboard.isVisible() ? Math.max(Keyboard.metrics()?.height ?? 0, 0) : 0);
+
 export function Sheet({
   visible,
   onClose,
@@ -27,18 +43,50 @@ export function Sheet({
   // React Native makes a Modal's window edge-to-edge exactly when the app's own window is, so the app's
   // inset is also the part of the sheet the phone's navigation bar covers (0 when it covers nothing).
   const insets = useSafeAreaInsets();
+  // The keyboard does not resize an edge-to-edge window, so the sheet lifts itself. React Native reports the
+  // keyboard from the app's own window, which gets the same keyboard insets as the Modal's window above it.
+  // The height is without the navigation bar on Android but with the home indicator on iOS; the sheet's
+  // own padding already covers either.
+  const keyboard = useSyncExternalStore(subscribeKeyboard, keyboardHeight, () => 0);
+  const lift = Math.max(Platform.OS === 'ios' ? keyboard - insets.bottom : keyboard, 0);
+  const windowHeight = useWindowDimensions().height;
+  // The Modal's real height once laid out: older Androids leave the system bars out of the window dimensions.
+  const [rootHeight, setRootHeight] = useState<number | null>(null);
+  const paddingBottom = theme.space(6) + insets.bottom;
+  // Also without a keyboard: a sheet taller than a small screen scrolls instead of losing its top.
+  const room = Math.max((rootHeight ?? windowHeight) - lift - insets.top - theme.space(2) - HANDLE_SPACE - paddingBottom, 0);
+  const contentMax = lift > 0 ? room : undefined;
   return (
     <Modal transparent animationType="slide" visible={visible && !hidden} onRequestClose={onClose}>
-      <View style={styles.root}>
+      <View
+        testID="sheet-root"
+        style={[styles.root, lift > 0 && { paddingBottom: lift }]}
+        onLayout={(e) => setRootHeight(e.nativeEvent.layout.height)}
+      >
         <Pressable accessibilityLabel="Close sheet" style={styles.scrim} onPress={onClose} />
-        <View style={[styles.sheet, { paddingBottom: theme.space(6) + insets.bottom }]}>
+        <View testID="sheet" style={[styles.sheet, { paddingBottom }]}>
           <View style={styles.handle} />
-          {children}
+          {Platform.OS === 'web' ? (
+            children
+          ) : (
+            // Takes its content's height, so it only scrolls when there is less room than that.
+            <ScrollView
+              testID="sheet-scroll"
+              style={{ maxHeight: room }}
+              keyboardShouldPersistTaps="handled"
+              alwaysBounceVertical={false}
+            >
+              <ContentMaxCtx.Provider value={contentMax}>{children}</ContentMaxCtx.Provider>
+            </ScrollView>
+          )}
         </View>
       </View>
     </Modal>
   );
 }
+
+const HANDLE = { height: 4, marginTop: theme.space(2.5), marginBottom: theme.space(3) };
+const HANDLE_SPACE = HANDLE.height + HANDLE.marginTop + HANDLE.marginBottom;
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
@@ -50,12 +98,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space(4),
   },
   handle: {
+    ...HANDLE,
     width: 36,
-    height: 4,
     borderRadius: 2,
     backgroundColor: theme.color.line,
     alignSelf: 'center',
-    marginTop: theme.space(2.5),
-    marginBottom: theme.space(3),
   },
 });

@@ -18,7 +18,7 @@ export function AccountPicker({
     <Sheet visible onClose={onClose}>
       <View testID="account-picker">
         <Text style={styles.title}>Account</Text>
-        <ScrollView style={styles.list}>
+        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           {accounts.map((a) => (
             <ListRow key={a.id} title={a.name} subtitle={a.currency} onPress={() => onPick(a.id)} />
           ))}

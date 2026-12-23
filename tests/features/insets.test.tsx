@@ -110,7 +110,7 @@ test("a sheet's bottom padding includes the inset", async () => {
       <Text>Inside</Text>
     </Sheet>,
   );
-  const sheet = plain.getByText('Inside').parent!;
+  const sheet = plain.getByTestId('sheet');
   expect(StyleSheet.flatten(sheet.props.style)).toMatchObject({ paddingBottom: theme.space(6) + BOTTOM });
 });
 

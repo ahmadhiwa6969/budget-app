@@ -5,6 +5,10 @@ import { Worker } from 'worker_threads';
 export type TestPg = {
   exec(sql: string): Promise<void>;
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  /** Keeps the database as it is now, as the starting point for restore(). */
+  save(): Promise<void>;
+  /** Continues in a fresh copy of the saved database, in a new session (superuser, no settings). */
+  restore(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -18,7 +22,7 @@ export function startPglite(): TestPg {
     if (error !== undefined) p.reject(new Error(error));
     else p.resolve(result);
   });
-  const call = (method: 'exec' | 'query', sql: string, params?: unknown[]) =>
+  const call = (method: 'exec' | 'query' | 'save' | 'restore', sql?: string, params?: unknown[]) =>
     new Promise<any>((resolve, reject) => {
       const id = next++;
       pending.set(id, { resolve, reject });
@@ -29,6 +33,8 @@ export function startPglite(): TestPg {
       await call('exec', sql);
     },
     query: (sql, params) => call('query', sql, params),
+    save: () => call('save'),
+    restore: () => call('restore'),
     close: async () => {
       await worker.terminate();
     },
