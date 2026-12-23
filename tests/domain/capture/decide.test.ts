@@ -1,5 +1,5 @@
 // Every sample text in this file is invented. None of them shows how a real payment app writes.
-import { decide, findSimilar, guessCategory, possibleDuplicates, postedDate } from '../../../src/domain/capture/decide';
+import { decide, findAllSimilar, guessCategory, possibleDuplicates, postedDate } from '../../../src/domain/capture/decide';
 import { captureTokens, matchShape } from '../../../src/domain/capture/text';
 import type { CaptureContext, CaptureItem, CaptureRule, Decision } from '../../../src/domain/capture/types';
 import type { Payee, ScheduledTransaction, Transaction } from '../../../src/domain/types';
@@ -303,7 +303,7 @@ describe('similar', () => {
     expect(result({ transactions: [row({ date: '2026-12-18', scheduleId: 's1' })] })).toBe('enter');
   });
 
-  test('findSimilar names what it found: other side, item, transaction, schedule', () => {
+  test('findAllSimilar names everything it found: item, transaction, other side, schedule', () => {
     const q = { itemId: 'i1', pkg: 'fib', postedAt: POSTED, accountId: 'fibIqd', currency: 'IQD' as const, signedAmount: -25_000 };
     const received = row({ id: 'in', accountId: 'fastIqd', amount: 25_000 });
     const ctx = mkCtx({
@@ -311,15 +311,15 @@ describe('similar', () => {
       schedules: [sched()],
       items: [earlier(9, { transactionId: null, status: 'check' }), mkItem({ id: 'f', pkg: 'fast', status: 'saved', transactionId: 'in' })],
     });
-    expect(findSimilar(q, ctx)).toEqual({ kind: 'other_side', transactionId: 'in' });
-    ctx.items.pop();
-    expect(findSimilar(q, ctx)).toEqual({ kind: 'item', itemId: 'i0' });
-    ctx.items.pop();
-    expect(findSimilar(q, ctx)).toEqual({ kind: 'transaction', transactionId: 'typed' });
-    ctx.transactions.shift();
-    expect(findSimilar(q, ctx)).toEqual({ kind: 'schedule', scheduleId: 's1' });
-    ctx.schedules.pop();
-    expect(findSimilar(q, ctx)).toBeNull();
+    const all = [
+      { kind: 'item', itemId: 'i0' }, { kind: 'transaction', transactionId: 'typed' }, { kind: 'other_side', transactionId: 'in' },
+      { kind: 'schedule', scheduleId: 's1' },
+    ];
+    expect(findAllSimilar(q, ctx)).toEqual(all);
+    ctx.transactions.push(row({ id: 'typed2' }));
+    ctx.schedules.push(sched({ id: 's2' }));
+    expect(findAllSimilar(q, ctx)).toEqual([...all.slice(0, 2), { kind: 'transaction', transactionId: 'typed2' }, ...all.slice(2), { kind: 'schedule', scheduleId: 's2' }]);
+    expect(findAllSimilar(q, mkCtx())).toEqual([]);
   });
 });
 
@@ -433,17 +433,19 @@ describe('moves between own accounts', () => {
       expect(result({ rules, schedules: [sched({ nextDate: '2026-12-26' })] }, at(0))).toBe('enter');
     });
 
-    test('findSimilar names what it found in the other account, after what is in the own one', () => {
+    test('findAllSimilar names what it found in the other account, after what is in the own one', () => {
       const q = { itemId: 'in', pkg: 'fast', postedAt: POSTED, accountId: 'fastIqd', currency: 'IQD' as const, signedAmount: 25_000 };
       const ctx = mkCtx({ transactions: [inFib({ id: 'theirs' }), inFast({ id: 'ours' })], schedules: [sched()] });
       const moveQuery = { ...q, otherAccountId: 'fibIqd' };
-      expect(findSimilar(moveQuery, ctx)).toEqual({ kind: 'transaction', transactionId: 'ours' });
+      expect(findAllSimilar(moveQuery, ctx)).toEqual([
+        { kind: 'transaction', transactionId: 'ours' }, { kind: 'other_side', transactionId: 'theirs' }, { kind: 'schedule', scheduleId: 's1' },
+      ]);
       ctx.transactions.pop();
-      expect(findSimilar(moveQuery, ctx)).toEqual({ kind: 'other_side', transactionId: 'theirs' });
-      expect(findSimilar(q, ctx)).toBeNull();
-      expect(findSimilar({ ...q, otherAccountId: null }, ctx)).toBeNull();
+      expect(findAllSimilar(moveQuery, ctx)[0]).toEqual({ kind: 'other_side', transactionId: 'theirs' });
+      expect(findAllSimilar(q, ctx)).toEqual([]);
+      expect(findAllSimilar({ ...q, otherAccountId: null }, ctx)).toEqual([]);
       ctx.transactions.pop();
-      expect(findSimilar(moveQuery, ctx)).toEqual({ kind: 'schedule', scheduleId: 's1' });
+      expect(findAllSimilar(moveQuery, ctx)).toEqual([{ kind: 'schedule', scheduleId: 's1' }]);
     });
   });
 
@@ -556,8 +558,8 @@ test('several reasons: the first in the order of CheckReason', () => {
   expect(result({ ...all, rules: taught }, { text: fine })).toBe('no_account');
   const steps: [string, Partial<CaptureContext>][] = [
     ['same_again', {}],
-    ['other_side', { items: items.slice(1) }],
-    ['already_entered', { items: [] }],
+    ['already_entered', { items: items.slice(1) }],
+    ['other_side', { items: items.slice(1), transactions: transactions.slice(0, 1) }],
     ['scheduled', { items: [], transactions: [] }],
     ['money_in', { items: [], transactions: [], schedules: [] }],
     ['new_name', { items: [], transactions: [], schedules: [], rules: taught.map((r) => ({ ...r, action: 'spent' })) }],

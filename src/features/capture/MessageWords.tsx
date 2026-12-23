@@ -5,9 +5,7 @@ import { captureTokens } from '../../domain/capture/text';
 import type { NameRange } from '../../domain/capture/types';
 import { theme } from '../../ui/theme';
 import { messageDirection } from './bidi';
-
-/** A second tap on the same word within this time is the end of a double tap, not a wish to clear it. */
-const DOUBLE_TAP_MS = 350;
+import { DOUBLE_TAP_MS } from './useTapGuard';
 
 /** The parts of a line: a word that can be tapped has the index of its token. */
 type Part = { text: string; token: number | null; isChosen: boolean };
@@ -45,6 +43,7 @@ export function MessageWords({ text, name, onName }: { text: string; name: NameR
   const canPick = onName !== null;
   const lines = useMemo(() => linesOf(text, name, canPick), [text, name, canPick]);
   const tap = (token: number) => {
+    // The second tap of a double tap is no wish to clear the word.
     const passed = Date.now() - last.current.at;
     if (last.current.token === token && passed >= 0 && passed < DOUBLE_TAP_MS) return;
     last.current = { token, at: Date.now() };

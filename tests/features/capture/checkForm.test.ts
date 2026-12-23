@@ -8,6 +8,7 @@ import { DATE, item, MINUTE, NOW, paid, PAID_SHAPE, POSTED, rule, SENT, SENT_SHA
 jest.mock('../../../src/platform/notificationCapture', () => ({ captureAvailable: true }));
 
 import { amountChoices, checkDraft, type Draft, startDraft, typedAmount } from '../../../src/features/capture/checkForm';
+import { teachesWording } from '../../../src/features/capture/actions';
 import { checkReasons, noticeText } from '../../../src/features/capture/labels';
 
 beforeAll(() => void jest.useFakeTimers({ now: NOW }));
@@ -40,7 +41,7 @@ const view = (o: Partial<Draft> = {}, ctx: Partial<CaptureContext> = {}, i: Part
   const c = ctxOf(ctx);
   return checkDraft(check(i), start(check(i), c, o), c);
 };
-const labels = (text: string) => amountChoices(text, ctxOf()).map((a) => `${a.currency} ${a.minor} ${a.reading} #${a.index}`);
+const labels = (text: string) => amountChoices(text, ctxOf(), null).map((a) => `${a.currency} ${a.minor} ${a.reading} #${a.index}`);
 
 describe('what is filled in at the start', () => {
   test('all that the message says: Save needs no other tap', () => {
@@ -77,23 +78,25 @@ describe('what is filled in at the start', () => {
   });
 });
 
+const AGAIN = 'Next time, Budget will ask about messages like this again.';
+
 describe('the amounts to choose from', () => {
   test('every reading of every amount', () => {
     expect(labels('You paid IQD 25.000 at Hiwa')).toEqual(['IQD 25000 thousands #0', 'IQD 25 decimals #0']);
     expect(labels('Paid IQD 5,000. Balance USD 1,250.50')).toEqual(['IQD 5000 plain #0', 'USD 125050 plain #1']);
-    expect(labels('Paid IQD 5,000. Balance IQD 5,000')).toEqual(['IQD 5000 plain #0']);
+    expect(amountChoices('Paid IQD 5,000. Balance IQD 5,000', ctxOf(), 0)).toEqual([{ currency: 'IQD', minor: 5_000, reading: 'plain', index: 0 }]);
   });
 
   test('without a currency, one for each currency that has an account', () => {
     expect(labels('Paid 25,000 at Hiwa')).toEqual(['IQD 25000 plain #0', 'USD 2500000 plain #0']);
     const accounts = ctxOf().accounts.filter((a) => a.currency === 'IQD');
-    expect(amountChoices('Paid 25,000 at Hiwa', ctxOf({ accounts })).map((a) => a.currency)).toEqual(['IQD']);
+    expect(amountChoices('Paid 25,000 at Hiwa', ctxOf({ accounts }), null).map((a) => a.currency)).toEqual(['IQD']);
   });
 
   test('an amount that no reading gets right is not offered, but can be typed and is taught', () => {
     const text = 'دفع IQD 25 ألف إلى Hiwa';
     expect(labels(text)).toEqual([]);
-    const amount = typedAmount(text, [], 25_000, 'IQD');
+    const amount = typedAmount(text, [], null, null, 25_000, 'IQD');
     expect(amount).toMatchObject({ minor: 25_000, currency: 'IQD', index: 0 });
     const v = view({ action: 'spent', amount }, {}, { text });
     expect(v.form).toMatchObject({ amount: 25_000, accountId: 'Card' });
@@ -102,11 +105,44 @@ describe('the amounts to choose from', () => {
 
   test('typing an amount that is offered chooses it; any other teaches nothing', () => {
     const text = paid('Hiwa Market', '25.000');
-    const choices = amountChoices(text, ctxOf());
-    expect(typedAmount(text, choices, 25, 'IQD')).toEqual(choices[1]);
-    const v = view({ amount: typedAmount(text, choices, 30_000, 'IQD') }, {}, { text });
+    const choices = amountChoices(text, ctxOf(), null);
+    expect(typedAmount(text, choices, null, null, 25, 'IQD')).toEqual(choices[1]);
+    const v = view({ amount: typedAmount(text, choices, null, null, 30_000, 'IQD') }, {}, { text });
     expect(v.form).toMatchObject({ amount: 30_000 });
-    expect(v.nextTime).toBeNull();
+    expect(v.nextTime).toBe(AGAIN);
+  });
+});
+
+describe('the same amount in several places', () => {
+  /** What the form has after these taps, and the place that it teaches. */
+  const at = (text: string, tap: 'none' | 'chip' | 'done') => {
+    const c = ctxOf();
+    const i = check({ text });
+    const d = startDraft(i, c);
+    const settled = readMessage(i, c).prefill.amountIndex;
+    const choices = amountChoices(text, c, settled);
+    const twice = choices.find((x) => x.minor === 25_000)!;
+    const amount = tap === 'none' ? d.amount : tap === 'chip' ? twice : typedAmount(text, choices, d.amount, settled, 25_000, 'IQD');
+    const v = checkDraft(i, { ...d, action: 'spent', amount }, c);
+    return { index: v.form?.amountIndex, nextTime: v.nextTime, choices: choices.length, teaches: v.form !== null && teachesWording(text, v.form, 'IQD') };
+  };
+
+  test.each(['none', 'chip', 'done'] as const)('a balance is never taught by a merged choice (%s)', (tap) => {
+    const text = 'Balance IQD 25,000 after you paid IQD 25,000 at Hiwa Market';
+    expect(at(text, tap)).toMatchObject({ index: 1, choices: 1, teaches: true, nextTime: expect.stringMatching(/^Next time, Budget will enter/) });
+  });
+
+  test.each(['chip', 'done'] as const)('where the message does not say which one is the payment, nothing is taught (%s)', (tap) => {
+    for (const text of ['Paid IQD 25,000 at Hiwa Market. Total IQD 25,000', 'Paid IQD 25,000 at Hiwa. Fee IQD 25,000', 'Paid IQD 25,000. Total IQD 27,000. Balance IQD 25,000'])
+      expect(at(text, tap)).toMatchObject({ index: -1, teaches: false, nextTime: AGAIN });
+  });
+
+  test('an amount in words that is typed is taught only when it is the only one', () => {
+    const typed = (text: string) => typedAmount(text, [], null, readMessage(check({ text }), ctxOf()).prefill.amountIndex, 25_000, 'IQD').index;
+    expect(typed('Paid IQD 25 ألف at Hiwa')).toBe(0);
+    expect(typed('Balance IQD 30 ألف. Paid IQD 25 ألف')).toBe(1);
+    expect(typed('Balance IQD 30 ألف. Paid IQD 26,000')).toBe(-1);
+    expect(typed('Paid IQD 30 ألف. Total IQD 25 ألف')).toBe(-1);
   });
 });
 
@@ -119,7 +155,7 @@ describe('accounts follow the currency', () => {
 
   test('an account that was picked for another currency no longer counts', () => {
     const text = 'Paid 25,000 at Hiwa';
-    const [, dollars] = amountChoices(text, ctxOf());
+    const [, dollars] = amountChoices(text, ctxOf(), null);
     expect(view({ amount: dollars, accountId: 'Cash' }, {}, { text }).account?.id).toBe('Dollars');
   });
 
@@ -139,7 +175,21 @@ describe('accounts follow the currency', () => {
   });
 });
 
+test('an account that was picked and closed meanwhile is not replaced by another', () => {
+  const accounts = ctxOf().accounts.map((a) => (a.id === 'Cash' ? { ...a, closed: true } : a));
+  const v = view({ accountId: 'Cash' }, { accounts });
+  expect(v.account).toBeNull();
+  expect(v.form).toBeNull();
+  expect(view({ accountId: 'gone' }).form).toBeNull();
+});
+
 describe('the category', () => {
+  test('that was deleted meanwhile is not saved', () => {
+    expect(view({ categoryId: 'gone' }).form?.categoryId).toBeNull();
+    const categories = [cat('fun', 'g', 1, { deleted: true })];
+    expect(view({ categoryId: 'fun' }, { categories }).form?.categoryId).toBeNull();
+  });
+
   test('follows the payee until one is picked; Money in starts empty', () => {
     expect(view({ payee: 'hiwa market ' }).form?.categoryId).toBe('groc');
     expect(view({ payee: 'Someone' }).form?.categoryId).toBeNull();
@@ -150,7 +200,7 @@ describe('the category', () => {
 });
 
 describe('what may already stand for the payment', () => {
-  const answer = (o: Partial<Draft>, ctx: Partial<CaptureContext>, i: Partial<CaptureItem> = {}) => view(o, ctx, i).notice?.answer;
+  const answer = (o: Partial<Draft>, ctx: Partial<CaptureContext>, i: Partial<CaptureItem> = {}) => view(o, ctx, i).notices[0]?.answer;
 
   test('follows the values in the form', () => {
     const transactions = [row()];
@@ -173,12 +223,13 @@ describe('what may already stand for the payment', () => {
     expect(answer({}, { schedules: [bill()] })).toEqual({ kind: 'bill', scheduleId: 's1', dueDate: '2026-12-23' });
     const move = { action: 'move_out', otherAccountId: 'Wallet' } as const;
     const v = view(move, { schedules: [bill({ accountId: 'Wallet', amount: 25_000 })] });
-    expect(v.notice).toMatchObject({ similar: { kind: 'schedule' }, answer: null });
+    expect(v.notices).toMatchObject([{ similar: { kind: 'schedule' }, answer: null, hint: 'If it is this bill, save this and skip the bill in Coming up.' }]);
     expect(answer(move, { schedules: [bill({ transferAccountId: 'Wallet' })] })).toMatchObject({ kind: 'bill' });
     expect(answer({ accountId: 'Cash' }, { schedules: [bill({ accountId: 'Cash' })] })).toBeNull();
   });
 
   describe('the other half of a move', () => {
+    const SAME_MONEY = 'It is already in Wallet. If this is the same money, choose Spent and save, so that it is not counted there twice.';
     const theirs = (o: Partial<Transaction> = {}) => row({ id: 'f1', accountId: 'Wallet', amount: 25_000, amountIqd: 25_000, ...o });
     const items = [item({ id: 'f1', pkg: 'fast', postedAt: POSTED - MINUTE, status: 'entered', transactionId: 'f1', signedAmount: 25_000, currency: 'IQD' })];
 
@@ -191,13 +242,53 @@ describe('what may already stand for the payment', () => {
       ['another account than the one of the app', { accountId: 'Cash' }, {}, {}],
       ['an amount that is not the one of the message', {}, {}, { signedAmount: -1_000 }],
     ])('is not offered for %s, which would be refused', (_, draft, tx1, i) => {
-      expect(view(draft, { items, transactions: [theirs(tx1)] }, i).notice).toMatchObject({ similar: { kind: 'other_side' }, answer: null });
+      expect(view(draft, { items, transactions: [theirs(tx1)] }, i).notices).toMatchObject([
+        { similar: { kind: 'other_side' }, answer: null, hint: SAME_MONEY },
+      ]);
     });
 
     test('a split there is only half of this move, so it is not "the same payment"', () => {
       const v = view({ action: 'move_out', otherAccountId: 'Wallet' }, { transactions: [theirs({ kind: 'split' })] });
-      expect(v.notice).toMatchObject({ similar: { kind: 'transaction', transactionId: 'f1' }, answer: null });
+      expect(v.notices).toMatchObject([{ similar: { kind: 'transaction', transactionId: 'f1' }, answer: null, hint: SAME_MONEY }]);
     });
+  });
+
+  test('every match with an answer is offered, at most three; one without an answer hides none', () => {
+    const kinds = (o: Partial<Draft>, ctx: Partial<CaptureContext>) => view(o, ctx).notices.map((n) => n.answer?.kind ?? `no ${n.similar.kind}`);
+    const theirs = row({ id: 'w', accountId: 'Wallet', amount: 25_000, amountIqd: 25_000 });
+    const wallet = item({ id: 'w', pkg: 'fast', postedAt: POSTED - 20 * MINUTE, status: 'saved', transactionId: 'w', signedAmount: 25_000, currency: 'IQD' });
+    const all = { items: [wallet], transactions: [theirs, row()], schedules: [bill()] };
+    expect(kinds({}, all)).toEqual(['same', 'move', 'bill']);
+    expect(kinds({}, { ...all, transactions: [{ ...theirs, cleared: 'reconciled' }, row()] })).toEqual(['same', 'bill']);
+    // Three rows like it do not crowd out the other answers.
+    expect(kinds({}, { ...all, transactions: [...all.transactions, row({ id: 'x2' }), row({ id: 'x3' })] })).toEqual(['same', 'move', 'bill']);
+    expect(kinds({}, { transactions: [row(), row({ id: 'x2' })] })).toEqual(['same', 'same']);
+    // The nearest one is reconciled, another one is not.
+    const near = { ...wallet, id: 'n', postedAt: POSTED - MINUTE, transactionId: 'n' };
+    expect(view({}, { items: [wallet, near], transactions: [theirs, { ...theirs, id: 'n', cleared: 'reconciled' }] }).notices.map((n) => n.answer)).toEqual([
+      { kind: 'move', transactionId: 'w' },
+    ]);
+  });
+
+  test('a repeat of an entered payment is not also offered as a move, which would count it twice', () => {
+    const items = [
+      item({ id: 'w', pkg: 'fast', postedAt: POSTED - 20 * MINUTE, status: 'saved', transactionId: 'w', signedAmount: 25_000, currency: 'IQD' }),
+      item({ id: 'c', postedAt: POSTED - 2 * MINUTE, status: 'entered', transactionId: 'c', signedAmount: -25_000, currency: 'IQD' }),
+    ];
+    const theirs = row({ id: 'w', accountId: 'Wallet', amount: 25_000, amountIqd: 25_000 });
+    expect(view({}, { items, transactions: [theirs, row({ id: 'c' })] }).notices.map((n) => n.answer)).toEqual([{ kind: 'same', transactionId: 'c' }]);
+    // Without its payment there is nothing to count twice.
+    expect(view({}, { items, transactions: [theirs] }).notices.map((n) => n.answer?.kind)).toEqual(['same', 'move']);
+  });
+
+  test('a split in this account, and a scheduled transfer', () => {
+    expect(answer({}, { transactions: [row({ kind: 'split' })] })).toEqual({ kind: 'same', transactionId: 'x1' });
+    const legs = [
+      row({ id: 'a', kind: 'transfer', transferPeerId: 'b', transferAccountId: 'Wallet', scheduleId: 's1', date: '2026-12-20' }),
+      row({ id: 'b', accountId: 'Wallet', amount: 25_000, amountIqd: 25_000, kind: 'transfer', transferPeerId: 'a', transferAccountId: 'Card', scheduleId: 's1', date: '2026-12-20' }),
+    ];
+    expect(answer({ action: 'move_out', otherAccountId: 'Wallet' }, { transactions: legs })).toEqual({ kind: 'same', transactionId: 'a' });
+    expect(answer({}, { schedules: [bill({ transferAccountId: 'Wallet' })] })).toMatchObject({ kind: 'bill' });
   });
 
   test('its words', () => {
@@ -220,6 +311,14 @@ describe('what Budget will do next time', () => {
     expect(next({ action: 'money_in' })).toBe(ASK);
     expect(next({ action: 'refund' })).toBe(ASK);
     expect(next({ action: 'ignore', amount: null })).toBe('Budget will ignore messages like this from now on.');
+    // The next one goes to the account of the app, or asks when the app has none.
+    expect(next({ accountId: 'Cash' })).toBe('Next time, Budget will enter messages like this in Card for you to approve.');
+    expect(next({ accountId: 'Cash', action: 'move_out', otherAccountId: 'Card' })).toBe(ASK);
+    const apps = [{ pkg: 'fib', label: 'FIB', iqdAccountId: null, usdAccountId: null }];
+    expect(view({ accountId: 'Cash' }, { apps }).nextTime).toBe(ASK);
+    // What was taught before stands, so nothing is said.
+    const v = view({ amount: { minor: 1, currency: 'IQD', index: -1, reading: 'plain' } }, { rules: [rule()] });
+    expect(v.nextTime).toBeNull();
     // These ask every time: a name without a payee, and words such as "declined".
     expect(next({ payee: '' })).toBe(ASK);
     expect(next({}, { text: 'Declined: you paid IQD 25,000 at Hiwa Market' })).toBe(ASK);
@@ -263,6 +362,11 @@ describe('why a message asks', () => {
   test('what it was held for is looked up again', () => {
     expect(why({ reason: 'already_entered' }, { transactions: [row()] })).toEqual(['You may have entered this already']);
     expect(why({ reason: 'already_entered' })).toEqual([]);
+    // The strongest one, as in the form.
+    const wallet = item({ id: 'w', pkg: 'fast', status: 'saved', transactionId: 'w' });
+    const theirs = row({ id: 'w', accountId: 'Wallet', amount: 25_000, amountIqd: 25_000 });
+    expect(why({ reason: 'other_side' }, { items: [wallet], transactions: [theirs, row()] })).toEqual(['You may have entered this already']);
+    expect(why({ reason: 'other_side' }, { items: [wallet], transactions: [theirs] })).toEqual(['This may be the other side of a move']);
     expect(why({ reason: 'scheduled' }, { schedules: [bill()] })).toEqual(['This looks like Gym, due 23 Dec 2026']);
   });
 });

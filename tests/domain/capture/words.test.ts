@@ -144,3 +144,13 @@ test('guessMessage reads words whatever their marks and letter forms', () => {
   expect(guessMessage('تمَّ دَفع 5,000 د.ع إلى علي')).toMatchObject({ action: 'spent' });
   expect(guessedName('تم دفع 5,000 د.ع إلى علي')).toBe('علي');
 });
+
+test('a guessed name in Arabic follows the order of the text and stops at a number', () => {
+  // On screen, 24 stands between النور and Center: Latin letters and digits run left to right inside the line.
+  const text = 'تم دفع 75,000 د.ع إلى متجر النور Center 24 للأجهزة الكهربائية في بغداد';
+  const tokens = captureTokens(text);
+  const { name } = guessMessage(text);
+  expect(nameText(text, tokens, name!)).toBe('متجر النور Center');
+  expect(text.indexOf('متجر النور Center 24')).toBeGreaterThan(0);
+  expect(tokens[name!.to + 1].kind).toBe('number');
+});

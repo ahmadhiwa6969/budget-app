@@ -1,21 +1,28 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** The second tap of a double tap comes within this time. */
-const DOUBLE_TAP_MS = 350;
+export const DOUBLE_TAP_MS = 350;
 
-/**
- * Runs what a tap asks for, unless it comes right after another tap or right after `shown` changed: such a tap was meant
- * for what was under the finger before.
- */
-export function useTapGuard(shown?: unknown): (act: () => void) => void {
-  const since = useRef(0);
-  useLayoutEffect(() => {
-    since.current = Date.now();
-  }, [shown]);
+/** Runs what a tap asks for, unless it is the second one of a double tap. */
+export function useOneTap(): (act: () => void) => void {
+  const last = useRef(0);
   return useCallback((act) => {
-    const passed = Date.now() - since.current;
+    const passed = Date.now() - last.current;
     if (passed >= 0 && passed < DOUBLE_TAP_MS) return;
-    since.current = Date.now();
+    last.current = Date.now();
     act();
   }, []);
+}
+
+/**
+ * False right after `shown` first appeared or changed: a tap then was meant for what was under the finger before.
+ * Buttons show that they wait, so that no tap is lost without a reason.
+ */
+export function useSettled(shown: string): boolean {
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(shown), DOUBLE_TAP_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  return settled === shown;
 }

@@ -20,7 +20,7 @@ export const stopClock = () =>
       'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
     ],
   });
-/** Long enough for the next tap to count as a new one. */
+/** Long enough for the next tap to count as a new one. Buttons that wait for the list to settle use real time. */
 export const pause = () => jest.setSystemTime(Date.now() + 1_000);
 
 type Out = { services?: Services; repo?: Repository };

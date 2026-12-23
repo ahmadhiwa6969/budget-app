@@ -1,6 +1,6 @@
 // Every name in this file is invented.
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { createMemoryRepository } from '../../../src/data/memoryRepository';
 import { createServices } from '../../../src/data/services';
 import { DATE } from '../../support/capture';
@@ -13,7 +13,7 @@ jest.mock('../../../src/features/session', () => ({
 }));
 const mockData: { repo?: unknown; services?: unknown } = {};
 jest.mock('../../../src/features/data', () => ({ useRepo: () => mockData.repo, useServices: () => mockData.services }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn(), canGoBack: () => true }) }));
+jest.mock('expo-router', () => ({ useNavigation: () => ({ addListener: () => () => {} }), useRouter: () => ({ push: jest.fn(), back: jest.fn(), canGoBack: () => true }) }));
 
 import { CapturedScreen } from '../../../src/features/capture/CapturedScreen';
 import { CaptureItemScreen } from '../../../src/features/capture/CaptureItemScreen';
@@ -31,9 +31,10 @@ afterEach(() => void jest.useRealTimers());
 
 test('without a device database the list still has the payments to approve', async () => {
   await render(<CapturedScreen />);
-  const approve = await screen.findByRole('button', { name: 'Approve Tea house, IQD −7,000' });
+  const name = 'Approve Tea house, IQD −7,000';
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
   pause();
-  await fireEvent.press(approve);
+  await fireEvent.press(screen.getByRole('button', { name }));
   expect(await screen.findByText('Nothing to review.')).toBeTruthy();
 });
 

@@ -355,7 +355,11 @@ UI
   - not decided yet: `Budget has not looked at this yet` · no name in the message: `First time from this shop or person` · a move without its other account: `Choose the other account`
 - Form: `What was this?` · `Spent` · `Money in` · `Refund` · `Moved to another account` · `Moved in from another account` · `Not a payment` · `Amount` · `Tap the shop or person in the message` · `Payee` · `Account` · `Other account` · `Category` · `Date` · `Save` · `Remove`
   - `Next time, Budget will enter messages like this for you to approve.` (Spent and Moved) · `Next time, Budget will fill this in and ask you.` (Money in, Refund) · `Budget will ignore messages like this from now on.` (Not a payment)
-  - `Same payment` · `It's this bill` · `It was a move` · `Also entered: {title}, {date}`
+  - `Next time, Budget will enter messages like this in {account} for you to approve.` when another account than the app's was picked; the "ask you" text when the app has no account in that currency
+  - `Next time, Budget will ask about messages like this again.` when Save teaches nothing: the amount is not in the message, or it stands in several places and the message does not say which one is the payment
+  - `Same payment` · `It's this bill` · `It was a move` · `Also entered: {title}, {date}` · `Other message: {date} {time}` (it has no payment)
+  - every match with an answer is shown, at most three, the strongest first: a repeat, a payment that is there, the other side of a move, a bill. When a repeat has a payment here, no move is offered.
+  - when no match has an answer: `It is already in {account}. If this is the same money, choose {Spent or Money in} and save, so that it is not counted there twice.` · `If it is this bill, save this and skip the bill in Coming up.`
   - above Save, what it enters: `{action} · {amount} · {account}` or `{amount} from {account} to {account}`
   - `Clear the name` (the ✕ beside the chosen name) · no value yet: `Check the amount`, `Choose`, `Needs a category`, `No account for {currency}` · typing an amount: `Done`
   - gone while open: `This message is no longer here.` · button `Back to the list`

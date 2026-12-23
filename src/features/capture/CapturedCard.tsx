@@ -7,12 +7,12 @@ import type { Transaction } from '../../domain/types';
 import { theme } from '../../ui/theme';
 import { countsLabel, isOpen, readyToApprove } from './captured';
 import { useCaptureItems } from './useCapture';
-import { useTapGuard } from './useTapGuard';
+import { useOneTap } from './useTapGuard';
 
 /** Plan's way to what came from the payment apps. Hidden when nothing waits there. */
 export function CapturedCard({ transactions }: { transactions: Transaction[] | null }) {
   const router = useRouter();
-  const tap = useTapGuard();
+  const tap = useOneTap();
   const items = useCaptureItems();
   const counts = useMemo(
     () =>

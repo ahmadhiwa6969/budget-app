@@ -64,8 +64,9 @@ type CaptureStored = Pick<CaptureContext, 'apps' | 'rules' | 'damagedRules' | 'n
 const NOTHING_STORED: CaptureStored = { apps: [], rules: [], damagedRules: [], names: [], items: NO_ITEMS };
 const readAll = async (store: CaptureStore): Promise<CaptureStored> => ({
   apps: await store.apps(),
-  rules: await store.rules(),
+  // Before the rules: one that is taught again meanwhile must not be missing from both.
   damagedRules: await store.damagedRules(),
+  rules: await store.rules(),
   names: await store.names(),
   items: await store.items(),
 });

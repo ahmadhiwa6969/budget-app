@@ -158,8 +158,8 @@ function enteredLeg(q: Query, rows: EnteredRow[], ctx: CaptureContext): string |
   return nearest(legs, q.postedAt);
 }
 
-/** A plain payment from another app's message that may be the other half of a move. */
-function otherSide(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar | null {
+/** The plain payments from other apps' messages that may be the other half of a move, the nearest in time first. */
+function otherSides(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar[] {
   const plain = rows.filter(
     ({ row }) =>
       row.kind === 'normal' &&
@@ -167,8 +167,8 @@ function otherSide(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar |
       row.amount === -q.signedAmount &&
       ctx.accounts.find((a) => a.id === row.accountId)?.currency === q.currency,
   );
-  const transactionId = nearest(plain.map(({ postedAt, row }) => ({ postedAt, value: row.id })), q.postedAt);
-  return transactionId === null ? null : { kind: 'other_side', transactionId };
+  const distance = (r: EnteredRow) => Math.abs(r.postedAt - q.postedAt);
+  return plain.sort((a, b) => distance(a) - distance(b)).map(({ row }) => ({ kind: 'other_side', transactionId: row.id }));
 }
 
 type Repeat = Pick<Query, 'itemId' | 'pkg' | 'postedAt' | 'currency' | 'signedAmount'>;
@@ -198,28 +198,26 @@ export function repeatedRow(item: CaptureItem, ctx: Pick<CaptureContext, 'items'
 }
 
 /**
- * A row of the same account and amount about the same day. Rows of the same app's other messages do not count: two
+ * The rows of the same account and amount about the same day. Rows of the same app's other messages do not count: two
  * equal payments hours apart are two payments. Rows of another app do, because both apps can report one move.
  */
-function sameRow(q: Query, ctx: CaptureContext): Transaction | null {
+function sameRows(q: Query, ctx: CaptureContext): Transaction[] {
   const { date } = postedDate(q.postedAt);
-  return (
-    ctx.transactions.find(
-      (t) =>
-        !t.deleted &&
-        t.accountId === q.accountId &&
-        t.amount === q.signedAmount &&
-        isWithinDays(t.date, date, windowFor(t)) &&
-        t.id !== q.itemId &&
-        t.transferPeerId !== q.itemId &&
-        !ctx.items.some((i) => i.id !== q.itemId && i.pkg === q.pkg && isLinked(i, t)),
-    ) ?? null
+  return ctx.transactions.filter(
+    (t) =>
+      !t.deleted &&
+      t.accountId === q.accountId &&
+      t.amount === q.signedAmount &&
+      isWithinDays(t.date, date, windowFor(t)) &&
+      t.id !== q.itemId &&
+      t.transferPeerId !== q.itemId &&
+      !ctx.items.some((i) => i.id !== q.itemId && i.pkg === q.pkg && isLinked(i, t)),
   );
 }
 
-function sameSchedule(q: Query, ctx: CaptureContext): Similar | null {
+function sameSchedules(q: Query, ctx: CaptureContext): Similar[] {
   const { date } = postedDate(q.postedAt);
-  const schedule = ctx.schedules.find(
+  const schedules = ctx.schedules.filter(
     (s) =>
       !s.deleted &&
       s.nextDate !== null &&
@@ -228,33 +226,42 @@ function sameSchedule(q: Query, ctx: CaptureContext): Similar | null {
       ((s.accountId === q.accountId && s.amount === q.signedAmount) ||
         (s.transferAccountId === q.accountId && s.amount === -q.signedAmount)),
   );
-  return schedule ? { kind: 'schedule', scheduleId: schedule.id } : null;
+  return schedules.map((s) => ({ kind: 'schedule', scheduleId: s.id }));
 }
 
 /** A move as the other account sees it. */
 const fromOtherAccount = (q: Query): Query | null =>
   q.otherAccountId ? { ...q, accountId: q.otherAccountId, otherAccountId: q.accountId, signedAmount: -q.signedAmount } : null;
 
-/** Everything that may already stand for this payment, by kind, the most telling first. */
+/**
+ * Everything that may already stand for this payment, each once, in the order in which `decide` ranks its reasons: a
+ * repeat, a payment that is there already, the other half of a move, a bill. Within a kind, this account comes first.
+ */
 function similarTo(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar[] {
   const mirrored = fromOtherAccount(q);
-  const own = sameRow(q, ctx);
-  const theirs = mirrored && sameRow(mirrored, ctx);
-  const found: (Similar | null)[] = [
-    otherSide(q, rows, ctx),
-    sameAgain(q, ctx),
-    own && { kind: 'transaction', transactionId: own.id },
+  const again = sameAgain(q, ctx);
+  const own = sameRows(q, ctx);
+  const theirs = mirrored ? sameRows(mirrored, ctx) : [];
+  const asTransaction = ({ id }: Transaction): Similar => ({ kind: 'transaction', transactionId: id });
+  const found: Similar[] = [
+    ...(again ? [again] : []),
+    ...own.map(asTransaction),
     // A plain row there is half of this move. A transfer or a split cannot be turned into it.
-    theirs && { kind: theirs.kind === 'normal' ? 'other_side' : 'transaction', transactionId: theirs.id },
-    sameSchedule(q, ctx) ?? (mirrored && sameSchedule(mirrored, ctx)),
+    ...theirs.filter((t) => t.kind !== 'normal').map(asTransaction),
+    ...otherSides(q, rows, ctx),
+    ...theirs.filter((t) => t.kind === 'normal').map((t): Similar => ({ kind: 'other_side', transactionId: t.id })),
+    ...sameSchedules(q, ctx),
+    ...(mirrored ? sameSchedules(mirrored, ctx) : []),
   ];
-  return found.filter((f) => f !== null);
+  const seen = new Set<string>();
+  return found.filter((f) => {
+    const key = f.kind === 'item' ? f.itemId : f.kind === 'schedule' ? f.scheduleId : f.transactionId;
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
-/** What may already stand for this payment, so that it is not entered twice. */
-export function findSimilar(q: Query, ctx: CaptureContext): Similar | null {
-  return similarTo(q, rowsOfOtherApps(q, ctx), ctx).at(0) ?? null;
-}
+/** What may already stand for this payment, so that it is not entered twice; the strongest first. */
+export const findAllSimilar = (q: Query, ctx: CaptureContext): Similar[] => similarTo(q, rowsOfOtherApps(q, ctx), ctx);
 
 export type PossibleDuplicate = { itemId: string; captured: Transaction; other: Transaction };
 
@@ -425,8 +432,8 @@ export function decide(item: CaptureItem, ctx: CaptureContext): Decision {
   if (leg !== null) return { kind: 'done', transactionId: leg };
 
   const reason = firstReason([
-    ['other_side', has('other_side')],
     ['already_entered', has('transaction')],
+    ['other_side', has('other_side')],
     ['scheduled', has('schedule')],
     ['money_in', action === 'money_in' || action === 'refund'],
     ['new_name', isUnknownName],

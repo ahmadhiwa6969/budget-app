@@ -1,4 +1,4 @@
-import { findSimilar, type MessageReading, queryFor } from '../../domain/capture/decide';
+import { findAllSimilar, type MessageReading, postedDate, queryFor } from '../../domain/capture/decide';
 import { captureTokens, nameText } from '../../domain/capture/text';
 import type { CaptureAction, CaptureContext, CaptureItem, CheckReason, Similar } from '../../domain/capture/types';
 import { hasStopWord } from '../../domain/capture/words';
@@ -24,6 +24,12 @@ export function dateInLine(date: string): string {
 
 /** A payment that came another way, beside a captured one. */
 export const alsoEntered = ({ title, tx }: Pick<RegisterItem, 'title' | 'tx'>): string => `Also entered: ${isolated(title)}, ${dateInLine(tx.date)}`;
+
+/** Another message of the same app, which has no payment to name it by. */
+export function otherMessage({ postedAt }: Pick<CaptureItem, 'postedAt'>): string {
+  const { date, time } = postedDate(postedAt);
+  return `Other message: ${dateInLine(date)} ${time}`;
+}
 
 /** What may already stand for a payment, in words. */
 export function noticeText(similar: Similar, { schedules, payees, categories }: Pick<CaptureContext, 'schedules' | 'payees' | 'categories'>): string {
@@ -68,8 +74,8 @@ function reasonOf(item: CaptureItem, { prefill, currency, signedAmount }: Messag
       // It was held for something that may have changed since.
       const { accountId, otherAccountId } = prefill;
       if (accountId === null || currency === null || signedAmount === null) return null;
-      const similar = findSimilar(queryFor(item, { accountId, otherAccountId, currency, signedAmount }), ctx);
-      return similar && noticeText(similar, ctx);
+      const similar = findAllSimilar(queryFor(item, { accountId, otherAccountId, currency, signedAmount }), ctx).at(0);
+      return similar ? noticeText(similar, ctx) : null;
     }
   }
 }

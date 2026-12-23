@@ -16,8 +16,12 @@ jest.mock('../../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () 
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
 let mockCanGoBack = true;
+/** What the navigator calls when the screen is on its way out, as by Android's back button. */
+let mockOnRemove = () => {};
+const mockNavigation = { addListener: (_: string, cb: () => void) => ((mockOnRemove = cb), () => {}) };
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
+  useNavigation: () => mockNavigation,
   useRouter: () => ({ push: jest.fn(), back: mockBack, canGoBack: () => mockCanGoBack, replace: mockReplace }),
 }));
 
@@ -40,11 +44,13 @@ const form = async (o: Partial<CaptureItem> = {}, seed?: (s: Seeded) => Promise<
     await seed?.(x);
   });
   await screen.findByRole('header', { name: 'FIB' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled());
   pause();
   return s;
 };
 const press = async (name: string | RegExp) => {
-  await fireEvent.press(await screen.findByRole('button', { name }));
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+  await fireEvent.press(screen.getByRole('button', { name }));
   pause();
 };
 const word = async (w: string) => {
@@ -101,6 +107,22 @@ describe('Save', () => {
     await press('Back');
     await act(async () => finish());
     expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  test("Android's back button while it saves: it does not go back a second time", async () => {
+    await form();
+    let finish = () => {};
+    jest.spyOn(actions, 'saveCapture').mockImplementation(() => new Promise((r) => (finish = r)));
+    await press('Save');
+    await act(async () => mockOnRemove());
+    await act(async () => finish());
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  test('right after the form opens, Save shows that it waits: that tap was for the list', async () => {
+    await mountCapture(() => <CaptureItemScreen id="i1" />, (x) => x.store.addItem(check()));
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
+    await waitFor(() => expect(save()).toBeEnabled());
   });
 
   test('a refused Save says why and stays', async () => {
@@ -189,6 +211,25 @@ describe('the amount', () => {
     expect(isChosen('IQD 90,000')).toBe(false);
   });
 
+  test('Done without a change keeps the payment and never teaches the balance beside it', async () => {
+    const s = await form({ text: 'Balance IQD 25,000 after you paid IQD 25,000 at Hiwa Market' });
+    await press('Amount, IQD 25,000');
+    await fireEvent.press(within(screen.getByTestId('amount-sheet')).getByRole('button', { name: 'Done' }));
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await s.store.rules()).toEqual([expect.objectContaining({ amountIndex: 1 })]);
+  });
+
+  test('an amount that stands twice for no clear reason is saved, but not taught', async () => {
+    const s = await form({ text: 'Paid IQD 25,000 at Hiwa Market. Total IQD 25,000', signedAmount: null });
+    await press('IQD 25,000');
+    expect(screen.getByText('Next time, Budget will ask about messages like this again.')).toBeTruthy();
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await s.rows()).toEqual([expect.objectContaining({ amount: -25_000 })]);
+    expect(await s.store.rules()).toEqual([]);
+  });
+
   test('another amount can be typed', async () => {
     await form();
     await press('Amount, IQD 25,000');
@@ -196,7 +237,7 @@ describe('the amount', () => {
     await fireEvent.press(sheet.getByRole('button', { name: 'Delete digit' }));
     await fireEvent.press(sheet.getByRole('button', { name: 'Done' }));
     expect(screen.getByRole('button', { name: 'Amount, IQD 2,500' })).toBeTruthy();
-    expect(screen.queryByText(/^Next time/)).toBeNull(); // what was typed is not in the message, so nothing is learned
+    expect(screen.getByText('Next time, Budget will ask about messages like this again.')).toBeTruthy(); // it is not in the message
     expect(isOff()).toBe(false);
   });
 });
@@ -268,7 +309,12 @@ test('Money in starts without a category and can go to Ready to Assign; Spent ne
 
 describe('what may already stand for it', () => {
   const ANSWERS = ['Same payment', "It's this bill", 'It was a move'];
-  const offered = () => ANSWERS.filter((a) => screen.queryByRole('button', { name: a }));
+  const offered = () => ANSWERS.filter((a) => screen.queryByRole('button', { name: new RegExp(`^${a}`) }));
+  const balances = async (s: Seeded) => {
+    const rows = await s.repo.list<Transaction>('transactions');
+    const of = (id: string) => rows.filter((t) => t.accountId === id).reduce((sum, t) => sum + t.amount, 0);
+    return { Card: of('Card'), Wallet: of('Wallet') };
+  };
   const typed = (x: Seeded, o: object = {}) => x.services.addTransaction({ id: 'typed', accountId: 'Card', date: DATE, amount: -25_000, payeeName: 'By hand', ...o });
 
   test('Same payment, for a payment that is there; it follows the form', async () => {
@@ -280,7 +326,7 @@ describe('what may already stand for it', () => {
     expect(offered()).toEqual([]);
     expect(screen.queryByText('You may have entered this already')).toBeNull();
     await press('Spent');
-    await press('Same payment');
+    await press(/^Same payment/);
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
     expect(await s.rows()).toHaveLength(1);
     expect(await s.store.item('i1')).toMatchObject({ status: 'done', transactionId: 'typed' });
@@ -292,7 +338,7 @@ describe('what may already stand for it', () => {
     );
     expect(screen.getByText('This looks like Gym, due 23 Dec 2026')).toBeTruthy();
     expect(offered()).toEqual(["It's this bill"]);
-    await press("It's this bill");
+    await press(/^It's this bill/);
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
     expect(await s.rows()).toEqual([expect.objectContaining({ amount: -25_000, date: DATE })]);
   });
@@ -307,7 +353,7 @@ describe('what may already stand for it', () => {
     const s = await form({}, theirs);
     expect(screen.getByText('This may be the other side of a move')).toBeTruthy();
     expect(offered()).toEqual(['It was a move']);
-    await press('It was a move');
+    await press(/^It was a move/);
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
     expect((await s.rows()).map((t) => [t.kind, t.accountId, t.amount]).sort()).toEqual([
       ['transfer', 'Card', -25_000],
@@ -321,10 +367,60 @@ describe('what may already stand for it', () => {
     expect(offered()).toEqual([]);
   });
 
+  test('a repeat of a payment beside money received elsewhere: the repeat is said first, and every button keeps both balances right', async () => {
+    const s = await form({ reason: 'same_again' }, async (x) => {
+      await x.services.addTransaction({ id: 'w', accountId: 'Wallet', date: DATE, amount: 25_000, payeeName: 'Friend' });
+      await x.store.addItem(item({ id: 'w', pkg: 'fast', postedAt: POSTED - 20 * MINUTE, status: 'saved', transactionId: 'w', signedAmount: 25_000, currency: 'IQD', text: null }));
+      await x.services.addTransaction({ id: 'c', accountId: 'Card', date: DATE, amount: -25_000, payeeName: 'Hiwa Market', approved: false, categorySource: 'captured' });
+      await x.store.addItem(item({ id: 'c', postedAt: POSTED - 2 * MINUTE, status: 'entered', transactionId: 'c', signedAmount: -25_000, currency: 'IQD' }));
+    });
+    expect(screen.getByText('Same amount a few minutes earlier')).toBeTruthy();
+    expect(offered()).toEqual(['Same payment']); // a move from this message would count the payment twice
+    await press('Same payment: Also entered: Hiwa Market, today');
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await balances(s)).toEqual({ Card: -25_000, Wallet: 25_000 });
+  });
+
+  test('a payment typed by hand is offered, whatever reconciled money there is elsewhere', async () => {
+    const s = await form({ reason: 'other_side' }, async (x) => {
+      await typed(x);
+      await theirs(x, { cleared: 'reconciled' });
+    });
+    expect(screen.getByText('You may have entered this already')).toBeTruthy();
+    expect(offered()).toEqual(['Same payment']);
+    await press(/^Same payment/);
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await balances(s)).toEqual({ Card: -25_000, Wallet: 25_000 });
+  });
+
+  test('two answers are two buttons, each with what it is about', async () => {
+    const s = await form({}, async (x) => {
+      await typed(x);
+      await theirs(x);
+    });
+    expect(screen.getByRole('button', { name: 'Same payment: Also entered: By hand, today' })).toBeTruthy();
+    await press(/^It was a move: Also entered: /);
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect((await balances(s)).Wallet).toBe(25_000);
+  });
+
+  test('without an answer it says what to do, and that keeps both balances right', async () => {
+    const s = await form({ reason: 'other_side' }, (x) => theirs(x, { cleared: 'reconciled' }));
+    expect(screen.getByText(/^It is already in Wallet\. If this is the same money, choose Spent and save/)).toBeTruthy();
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await balances(s)).toEqual({ Card: -25_000, Wallet: 25_000 });
+  });
+
+  test('another message without a payment is named by its time', async () => {
+    await form({}, (x) => x.store.addItem(check({ id: 'i0', postedAt: POSTED - MINUTE })));
+    expect(screen.getByRole('button', { name: 'Same payment: Other message: today 14:04' })).toBeTruthy();
+  });
+
   test('a refused answer says why', async () => {
     await form({}, typed);
     jest.spyOn(actions, 'samePayment').mockRejectedValue(new Error('Transaction not found'));
-    await press('Same payment');
+    await press(/^Same payment/);
     expect(await screen.findByText('Transaction not found')).toBeTruthy();
     expect(offered()).toEqual(['Same payment']);
   });
@@ -388,9 +484,17 @@ test('the keyboard lifts the form and Save above it', async () => {
   let height = 0;
   jest.spyOn(Keyboard, 'isVisible').mockImplementation(() => height > 0);
   jest.spyOn(Keyboard, 'metrics').mockImplementation(() => ({ height }) as any);
-  await form();
+  await form({}, async (x) => {
+    const row = { accountId: 'Card', date: DATE, amount: -25_000 };
+    await x.services.addTransaction({ ...row, payeeName: 'One' });
+    await x.services.addTransaction({ ...row, payeeName: 'Two' });
+  });
+  expect(screen.getAllByText('You may have entered this already')).toHaveLength(2);
   height = 300;
   await act(async () => listeners.keyboardDidShow());
   expect(screen.getByTestId('capture-form')).toHaveStyle({ paddingBottom: 300 });
+  // One line of what was found leaves room for the field.
+  expect(screen.getByText('You may have entered this already').props.numberOfLines).toBe(1);
+  expect(screen.getByTestId('summary').props.numberOfLines).toBe(1);
   expect(within(screen.getByTestId('save-bar')).getByRole('button', { name: 'Save' })).toBeTruthy();
 });

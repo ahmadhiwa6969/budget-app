@@ -35,9 +35,9 @@ const list = async (seed?: (s: Seeded) => Promise<unknown>) => {
 };
 const button = (name: string | RegExp) => screen.findByRole('button', { name });
 const press = async (name: string | RegExp) => {
-  const b = await button(name);
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
   pause();
-  await fireEvent.press(b);
+  await fireEvent.press(screen.getByRole('button', { name }));
 };
 const move = (s: Seeded, o: { approved?: boolean; name?: string } = {}) =>
   s.services.addTransfer({ id: 'm1', peerId: 'm2', fromAccountId: 'Card', toAccountId: 'Wallet', amount: 40_000, date: DATE, approved: false, categorySource: 'captured', ...o });
@@ -105,26 +105,51 @@ describe('ready to approve', () => {
       await entered(x, 'a', { payeeName: 'First', text: null });
       await entered(x, 'b', { payeeName: 'Second', text: null });
     });
-    const first = await button(/^Approve First/);
-    const second = await button(/^Approve Second/);
-    pause();
-    await fireEvent.press(first);
-    await fireEvent.press(second);
+    await press(/^Approve First/);
     await waitFor(() => expect(screen.queryByText('First')).toBeNull());
-    await fireEvent.press(await button(/^Approve Second/)); // too soon after the list moved
+    pause();
+    const second = await button(/^Approve Second/);
+    expect(second).toBeDisabled(); // too soon after the list moved, and it shows
+    await fireEvent.press(second);
     expect(await s.repo.get('transactions', 'b')).toMatchObject({ approved: false });
     await press(/^Approve Second/);
     await screen.findByText('Nothing to review.');
   });
 
-  test('the button that was pressed shows that it is working', async () => {
-    const s = await list((x) => entered(x, 'a'));
+  test('the button that was pressed shows that it is working, and the others that they wait', async () => {
+    const s = await list(async (x) => {
+      await entered(x, 'a');
+      await entered(x, 'b', { payeeName: 'Zagros' });
+    });
+    const [pressed, other] = [/^Approve Hiwa/, /^Approve Zagros/];
     let finish = () => {};
     jest.spyOn(s.services, 'approveTransaction').mockImplementation(() => new Promise((r) => (finish = r)));
-    await press(/^Approve/);
-    expect((await button(/^Approve/)).props.accessibilityState).toEqual({ disabled: true, busy: true });
+    await press(pressed);
+    expect((await button(pressed)).props.accessibilityState).toEqual({ disabled: true, busy: true });
+    expect((await button(other)).props.accessibilityState).toEqual({ disabled: true });
     await act(async () => finish());
-    expect((await button(/^Approve/)).props.accessibilityState).toEqual({ disabled: false });
+    for (const name of [pressed, other]) expect((await button(name)).props.accessibilityState).toEqual({ disabled: false });
+  });
+
+  test('an amount that changes under the finger is not approved by that tap', async () => {
+    const s = await list((x) => entered(x, 'a'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Approve/ })).toBeEnabled());
+    pause();
+    await act(async () => void (await s.services.updateTransaction('a', { amount: -99_000 })));
+    const changed = await button('Approve Hiwa Market, IQD −99,000');
+    expect(changed).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Approve/ })).toBeEnabled());
+  });
+
+  test('why an action failed is said also when its row has gone', async () => {
+    const s = await list((x) => entered(x, 'a'));
+    jest.spyOn(s.services, 'approveTransaction').mockImplementation(async () => {
+      await s.services.deleteTransaction('a');
+      throw new Error('Transaction not found');
+    });
+    await press(/^Approve/);
+    await waitFor(() => expect(screen.queryByText('Hiwa Market')).toBeNull());
+    expect(screen.getByText('Transaction not found')).toBeTruthy();
   });
 
   test('a refused action says why, at its row', async () => {
@@ -235,6 +260,18 @@ describe('possible duplicates', () => {
     expect(await screen.findByText(/^This transaction is reconciled/)).toBeTruthy();
     expect(screen.queryByText('Remove the captured one')).toBeNull();
   });
+});
+
+test('damaged rules are read before the others, so that one taught again meanwhile is in one of them', async () => {
+  const order: string[] = [];
+  await list(async (x) => {
+    for (const name of ['rules', 'damagedRules'] as const) {
+      const read = x.store[name].bind(x.store) as () => Promise<any>;
+      jest.spyOn(x.store, name).mockImplementation(() => (order.push(name), read()));
+    }
+  });
+  await screen.findByText('Nothing to review.');
+  expect(order.slice(0, 2)).toEqual(['damagedRules', 'rules']);
 });
 
 test('a list that cannot be read says so instead of "Nothing to review."', async () => {
