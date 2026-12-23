@@ -49,7 +49,7 @@ export function AddAccountSheet({
             <Chip key={t.type} label={t.label} selected={type === t.type} onPress={() => setType(t.type)} />
           ))}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
           {CURRENCY_CODES.map((c) => (
             <Chip
               key={c}

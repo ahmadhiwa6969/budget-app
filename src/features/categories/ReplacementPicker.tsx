@@ -32,7 +32,7 @@ export function ReplacementPicker({
   return (
     <Sheet visible onClose={onClose}>
       <Text style={styles.title}>{title}</Text>
-      <ScrollView style={styles.list}>
+      <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
         {options.map((c) => {
           const selected = picked === c.id;
           return (

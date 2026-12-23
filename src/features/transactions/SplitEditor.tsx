@@ -59,7 +59,7 @@ export function SplitEditor({
         ) : (
           <>
             <Text style={styles.title}>Split</Text>
-            <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+            <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
               {splits.map((s, i) => (
                 <View key={i} style={styles.row}>
                   <Pressable
