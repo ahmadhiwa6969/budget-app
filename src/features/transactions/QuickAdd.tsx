@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { BillFreq } from '../../domain/bills';
 import type { Transaction } from '../../domain/types';
-import { Button, Chip, Sheet } from '../../ui/components';
+import { Button, Chip, KeyboardSpace, Sheet, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { moneyLabel } from '../accounts/balances';
 import { useServices } from '../data';
@@ -115,12 +115,16 @@ function Editor({
     onDone,
   };
   const allowed: AddMode[] = !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
+  // Hidden, not removed: the flag and an approval error keep their state.
+  const hidden = useScreenKeyboard().isTight && styles.hidden;
   return (
-    <View testID="quick-add" style={styles.root}>
+    <KeyboardSpace testID="quick-add" style={styles.root}>
       <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
-      <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
+      <View style={hidden}>
+        <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
+      </View>
       {edit ? (
-        <View style={styles.flagRow}>
+        <View style={[styles.flagRow, hidden]}>
           <FlagToggle tx={edit} />
           {!edit.approved ? <ApproveChip tx={edit} /> : null}
         </View>
@@ -134,7 +138,7 @@ function Editor({
           <EntryForm mode={mode} common={common} />
         )}
       </View>
-    </View>
+    </KeyboardSpace>
   );
 }
 
@@ -263,6 +267,7 @@ function Header({ title, onClose, right }: { title: string; onClose: () => void;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.surface },
+  hidden: { display: 'none' },
   body: { flex: 1, marginTop: theme.space(3) },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: theme.space(2), paddingTop: theme.space(3), paddingBottom: theme.space(2) },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

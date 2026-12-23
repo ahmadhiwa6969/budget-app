@@ -1,9 +1,9 @@
 import { useRouter } from "expo-router";
 import React from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Text } from "react-native";
 import type { CurrencyCode } from "../../domain/currency";
 import type { Account, RateEntry } from "../../domain/types";
-import { Button } from "../../ui/components";
+import { Button, KeyboardScrollView, KeyboardSpace } from "../../ui/components";
 import { ScreenHeader } from "../categories/ScreenHeader";
 import { useRateServices } from "../data";
 import { useAction } from "../shared/useAction";
@@ -26,9 +26,9 @@ export function RatesScreen() {
   const { run, busy, error } = useAction();
 
   return (
-    <View style={screen.root}>
+    <KeyboardSpace style={screen.root}>
       <ScreenHeader title="Rates" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={screen.body}>
+      <KeyboardScrollView contentContainerStyle={screen.body}>
         <Text style={screen.muted}>
           IQD per 1 unit of each currency. A manual rate overrides the live one.
         </Text>
@@ -44,7 +44,7 @@ export function RatesScreen() {
           onPress={() => void run(() => refreshRates())}
         />
         {error ? <Text style={screen.error}>{error}</Text> : null}
-      </ScrollView>
-    </View>
+      </KeyboardScrollView>
+    </KeyboardSpace>
   );
 }

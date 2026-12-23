@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Payee, Transaction } from '../../domain/types';
-import { Chip } from '../../ui/components';
+import { Chip, useReveal } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { matchPayees } from './useQuickAddDefaults';
 
@@ -20,9 +20,10 @@ export function PayeeField({
   payees: Payee[];
   transactions: Transaction[];
 }) {
+  const { block, field } = useReveal();
   const matches = matchPayees(payees, transactions, value);
   return (
-    <View style={styles.wrap}>
+    <View {...block} style={styles.wrap}>
       <View style={styles.row}>
         <Text style={styles.label}>Payee</Text>
         <TextInput
@@ -32,6 +33,7 @@ export function PayeeField({
           placeholder="Optional"
           placeholderTextColor={theme.color.muted}
           autoCorrect={false}
+          {...field}
           style={styles.input}
         />
       </View>

@@ -1,8 +1,8 @@
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Category, CategoryGroup } from '../../domain/types';
-import { Button, Chip } from '../../ui/components';
+import { Button, Chip, KeyboardScrollView, KeyboardSpace } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
@@ -69,9 +69,9 @@ function Form({
   };
 
   return (
-    <View style={styles.root}>
+    <KeyboardSpace style={styles.root}>
       <ScreenHeader title={category ? 'Edit category' : 'New category'} onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView contentContainerStyle={styles.content}>
         <Text style={styles.label}>Name</Text>
         <TextInput
           accessibilityLabel="Category name"
@@ -124,7 +124,7 @@ function Form({
         ) : (
           <Text style={styles.note}>Save the category, then set a target.</Text>
         )}
-      </ScrollView>
+      </KeyboardScrollView>
 
       {category && picker ? (
         <ReplacementPicker
@@ -141,7 +141,7 @@ function Form({
           onClose={() => setPicker(null)}
         />
       ) : null}
-    </View>
+    </KeyboardSpace>
   );
 }
 

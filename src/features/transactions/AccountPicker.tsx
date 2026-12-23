@@ -47,7 +47,7 @@ export function AccountChips({
   return (
     <View style={styles.chips}>
       <Text style={styles.label}>{label}</Text>
-      <ScrollView testID={testID} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      <ScrollView testID={testID} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
         {accounts.map((a) => (
           <Chip key={a.id} label={a.name} selected={a.id === selectedId} onPress={() => onPick(a.id)} />
         ))}

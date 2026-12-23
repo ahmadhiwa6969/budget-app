@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
-import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { createContext, useContext, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../theme';
+import { useKeyboardLift, useOwnsKeyboard } from './KeyboardSpace';
 
 const HiddenCtx = createContext(false);
 
@@ -22,25 +23,6 @@ const ContentMaxCtx = createContext<number | undefined>(undefined);
  */
 export const useSheetContentMax = () => useContext(ContentMaxCtx);
 
-const subscribeKeyboard = (onChange: () => void) => {
-  const subs = [Keyboard.addListener('keyboardDidShow', onChange), Keyboard.addListener('keyboardDidHide', onChange)];
-  return () => subs.forEach((s) => s.remove());
-};
-// Always 0 on the web, where Keyboard is a stub. A floating keyboard covers nothing, and Android reports it as a
-// negative height (0 minus the navigation bar).
-const keyboardHeight = () => (Keyboard.isVisible() ? Math.max(Keyboard.metrics()?.height ?? 0, 0) : 0);
-
-/**
- * How much of an edge-to-edge window the keyboard covers above the app's bottom inset. The keyboard does not resize
- * such a window, so what must stay above it lifts itself. React Native reports the height without the navigation bar
- * on Android but with the home indicator on iOS.
- */
-export function useKeyboardLift(): number {
-  const { bottom } = useSafeAreaInsets();
-  const keyboard = useSyncExternalStore(subscribeKeyboard, keyboardHeight, () => 0);
-  return Math.max(Platform.OS === 'ios' ? keyboard - bottom : keyboard, 0);
-}
-
 export function Sheet({
   visible,
   onClose,
@@ -57,6 +39,7 @@ export function Sheet({
   // React Native reports the keyboard from the app's own window, which gets the same keyboard insets as the Modal's
   // window above it. The sheet's own padding covers the bottom inset.
   const lift = useKeyboardLift();
+  useOwnsKeyboard(visible && !hidden);
   const windowHeight = useWindowDimensions().height;
   // The Modal's real height once laid out: older Androids leave the system bars out of the window dimensions.
   const [rootHeight, setRootHeight] = useState<number | null>(null);
