@@ -15,6 +15,7 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
+import { allowDeciding, drainCaptures } from './capture/drain';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
@@ -40,6 +41,20 @@ const WEB_REFETCH_MS = 60_000;
 const RESUME_SYNC_WAIT_MS = 10_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
+
+/**
+ * Enters the due scheduled rows, then the captured payments, so that a message about a scheduled payment finds its row.
+ * Call it only when the ledger is up to date: once the session's first sync run has ended, or on a device without sync.
+ */
+async function enterWaiting(
+  { repo, services, db, budgetId }: { repo: Repository; services: Services; db: Db | null; budgetId: string | null },
+  isCurrent: () => boolean,
+): Promise<void> {
+  await autoEnterSafely(services);
+  if (!db || !budgetId || !isCurrent()) return;
+  allowDeciding(repo, true);
+  await drainCaptures({ repo, services, db, budgetId });
+}
 
 /**
  * First download of a budget this device found remotely. 'checking' until we know whether one is
@@ -103,10 +118,11 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     let seeded = false;
     let running: Promise<void> | null = null;
     let loadedServices: Services | null = null;
-    // Due scheduled rows: on load (web, unsynced device) or once the first sync run ended (synced
+    // Due scheduled rows and captured payments: on load (web, unsynced device) or once the first sync run ended (synced
     // device), and again on every return to the foreground. autoEnterSafely shares a run in flight.
     const autoEnter = () => {
-      if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo)) void autoEnterSafely(loadedServices);
+      if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo))
+        void enterWaiting({ repo, services: loadedServices, db, budgetId }, () => alive);
     };
     // Back in the foreground. A synced device first lets the sync run the resume starts pull what
     // other devices did meanwhile (bounded, in case no run starts); before the session's first run
@@ -239,7 +255,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       if (!alive) return;
       firstSyncEnded.current = repo;
       const loaded = autoEnterServices.current;
-      if (loaded?.repo === repo) void autoEnterSafely(loaded.services);
+      if (loaded?.repo === repo) void enterWaiting({ ...loaded, db, budgetId }, () => alive);
     });
     afterNextSync.current = { repo, wait: (fn) => runAfterNextSyncRun(engine, fn, RESUME_SYNC_WAIT_MS) };
     engine.start();
@@ -266,6 +282,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       offLooks();
       offAutoEnter();
       if (firstSyncEnded.current === repo) firstSyncEnded.current = null;
+      allowDeciding(repo, false);
       if (afterNextSync.current?.repo === repo) afterNextSync.current = null;
       unbind();
       engine.stop();

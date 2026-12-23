@@ -124,6 +124,32 @@ async function enterOccurrence(
   return 1;
 }
 
+/** Stores enteredCount and the nextDate it implies (null once finished). */
+function saveCounts(tx: Repository, s: ScheduledTransaction, enteredCount: number): Promise<ScheduledTransaction> {
+  return tx.upsert<ScheduledTransaction>('scheduled_transactions', {
+    ...editable(s),
+    enteredCount,
+    nextDate: occurrenceAt(s, enteredCount),
+  });
+}
+
+/**
+ * Enters the occurrence due on `dueDate`, dated `date` and approved, and returns its row (a transfer's from side). An
+ * occurrence that is there already is only returned, so repeating the call never enters the next one.
+ */
+export async function enterBill(tx: Repository, writers: ScheduleWriters, scheduleId: string, dueDate: string, date: string): Promise<Transaction> {
+  const id = occurrenceId(scheduleId, dueDate);
+  const stored = await tx.getIncludingDeleted<Transaction>('transactions', id);
+  if (stored?.deleted) throw new Error('This bill was already entered, and then deleted.');
+  if (stored) return stored;
+  const s = await must<ScheduledTransaction>(tx, 'scheduled_transactions', scheduleId, 'Schedule');
+  if (s.nextDate !== dueDate) throw new Error('The next date of this bill has changed.');
+  assertDate(date);
+  await enterOccurrence(tx, writers, s, { index: s.enteredCount, date: dueDate }, { date, approved: true });
+  await saveCounts(tx, s, s.enteredCount + 1);
+  return must<Transaction>(tx, 'transactions', id, 'Transaction');
+}
+
 /** Scheduled transactions: create/edit/skip/enter now, and auto-entering due occurrences (spread into createServices). */
 export function createScheduleServices(repo: Repository, writers: ScheduleWriters) {
   async function payeeIdFor(tx: Repository, name: string | null | undefined): Promise<string | null> {
@@ -183,15 +209,6 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     } as UpsertInput<ScheduledTransaction>);
     for (const row of rows) await tx.upsert<Transaction>('transactions', { ...editable(row), scheduleId: s.id });
     return s;
-  }
-
-  /** Stores enteredCount and the nextDate it implies (null once finished). */
-  function saveCounts(tx: Repository, s: ScheduledTransaction, enteredCount: number): Promise<ScheduledTransaction> {
-    return tx.upsert<ScheduledTransaction>('scheduled_transactions', {
-      ...editable(s),
-      enteredCount,
-      nextDate: occurrenceAt(s, enteredCount),
-    });
   }
 
   return {

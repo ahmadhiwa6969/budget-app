@@ -1,9 +1,24 @@
 import React from 'react';
-import { AppState, Text } from 'react-native';
+import { AppState, Platform, Text } from 'react-native';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 import { fakeSupabase, testDeviceDb } from '../support/sessionFakes';
 
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
+
+/** The phone's queue of captured messages. */
+const mockPhone = { queue: [] as any[], reads: 0, onRead: () => {} };
+jest.mock('../../src/platform/notificationCapture', () => ({
+  captureAvailable: true,
+  readCaptureQueue: async () => {
+    mockPhone.reads++;
+    mockPhone.onRead();
+    return mockPhone.queue;
+  },
+  ackCaptureQueue: async () => {
+    mockPhone.queue = [];
+  },
+  clearNativeCapture: async () => {},
+}));
 
 /** A sync engine the test drives: `emit` reports a status (and, for a success, a lastSyncedAt). */
 const mockEngine: {
@@ -59,7 +74,10 @@ import {
   useRepo,
   useServices,
 } from '../../src/features/data';
+import { captureStore } from '../../src/data/captureStore';
+import { createMemoryRepository } from '../../src/data/memoryRepository';
 import type { Repository } from '../../src/data/repository';
+import { drainCaptures } from '../../src/features/capture/drain';
 import { SessionProvider } from '../../src/features/session';
 import { today } from '../../src/data/serviceUtils';
 import { createServices, type Services } from '../../src/data/services';
@@ -550,6 +568,102 @@ describe('auto-enter of due scheduled transactions', () => {
       });
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe('captured payments', () => {
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
+  /** An invented message of 7,000, like the Gym schedule due today: it asks as already entered only if that ran first. */
+  const post = () => mockPhone.queue.push({ seq: 1, pkg: 'test.pay', key: `k${mockPhone.reads}`, when: Date.now(), postedAt: Date.now(), text: 'Invented 7,000 IQD' });
+  const prepare = async (db: any) => {
+    const repo = createSqliteRepository(db, 'b1');
+    const services = createServices(repo, () => 1000);
+    await services.seedBudget('Home', []);
+    const card = await services.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    await repo.upsert<ScheduledTransaction>('scheduled_transactions', {
+      accountId: card.id, transferAccountId: null, categoryId: null, payeeId: null, name: 'Gym', amount: -7_000,
+      rule: { freq: 'month', every: 1 }, anchorDay: Number(today().slice(8, 10)), startDate: today(), endDate: null,
+      maxCount: null, enteredCount: 0, nextDate: today(), remind: false,
+    } as any);
+    await captureStore(db).saveApps([{ pkg: 'test.pay', label: 'Test Pay', iqdAccountId: card.id, usdAccountId: null }]);
+    await captureStore(db).saveRule({
+      id: 'r1', pkg: 'test.pay', shape: 'invented {IQD}', action: 'spent', amountIndex: 0, currency: 'IQD', reading: 'plain', payeeId: null, otherAccountId: null,
+    });
+  };
+  const items = async (device: ReturnType<typeof testDeviceDb>) => (await captureStore(device.opened[0]).items()).map((i) => [i.status, i.reason]);
+  const mount = (client: any, device: any, repoFactory?: RepoFactory) =>
+    render(
+      <SessionProvider client={client} deviceDb={device}>
+        <DataProvider repoFactory={repoFactory}>
+          <Probe out={{}} />
+        </DataProvider>
+      </SessionProvider>,
+    );
+  beforeEach(() => {
+    Object.assign(mockPhone, { queue: [], reads: 0, onRead: () => {} });
+    mockEngine.listeners.clear();
+    mockEngine.status = 'idle';
+    mockEngine.lastSyncedAt = null;
+    post();
+  });
+
+  test('are processed after the due schedules, on load and on every return to the app', async () => {
+    const appState: ((s: string) => void)[] = [];
+    const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_t: any, cb: any) => {
+      appState.push(cb);
+      return { remove: () => appState.splice(appState.indexOf(cb), 1) } as any;
+    });
+    try {
+      const device = testDeviceDb({ 'budget.id': 'b1' }, prepare);
+      let scheduledFirst = -1;
+      mockPhone.onRead = () => {
+        scheduledFirst = device.opened[0].$client.prepare('select count(*) n from transactions where schedule_id is not null').get().n;
+      };
+      await mount(null, device);
+      await screen.findByTestId('rta');
+      await waitFor(async () => expect(await items(device)).toEqual([['check', 'already_entered']]));
+      expect(scheduledFirst).toBe(1);
+      expect(mockPhone.reads).toBe(1);
+      post();
+      await settle();
+      expect(mockPhone.reads).toBe(1);
+      await act(async () => appState.forEach((cb) => cb('active')));
+      await waitFor(async () => expect(await items(device)).toHaveLength(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('wait for the first sync run on a synced device; before it, a drain only stores', async () => {
+    const device = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, prepare);
+    const targets: any = {};
+    await mount(fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } }), device, (ctx) => (targets.repo = defaultRepoFactory(ctx)));
+    await screen.findByTestId('rta');
+    await settle();
+    expect(mockPhone.reads).toBe(0);
+    await act(() => drainCaptures({ repo: targets.repo, services: createServices(targets.repo, () => 1000), db: device.opened[0], budgetId: 'b1' }));
+    expect(await items(device)).toEqual([['waiting', null]]);
+    await act(async () => mockEngine.emit('syncing'));
+    await settle();
+    expect(await items(device)).toEqual([['waiting', null]]);
+    await act(async () => mockEngine.emit('idle', new Date().toISOString()));
+    await waitFor(async () => expect(await items(device)).toEqual([['check', 'already_entered']]));
+  });
+
+  test('are not read on the web, which has no device database', async () => {
+    const real = Platform.OS;
+    Platform.OS = 'web' as any;
+    try {
+      const repo = createMemoryRepository('b1');
+      await createServices(repo, () => 1000).seedBudget('Home', []);
+      const client = fakeSupabase({ user: { id: 'u1', email: 'a@example.com' }, members: [{ budget_id: 'b1' }] });
+      await mount(client, null, () => repo);
+      await screen.findByTestId('rta');
+      await settle();
+      expect(mockPhone.reads).toBe(0);
+    } finally {
+      Platform.OS = real;
     }
   });
 });

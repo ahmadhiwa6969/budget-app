@@ -14,33 +14,61 @@ import type {
 import { captureApps, captureItems, captureNames, captureRules } from './schema';
 import { exclusive, notifyEach, runTx, type Db } from './sqliteRepository';
 
-/**
- * What payment capture keeps on this phone. Message text is private: it is never logged, synced or exported, and never
- * part of an error. Do not call the store inside a `repo.transaction` callback: it would wait on that transaction.
- */
-export type CaptureStore = {
+export class TransactionLost extends Error {}
+
+type Reads = {
   apps(): Promise<CaptureApp[]>;
-  /** Replaces all apps. */
-  saveApps(apps: CaptureApp[]): Promise<void>;
   /** Oldest first. */
   items(): Promise<CaptureItem[]>;
   item(id: string): Promise<CaptureItem | null>;
-  /** False, and nothing changes, when the id exists. */
-  addItem(i: CaptureItem): Promise<boolean>;
-  updateItem(id: string, patch: Partial<Omit<CaptureItem, 'id'>>): Promise<void>;
   rules(): Promise<CaptureRule[]>;
   /** What is still known of the rules that `rules` leaves out. */
   damagedRules(): Promise<DamagedRule[]>;
+  names(): Promise<CaptureName[]>;
+};
+
+type Writes = {
+  /** False, and nothing changes, when the id exists. */
+  addItem(i: CaptureItem): Promise<boolean>;
+  updateItem(id: string, patch: Partial<Omit<CaptureItem, 'id'>>): Promise<void>;
   /** Replaces a rule with the same app and shape. */
   saveRule(r: CaptureRule): Promise<void>;
-  deleteRule(id: string): Promise<void>;
-  names(): Promise<CaptureName[]>;
   saveName(n: CaptureName): Promise<void>;
-  /** Erases what is too old to keep. `decided` = ids of entered items whose row is approved or deleted. */
-  purge(now: number, decided: Set<string>): Promise<void>;
-  clear(): Promise<void>;
-  onChange(cb: () => void): () => void;
 };
+
+/**
+ * What payment capture keeps on this phone. Message text is private: it is never logged, synced or exported, and never
+ * part of an error. Inside a `repo.transaction` callback use only `inTransaction`: the rest would wait on that
+ * transaction.
+ */
+export type CaptureStore = Reads &
+  Writes & {
+    /** Replaces all apps. */
+    saveApps(apps: CaptureApp[]): Promise<void>;
+    deleteRule(id: string): Promise<void>;
+    /** Erases what is too old to keep. `decided` = ids of entered items whose row is approved or deleted. */
+    purge(now: number, decided: Set<string>): Promise<void>;
+    clear(): Promise<void>;
+    onChange(cb: () => void): () => void;
+    inTransaction: CaptureTx;
+    /** Tells the listeners about changes made through `inTransaction`. Call it after the commit. */
+    announce(): void;
+  };
+
+/**
+ * For the callback of an open `repo.transaction` on the same database, so that a payment and its message change
+ * together. Its errors are the database's own and can carry message text: never show or log them.
+ */
+export type CaptureTx = Reads &
+  Writes & {
+    /** The app's messages that asked only for their wording or name wait to be decided again. */
+    askAgain(pkg: string): Promise<void>;
+    /**
+     * When `fn` throws, undoes what it wrote and rethrows; the rest of the transaction stands. Throws TransactionLost
+     * when the database has already undone all of it, as on a full disk: then nothing more may be written.
+     */
+    attempt<R>(fn: () => Promise<R>): Promise<R>;
+  };
 
 const DAY_MS = 86_400_000;
 const TEXT_KEPT_MS = 30 * DAY_MS;
@@ -48,8 +76,8 @@ const ROW_KEPT_MS = 90 * DAY_MS;
 /** Ids per statement, well under SQLite's bound-parameter limit. */
 const ID_CHUNK = 500;
 
-/** The only message of an error from this file. A database error carries the values of the row, so it is dropped. */
-const FAILED = 'Captured payments could not be read or saved on this phone.';
+/** The only message of an error from this store. A database error carries the values of the row, so it is dropped. */
+export const CAPTURE_FAILED = 'Captured payments could not be read or saved on this phone.';
 
 // ---------- Reading rows ----------
 // SQLite does not hold a column to its type, and a later version may write values that this one does not know. A row is
@@ -156,15 +184,71 @@ export function captureStore(db: Db): CaptureStore {
   return store;
 }
 
+/** The statements alone. The caller holds the lock; each write returns whether it changed anything. */
+function createStatements(db: Db) {
+  const d = db as any;
+  /** In the order in which they were saved. */
+  const allOf = (table: typeof captureApps | typeof captureRules | typeof captureNames) => d.select().from(table).orderBy(sql`rowid`);
+
+  const reads: Reads = {
+    apps: async () => present((await allOf(captureApps)).map(toApp)),
+    async items() {
+      const now = Date.now();
+      const rows: Raw<CaptureItem>[] = await d.select().from(captureItems).orderBy(captureItems.postedAt, captureItems.id);
+      return present(rows.map((row) => toItem(row, now)));
+    },
+    async item(id) {
+      const [row] = await d.select().from(captureItems).where(eq(captureItems.id, id)).limit(1);
+      return row ? toItem(row, Date.now()) : null;
+    },
+    rules: async () => present((await allOf(captureRules)).map(toRule)),
+    damagedRules: async () => present((await allOf(captureRules)).map(toDamagedRule)),
+    names: async () => present((await allOf(captureNames)).map(toName)),
+  };
+
+  const writes = {
+    async addItem(i: CaptureItem) {
+      const added = await d.insert(captureItems).values(i).onConflictDoNothing().returning({ id: captureItems.id });
+      return added.length > 0;
+    },
+    async updateItem(id: string, patch: Partial<Omit<CaptureItem, 'id'>>) {
+      // Drizzle refuses an update without values.
+      if (Object.values(patch).every((v) => v === undefined)) return false;
+      const updated = await d.update(captureItems).set(patch).where(eq(captureItems.id, id)).returning({ id: captureItems.id });
+      return updated.length > 0;
+    },
+    async saveRule(r: CaptureRule) {
+      const isSame = and(eq(captureRules.pkg, r.pkg), eq(captureRules.shape, r.shape));
+      await d.delete(captureRules).where(or(isSame, eq(captureRules.id, r.id)));
+      await d.insert(captureRules).values(r);
+      return true;
+    },
+    async saveName(n: CaptureName) {
+      await d.insert(captureNames).values(n).onConflictDoUpdate({ target: captureNames.key, set: { payeeId: n.payeeId } });
+      return true;
+    },
+    async askAgain(pkg: string) {
+      const asked = await d
+        .update(captureItems)
+        .set({ status: 'waiting' })
+        .where(and(eq(captureItems.pkg, pkg), eq(captureItems.status, 'check'), inArray(captureItems.reason, ['new_message', 'new_name'])))
+        .returning({ id: captureItems.id });
+      return asked.length > 0;
+    },
+  };
+  return { reads, writes };
+}
+
 function createStore(db: Db): CaptureStore {
   const d = db as any;
   const listeners = new Set<() => void>();
+  const { reads, writes } = createStatements(db);
 
   async function guarded<R>(run: Promise<R>): Promise<R> {
     try {
       return await run;
     } catch {
-      throw new Error(FAILED);
+      throw new Error(CAPTURE_FAILED);
     }
   }
   const read = <R>(fn: () => Promise<R>) => guarded(exclusive(db, fn));
@@ -175,11 +259,31 @@ function createStore(db: Db): CaptureStore {
     return hasChanged;
   }
 
-  /** In the order in which they were saved. */
-  const allOf = (table: typeof captureApps | typeof captureRules | typeof captureNames) => d.select().from(table).orderBy(sql`rowid`);
+  let isUnannounced = false;
+  const noted = async (change: Promise<boolean>): Promise<boolean> => {
+    const hasChanged = await change;
+    if (hasChanged) isUnannounced = true;
+    return hasChanged;
+  };
 
   return {
-    apps: () => read(async () => present((await allOf(captureApps)).map(toApp))),
+    apps: () => read(reads.apps),
+    items: () => read(reads.items),
+    item: (id) => read(() => reads.item(id)),
+    rules: () => read(reads.rules),
+    damagedRules: () => read(reads.damagedRules),
+    names: () => read(reads.names),
+
+    addItem: (i) => write(() => writes.addItem(i)),
+    async updateItem(id, patch) {
+      await write(() => writes.updateItem(id, patch));
+    },
+    async saveRule(r) {
+      await write(() => writes.saveRule(r));
+    },
+    async saveName(n) {
+      await write(() => writes.saveName(n));
+    },
 
     async saveApps(apps) {
       await write(async () => {
@@ -189,59 +293,9 @@ function createStore(db: Db): CaptureStore {
       });
     },
 
-    items: () =>
-      read(async () => {
-        const now = Date.now();
-        const rows: Raw<CaptureItem>[] = await d.select().from(captureItems).orderBy(captureItems.postedAt, captureItems.id);
-        return present(rows.map((row) => toItem(row, now)));
-      }),
-
-    item: (id) =>
-      read(async () => {
-        const [row] = await d.select().from(captureItems).where(eq(captureItems.id, id)).limit(1);
-        return row ? toItem(row, Date.now()) : null;
-      }),
-
-    addItem: (i) =>
-      write(async () => {
-        const added = await d.insert(captureItems).values(i).onConflictDoNothing().returning({ id: captureItems.id });
-        return added.length > 0;
-      }),
-
-    async updateItem(id, patch) {
-      // Drizzle refuses an update without values.
-      if (Object.values(patch).every((v) => v === undefined)) return;
-      await write(async () => {
-        const updated = await d.update(captureItems).set(patch).where(eq(captureItems.id, id)).returning({ id: captureItems.id });
-        return updated.length > 0;
-      });
-    },
-
-    rules: () => read(async () => present((await allOf(captureRules)).map(toRule))),
-
-    damagedRules: () => read(async () => present((await allOf(captureRules)).map(toDamagedRule))),
-
-    async saveRule(r) {
-      await write(async () => {
-        const isSame = and(eq(captureRules.pkg, r.pkg), eq(captureRules.shape, r.shape));
-        await d.delete(captureRules).where(or(isSame, eq(captureRules.id, r.id)));
-        await d.insert(captureRules).values(r);
-        return true;
-      });
-    },
-
     async deleteRule(id) {
       await write(async () => {
         await d.delete(captureRules).where(eq(captureRules.id, id));
-        return true;
-      });
-    },
-
-    names: () => read(async () => present((await allOf(captureNames)).map(toName))),
-
-    async saveName(n) {
-      await write(async () => {
-        await d.insert(captureNames).values(n).onConflictDoUpdate({ target: captureNames.key, set: { payeeId: n.payeeId } });
         return true;
       });
     },
@@ -282,6 +336,45 @@ function createStore(db: Db): CaptureStore {
       return () => {
         listeners.delete(cb);
       };
+    },
+
+    inTransaction: {
+      ...reads,
+      addItem: (i) => noted(writes.addItem(i)),
+      async updateItem(id, patch) {
+        await noted(writes.updateItem(id, patch));
+      },
+      async saveRule(r) {
+        await noted(writes.saveRule(r));
+      },
+      async saveName(n) {
+        await noted(writes.saveName(n));
+      },
+      async askAgain(pkg) {
+        await noted(writes.askAgain(pkg));
+      },
+      async attempt(fn) {
+        await d.run(sql.raw('SAVEPOINT capture_attempt'));
+        try {
+          const result = await fn();
+          await d.run(sql.raw('RELEASE capture_attempt'));
+          return result;
+        } catch (e) {
+          try {
+            await d.run(sql.raw('ROLLBACK TO capture_attempt'));
+            await d.run(sql.raw('RELEASE capture_attempt'));
+          } catch {
+            throw new TransactionLost();
+          }
+          throw e;
+        }
+      },
+    },
+
+    announce() {
+      if (!isUnannounced) return;
+      isUnannounced = false;
+      notifyEach(listeners);
     },
   };
 }

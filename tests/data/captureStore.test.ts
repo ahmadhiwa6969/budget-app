@@ -12,7 +12,7 @@ import { createServices } from '../../src/data/services';
 import { createSqliteRepository, readOutbox, setSetting } from '../../src/data/sqliteRepository';
 import { SYNC_ORDER } from '../../src/data/sync/syncEngine';
 import type { CaptureApp, CaptureItem, CaptureRule } from '../../src/domain/capture/types';
-import type { Category } from '../../src/domain/types';
+import type { Category, Payee } from '../../src/domain/types';
 import { EXPORT_TABLES, exportJson, exportTransactionsCsv } from '../../src/platform/export';
 
 const CAPTURE_TABLES = ['capture_apps', 'capture_items', 'capture_rules', 'capture_names'];
@@ -354,6 +354,68 @@ describe('clear and onChange', () => {
     stop();
     expect(await calls(() => store.saveApps([]))).toBe(0);
     expect(captureStore(setup().db)).not.toBe(store);
+  });
+});
+
+describe('inside a transaction of the repository', () => {
+  test('its writes stand or fall with the ledger, and are announced only when told', async () => {
+    const { db, store } = setup();
+    const repo = createSqliteRepository(db, 'b1');
+    const seen = jest.fn();
+    store.onChange(seen);
+    const payee = { name: 'Zagros', defaultCategoryId: null };
+    const run = (fails: boolean) =>
+      repo.transaction(async (tx) => {
+        await tx.upsert<Payee>('payees', payee);
+        expect(await store.inTransaction.addItem(item())).toBe(true);
+        expect(await store.inTransaction.addItem(item())).toBe(false);
+        await store.inTransaction.updateItem('i1', { status: 'check' });
+        await store.inTransaction.saveRule(rule());
+        await store.inTransaction.saveName({ key: 'zagros', payeeId: 'p1' });
+        expect(await store.inTransaction.item('i1')).toEqual(item({ status: 'check' }));
+        if (fails) throw new Error('stop');
+      });
+    await expect(run(true)).rejects.toThrow('stop');
+    expect([await repo.list('payees'), await store.items(), await store.rules(), await store.names()]).toEqual([[], [], [], []]);
+    await run(false);
+    expect([await repo.list('payees'), await store.items(), await store.rules(), await store.names()].map((r) => r.length)).toEqual([1, 1, 1, 1]);
+    expect(seen).not.toHaveBeenCalled();
+    store.announce();
+    store.announce();
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  test('attempt undoes only what failed', async () => {
+    const { db, store } = setup();
+    const repo = createSqliteRepository(db, 'b1');
+    await repo.transaction(async (tx) => {
+      const add = (name: string) => tx.upsert<Payee>('payees', { name, defaultCategoryId: null });
+      await add('before');
+      const failed = store.inTransaction.attempt(async () => {
+        await add('undone');
+        throw new Error('stop');
+      });
+      await expect(failed).rejects.toThrow('stop');
+      expect(await store.inTransaction.attempt(async () => (await add('kept'), 5))).toBe(5);
+    });
+    expect((await repo.list<{ name: string }>('payees')).map((p) => p.name)).toEqual(['before', 'kept']);
+    expect(await readOutbox(db, 10)).toHaveLength(2);
+  });
+
+  test('askAgain sets the unknown messages of one app back to waiting, and nothing else', async () => {
+    const { db, store } = setup();
+    const all: [string, Partial<CaptureItem>][] = [
+      ['message', { reason: 'new_message' }],
+      ['name', { reason: 'new_name' }],
+      ['amount', { reason: 'amount' }],
+      ['failed', { reason: 'failed', detail: 'x' }],
+      ['other-app', { reason: 'new_message', pkg: 'test.other' }],
+      ['entered', { reason: 'new_message', status: 'entered' }],
+    ];
+    for (const [id, over] of all) await store.addItem(item({ id, status: 'check', ...over }));
+    await createSqliteRepository(db, 'b1').transaction(() => store.inTransaction.askAgain('test.pay'));
+    const waiting = (await store.items()).filter((i) => i.status === 'waiting');
+    expect(waiting.map((i) => i.id)).toEqual(['message', 'name']);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { SupabaseClient, User } from '@supabase/supabase-js';
+import type { AuthChangeEvent, SupabaseClient, User } from '@supabase/supabase-js';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as Linking from 'expo-linking';
 import { type Href, useRouter, useSegments } from 'expo-router';
@@ -11,6 +11,7 @@ import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } f
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
 import { cancelAllReminders } from '../platform/notifications';
+import { clearCapture, stopCapture } from './capture/clear';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
@@ -33,8 +34,13 @@ export const KEY_DISCOVERED = 'budget.discovered';
 const KEY_USER = 'auth.userId';
 const KEY_EMAIL = 'auth.email';
 
-/** Every transition to "no signed-in user": widgets are emptied and the account's bill reminders cancelled. */
-async function clearSignedOut(): Promise<void> {
+/**
+ * Every transition to "no signed-in user": payment capture is turned off and erased, widgets are emptied and the
+ * account's bill reminders cancelled. `keepCapture`: only its work in progress is stopped.
+ */
+async function clearSignedOut(db: Db | null, { keepCapture = false } = {}): Promise<void> {
+  if (keepCapture) stopCapture();
+  else await clearCapture(db);
   await clearWidgets();
   await cancelAllReminders();
 }
@@ -188,7 +194,7 @@ export function SessionProvider({
     async function wipe(): Promise<void> {
       patch({ user: null, budgetId: null, budgetUnknown: false });
       // Home-screen widgets and bill reminders must not keep showing the previous account's budget.
-      await clearSignedOut();
+      await clearSignedOut(dbRef.current);
       await syncRef.current?.stop();
       const old = dbRef.current;
       if (!driver) return;
@@ -227,12 +233,15 @@ export function SessionProvider({
       }
     }
 
-    async function adoptNow(user: User | null): Promise<void> {
+    async function adoptNow(user: User | null, event?: AuthChangeEvent): Promise<void> {
       if (!user) {
         adopted.current = null;
         pending.current = null;
         update({ user: null, budgetId: null });
-        await clearSignedOut();
+        // Opened offline with an expired login: nobody signed out, and the same account may sign in again.
+        const d = dbRef.current;
+        const isLoginExpired = event === 'INITIAL_SESSION' && d !== null && (await getSetting(d, KEY_USER)) !== null;
+        await clearSignedOut(d, { keepCapture: isLoginExpired });
         return;
       }
       if (adopted.current === user.id) return;
@@ -247,7 +256,7 @@ export function SessionProvider({
             const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
             update({ user: null, budgetId: null });
             patch({ accountConflict: { oldAccount } });
-            await clearSignedOut();
+            await clearSignedOut(d);
             return;
           }
           await wipe();
@@ -261,7 +270,7 @@ export function SessionProvider({
       await lookUpBudget(toUser(user));
     }
 
-    const adopt = (user: User | null) => guarded(() => adoptNow(user));
+    const adopt = (user: User | null, event?: AuthChangeEvent) => guarded(() => adoptNow(user, event));
 
     async function signOutRemote(c: SupabaseClient): Promise<void> {
       const { error } = await c.auth.signOut();
@@ -283,9 +292,9 @@ export function SessionProvider({
         return;
       }
       if (!alive.current || unsubAuth.current) return;
-      const { data } = client.auth.onAuthStateChange((_event, session) => {
+      const { data } = client.auth.onAuthStateChange((event, session) => {
         // Supabase calls made inside this callback can deadlock on the auth lock: defer.
-        setTimeout(() => void adopt(session?.user ?? null), 0);
+        setTimeout(() => void adopt(session?.user ?? null, event), 0);
       });
       unsubAuth.current = () => data.subscription.unsubscribe();
     }
@@ -324,7 +333,7 @@ export function SessionProvider({
           pending.current = null;
           if (client) await signOutRemote(client);
           update({ user: null, budgetId: null });
-          await clearSignedOut();
+          await clearSignedOut(dbRef.current);
         }),
 
       async signIn(email, password) {
@@ -381,8 +390,9 @@ export function SessionProvider({
         if (d) await syncRef.current?.syncNow().catch(() => undefined);
         await serial(async () => {
           if (d) {
-            // Stop sync first, then check: nothing can land in the outbox between the check and the wipe.
+            // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
             await syncRef.current?.stop();
+            stopCapture();
             if (!opts?.force && (await readOutbox(d, 1)).length > 0) {
               syncRef.current?.start(); // still signed in: keep syncing
               throw new UnsyncedChangesError();

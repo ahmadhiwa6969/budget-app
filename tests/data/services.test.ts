@@ -995,3 +995,95 @@ describe('budget settings', () => {
     expect(await repo.list<BudgetSetting>('budget_settings')).toEqual([saved]);
   });
 });
+
+describe('captured rows', () => {
+  async function accounts() {
+    const ctx = await seeded();
+    const card = await ctx.svc.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+    const wallet = await ctx.svc.createAccount({ name: 'Wallet', type: 'wallet', currency: 'IQD', startingBalance: 0 });
+    return { ...ctx, card, wallet };
+  }
+
+  test('an automatic captured row is marked, unapproved, and never changes the payee\'s default category', async () => {
+    const { svc, repo, card, byName } = await accounts();
+    const input = { accountId: card.id, date: D, amount: -5_000, payeeName: 'Hiwa Market' };
+    await svc.addTransaction({ ...input, categoryId: byName('Groceries') });
+    const auto = await svc.addTransaction({ ...input, categoryId: byName('Fuel'), categorySource: 'captured', approved: false });
+    expect(auto).toMatchObject({ categorySource: 'captured', approved: false, categoryId: byName('Fuel') });
+    expect(await repo.list<Payee>('payees')).toMatchObject([{ name: 'Hiwa Market', defaultCategoryId: byName('Groceries') }]);
+    // Saved by the owner, it teaches the payee like any other row.
+    const saved = await svc.addTransaction({ ...input, categoryId: byName('Fuel'), categorySource: 'captured' });
+    expect(saved).toMatchObject({ categorySource: 'captured', approved: true });
+    expect(await repo.list<Payee>('payees')).toMatchObject([{ defaultCategoryId: byName('Fuel') }]);
+  });
+
+  test('categorySource is manual by default, and addTransfer marks both legs', async () => {
+    const { svc, card, wallet } = await accounts();
+    const move = { fromAccountId: card.id, toAccountId: wallet.id, amount: 5_000, date: D };
+    expect((await svc.addTransfer(move)).map((r) => r.categorySource)).toEqual(['manual', 'manual']);
+    const rows = await svc.addTransfer({ ...move, categorySource: 'captured', approved: false });
+    expect(rows.map((r) => [r.categorySource, r.approved])).toEqual([['captured', false], ['captured', false]]);
+  });
+
+  test('replaceWithTransfer deletes the row and writes the pair in one change', async () => {
+    const { svc, repo, card, wallet } = await accounts();
+    const t = await svc.addTransaction({ accountId: card.id, date: D, amount: -5_000 });
+    const seen = jest.fn();
+    repo.onChange(seen);
+    const [from, to] = await svc.replaceWithTransfer(t.id, { fromAccountId: card.id, toAccountId: wallet.id, amount: 5_000, date: D });
+    expect(seen.mock.calls).toEqual([['transactions']]);
+    expect(from).toMatchObject({ accountId: card.id, amount: -5_000, kind: 'transfer', transferPeerId: to.id });
+    expect(to).toMatchObject({ accountId: wallet.id, amount: 5_000, kind: 'transfer', transferPeerId: from.id });
+    expect(await repo.get('transactions', t.id)).toBeNull();
+    expect([await balance(repo, card.id), await balance(repo, wallet.id)]).toEqual([-5_000, 5_000]);
+  });
+
+  test('replaceWithTransfer changes nothing when the transfer is invalid', async () => {
+    const { svc, repo, card } = await accounts();
+    const t = await svc.addTransaction({ accountId: card.id, date: D, amount: -5_000 });
+    const to = { fromAccountId: card.id, toAccountId: 'missing', amount: 5_000, date: D };
+    await expect(svc.replaceWithTransfer(t.id, to)).rejects.toThrow('Account not found');
+    expect(await repo.list('transactions', { accountId: card.id })).toEqual([t]);
+  });
+
+  test('replaceWithTransfer takes only a live, plain, unreconciled row', async () => {
+    const { svc, repo, card, wallet, byName } = await accounts();
+    const input = { fromAccountId: card.id, toAccountId: wallet.id, amount: 5_000, date: D };
+    const plain = { accountId: card.id, date: D, amount: -5_000 };
+    const [leg] = await svc.addTransfer(input);
+    const split = await svc.addTransaction({ ...plain, splits: [{ categoryId: byName('Fuel'), amount: -2_000 }, { categoryId: byName('Rent'), amount: -3_000 }] });
+    for (const id of [leg.id, split.id])
+      await expect(svc.replaceWithTransfer(id, input)).rejects.toThrow('Only a plain transaction can become a transfer');
+    const reconciled = await svc.addTransaction(plain);
+    await svc.updateTransaction(reconciled.id, { cleared: 'reconciled' });
+    await expect(svc.replaceWithTransfer(reconciled.id, input)).rejects.toThrow('Transaction is reconciled');
+    const gone = await svc.addTransaction(plain);
+    await svc.deleteTransaction(gone.id);
+    await expect(svc.replaceWithTransfer(gone.id, input)).rejects.toThrow('Transaction not found');
+    expect(await repo.list('transactions')).toHaveLength(4);
+  });
+
+  test('inTransaction: several writes stand or fall together', async () => {
+    const { svc, repo, card, wallet } = await accounts();
+    const plain = { accountId: card.id, date: D, amount: -5_000 };
+    const seen = jest.fn();
+    repo.onChange(seen);
+    const failed = svc.inTransaction(async (_tx, write) => {
+      await write.addTransaction({ ...plain, payeeName: 'New Shop' });
+      throw new Error('stop');
+    });
+    await expect(failed).rejects.toThrow('stop');
+    expect(await repo.list('transactions')).toEqual([]);
+    expect(await repo.list('payees')).toEqual([]);
+    expect(seen).not.toHaveBeenCalled();
+    const id = await svc.inTransaction(async (tx, write) => {
+      const t = await write.addTransaction(plain);
+      await write.addTransfer({ fromAccountId: card.id, toAccountId: wallet.id, amount: 1_000, date: D });
+      await write.deleteTransaction(t.id);
+      expect(await tx.list('transactions')).toHaveLength(2);
+      return t.id;
+    });
+    expect(await repo.get('transactions', id)).toBeNull();
+    expect(seen.mock.calls).toEqual([['transactions']]);
+  });
+});

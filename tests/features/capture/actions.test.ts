@@ -1,0 +1,516 @@
+// Every message in this file is invented. None of them shows how a real payment app writes.
+import { CAPTURE_FAILED } from '../../../src/data/captureStore';
+import { decide } from '../../../src/domain/capture/decide';
+import { captureTokens, nameText } from '../../../src/domain/capture/text';
+import type { CaptureItem } from '../../../src/domain/capture/types';
+import { occurrenceId } from '../../../src/domain/schedule';
+import type { Account, Payee, ScheduledTransaction } from '../../../src/domain/types';
+import {
+  type CaptureSetup, captureSetup, DATE, HOUR, item, MINUTE, NOW, paid, PAID_SHAPE, POSTED, PRIVATE, RECEIVED, RECEIVED_SHAPE, rule, SENT, SENT_SHAPE,
+} from '../../support/capture';
+
+jest.mock('../../../src/platform/notificationCapture', () => ({
+  captureAvailable: true,
+  readCaptureQueue: jest.fn(async () => []),
+  ackCaptureQueue: jest.fn(async () => {}),
+  clearNativeCapture: jest.fn(async () => {}),
+}));
+
+import { clearNativeCapture } from '../../../src/platform/notificationCapture';
+import {
+  type CaptureForm, isScheduledBill, keepBoth, removeCapture, removeDuplicate, samePayment, saveCapture, turnOffCapture, wasAMove,
+} from '../../../src/features/capture/actions';
+import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
+import { allowDeciding, drainCaptures, loadContext } from '../../../src/features/capture/drain';
+import { safeMessage } from '../../../src/features/capture/transaction';
+
+let s: CaptureSetup;
+let warn: jest.SpyInstance;
+const check = (o: Partial<CaptureItem> = {}) => item({ status: 'check', reason: 'new_message', signedAmount: -25_000, currency: 'IQD', ...o });
+const add = async (...items: CaptureItem[]) => {
+  for (const i of items) await s.store.addItem(i);
+};
+/** The words of `shop` in the message. */
+const nameIn = (text: string, shop = 'Hiwa Market') => {
+  const tokens = captureTokens(text);
+  for (let from = 0; from < tokens.length; from++)
+    for (let to = from; to < tokens.length; to++) if (nameText(text, tokens, { from, to }) === shop) return { from, to };
+  throw new Error('no such words');
+};
+const form = (o: Partial<CaptureForm> = {}): CaptureForm => ({
+  action: 'spent', amountIndex: 0, reading: 'plain', amount: 25_000, name: nameIn(paid()), payeeName: 'Hiwa Market',
+  accountId: 'Card', otherAccountId: null, categoryId: s.cat('Groceries'), date: DATE, ...o,
+});
+const moveForm = (o: Partial<CaptureForm> = {}) =>
+  form({ action: 'move_out', name: null, payeeName: '', otherAccountId: 'Wallet', categoryId: null, ...o });
+const balances = async () => [await s.balance('Card'), await s.balance('Wallet')];
+const client = () => (s.db as any).$client;
+const close = async (id: string) => {
+  const { budgetId: _b, updatedAt: _u, deleted: _d, ...a } = (await s.repo.get<Account>('accounts', id))!;
+  await s.repo.upsert<Account>('accounts', { ...a, closed: true });
+};
+
+beforeEach(async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(NOW);
+  warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  (clearNativeCapture as jest.Mock).mockReset().mockResolvedValue(undefined);
+  s = await captureSetup();
+  allowDeciding(s.repo, true);
+});
+afterEach(() => {
+  expect(warn).not.toHaveBeenCalled();
+  jest.restoreAllMocks();
+});
+
+describe('Save', () => {
+  test('writes an approved row, a rule, the name, and the item as saved without its text', async () => {
+    await add(check());
+    const changed = jest.fn();
+    s.store.onChange(changed);
+    await saveCapture(s.target, 'i1', form({ payeeName: 'Hiwa', categoryId: s.cat('Fuel') }));
+    const payee = (await s.repo.list<Payee>('payees')).find((p) => p.name === 'Hiwa')!;
+    expect(payee).toMatchObject({ defaultCategoryId: s.cat('Fuel') });
+    expect(await s.rows()).toEqual([
+      expect.objectContaining({
+        id: 'i1', accountId: 'Card', amount: -25_000, date: DATE, time: '14:05', payeeId: payee.id, categoryId: s.cat('Fuel'),
+        approved: true, categorySource: 'captured', name: null,
+      }),
+    ]);
+    expect(await s.store.rules()).toEqual([rule({ id: expect.any(String) as unknown as string })]);
+    expect(await s.store.names()).toEqual([{ key: 'hiwa market', payeeId: payee.id }]);
+    expect(await s.store.items()).toEqual([
+      item({ status: 'saved', text: null, signedAmount: -25_000, currency: 'IQD', transactionId: 'i1' }),
+    ]);
+    expect(changed).toHaveBeenCalled();
+  });
+
+  test('without a name the rule keeps the payee', async () => {
+    await add(check());
+    await saveCapture(s.target, 'i1', form({ name: null }));
+    expect(await s.store.rules()).toEqual([
+      rule({ id: expect.any(String) as unknown as string, shape: PAID_SHAPE.replace('{name}', 'hiwa market'), payeeId: 'p-hiwa' }),
+    ]);
+    expect(await s.store.names()).toEqual([]);
+  });
+
+  test('a second Save of the same item adds nothing, also at the same time', async () => {
+    await add(check());
+    await Promise.all([saveCapture(s.target, 'i1', form()), saveCapture(s.target, 'i1', form({ amount: 1_000 }))]);
+    await saveCapture(s.target, 'i1', form({ amount: 2_000 }));
+    expect((await s.rows()).map((t) => t.amount)).toEqual([-25_000]);
+  });
+
+  test('Save during a drain that enters the same message gives one row', async () => {
+    await s.store.saveRule(rule());
+    await add(item());
+    await Promise.all([drainCaptures(s.target), saveCapture(s.target, 'i1', form())]);
+    expect(await s.rows()).toHaveLength(1);
+  });
+
+  test('a failure leaves everything as it was, and says nothing about the message', async () => {
+    await add(check());
+    client().exec("create trigger dies before insert on capture_rules begin select raise(abort, 'You paid'); end");
+    await expect(saveCapture(s.target, 'i1', form({ payeeName: 'New Shop' }))).rejects.toThrow(new Error(CAPTURE_FAILED));
+    expect(await s.rows()).toEqual([]);
+    expect(await s.repo.list('payees')).toHaveLength(1);
+    expect(await s.store.items()).toEqual([check()]);
+  });
+
+  test('after Save the next message of that shape and name enters by itself, and so does one that waits', async () => {
+    const text = paid('Zagros Test Shop');
+    await add(check({ text }), check({ id: 'i2', text, postedAt: POSTED + HOUR }), check({ id: 'other', text: SENT, postedAt: POSTED + 3 * HOUR }));
+    await saveCapture(s.target, 'i1', form({ name: nameIn(text, 'Zagros Test Shop'), payeeName: 'Zagros' }));
+    expect(await s.stored('i2')).toMatchObject({ approved: false, categorySource: 'captured', amount: -25_000, categoryId: s.cat('Groceries') });
+    expect(await s.store.item('i2')).toMatchObject({ status: 'entered' });
+    expect(await s.store.item('other')).toMatchObject({ status: 'check', reason: 'new_message' });
+    await add(item({ id: 'i3', text, postedAt: POSTED + 2 * HOUR }));
+    await drainCaptures(s.target);
+    expect(await s.stored('i3')).toMatchObject({ approved: false });
+    expect(await s.rows()).toHaveLength(3);
+  });
+
+  test('before the first sync has ended Save writes its own row and decides nothing else', async () => {
+    allowDeciding(s.repo, false);
+    await add(check(), check({ id: 'i2', postedAt: POSTED + HOUR }));
+    await saveCapture(s.target, 'i1', form());
+    expect((await s.rows()).map((t) => t.id)).toEqual(['i1']);
+    expect(await s.store.item('i2')).toMatchObject({ status: 'waiting' });
+  });
+
+  test('Not a payment writes only an exact ignore rule, erases the text and hides the next one', async () => {
+    await add(check({ signedAmount: null, currency: null }), check({ id: 'i2', postedAt: POSTED + HOUR }), check({ id: 'i3', text: paid('Zagros Test Shop') }));
+    await saveCapture(s.target, 'i1', form({ action: 'ignore' }));
+    expect(await s.rows()).toEqual([]);
+    expect(await s.store.rules()).toEqual([
+      rule({ id: expect.any(String) as unknown as string, shape: PAID_SHAPE.replace('{name}', 'hiwa market'), action: 'ignore' }),
+    ]);
+    expect(await s.store.names()).toEqual([]);
+    expect(await s.store.item('i1')).toEqual(item({ status: 'done', text: null }));
+    expect(await s.store.item('i2')).toMatchObject({ status: 'done', text: null, transactionId: null });
+    expect(await s.store.item('i3')).toMatchObject({ status: 'check' });
+  });
+
+  test('Refund adds the amount with its category; Money in without one stays uncategorised', async () => {
+    await add(check(), check({ id: 'i2', text: 'Salary 25,000 IQD', postedAt: POSTED + HOUR }));
+    await saveCapture(s.target, 'i1', form({ action: 'refund' }));
+    await saveCapture(s.target, 'i2', form({ action: 'money_in', name: null, payeeName: '', categoryId: null }));
+    expect(await s.stored('i1')).toMatchObject({ amount: 25_000, categoryId: s.cat('Groceries'), approved: true });
+    expect(await s.stored('i2')).toMatchObject({ amount: 25_000, categoryId: null, payeeId: null, approved: true });
+    // Neither enters by itself next time.
+    await add(item({ id: 'i3', postedAt: POSTED + 5 * HOUR }));
+    await drainCaptures(s.target);
+    expect(await s.store.item('i3')).toMatchObject({ status: 'check', reason: 'money_in' });
+  });
+
+  test('a move writes a transfer, whose row in the account of the app is the item\'s; no name is taught', async () => {
+    await add(check({ text: SENT }), check({ id: 'i2', pkg: 'fast', text: RECEIVED, postedAt: POSTED + 5 * HOUR }));
+    await saveCapture(s.target, 'i1', moveForm({ name: { from: 0, to: 0 }, payeeName: 'Somebody' }));
+    expect(await s.stored('i1')).toMatchObject({ accountId: 'Card', amount: -25_000, kind: 'transfer', approved: true, categorySource: 'captured' });
+    await saveCapture(s.target, 'i2', moveForm({ action: 'move_in', accountId: 'Wallet', otherAccountId: 'Card', amount: 7_000 }));
+    expect(await s.stored('i2')).toMatchObject({ accountId: 'Wallet', amount: 7_000, kind: 'transfer' });
+    expect(await balances()).toEqual([-32_000, 32_000]);
+    expect(await s.store.rules()).toEqual([
+      rule({ id: expect.any(String) as unknown as string, shape: SENT_SHAPE, action: 'move_out', otherAccountId: 'Wallet' }),
+    ]);
+    expect(await s.store.names()).toEqual([]);
+    expect(await s.repo.list('payees')).toHaveLength(1);
+  });
+
+  test('an amount that the message does not say is saved, but not taught', async () => {
+    await add(check());
+    await saveCapture(s.target, 'i1', form({ amount: 26_000 }));
+    expect(await s.stored('i1')).toMatchObject({ amount: -26_000 });
+    expect(await s.store.rules()).toEqual([]);
+  });
+
+  test('the reading that the owner picked is taught, with the currency of the account', async () => {
+    await add(check({ text: 'Fuel IQD 25.000' }));
+    await saveCapture(s.target, 'i1', form({ name: null, reading: 'thousands' }));
+    await add(item({ id: 'i2', text: 'Fuel IQD 30.000', postedAt: POSTED + HOUR }));
+    await drainCaptures(s.target);
+    expect(await s.stored('i2')).toMatchObject({ amount: -30_000 });
+  });
+
+  test('a date the owner changed comes without the time of the message', async () => {
+    await add(check());
+    await saveCapture(s.target, 'i1', form({ date: '2026-12-20' }));
+    expect(await s.stored('i1')).toMatchObject({ date: '2026-12-20', time: null });
+  });
+
+  test('refuses an account that cannot take the payment, and keeps the message', async () => {
+    await add(check());
+    const refused = (f: CaptureForm) => expect(saveCapture(s.target, 'i1', f)).rejects;
+    await refused(form({ accountId: 'Dollars' })).toThrow('This message is in IQD. Pick an account in IQD.');
+    await refused(form({ accountId: 'Loan' })).toThrow('Pick a cash, card or wallet account.');
+    await refused(form({ accountId: 'missing' })).toThrow('Account not found');
+    await refused(moveForm({ otherAccountId: null })).toThrow('Account not found');
+    await refused(moveForm({ otherAccountId: 'Dollars' })).toThrow('This message is in IQD. Pick an account in IQD.');
+    await refused(moveForm({ otherAccountId: 'Card' })).toThrow('Cannot transfer to the same account');
+    await refused(form({ amount: 0 })).toThrow('Amount must be more than 0');
+    await close('Card');
+    await refused(form()).toThrow('Card is closed.');
+    expect(await s.rows()).toEqual([]);
+    expect(await s.store.items()).toEqual([check()]);
+    expect(await s.store.rules()).toEqual([]);
+  });
+
+  test('a row that exists with the id of the item is never written over', async () => {
+    await add(check());
+    const t = await s.services.addTransaction({ id: 'i1', accountId: 'Card', date: DATE, amount: -30_000 });
+    await saveCapture(s.target, 'i1', form());
+    expect(await s.rows()).toEqual([t]);
+    expect(await s.store.item('i1')).toMatchObject({ status: 'entered', transactionId: 'i1' });
+  });
+
+  test('a message that is gone is refused, and so is a Save that a clear overtakes', async () => {
+    await expect(saveCapture(s.target, 'i1', form())).rejects.toThrow('This message is no longer here.');
+    await add(check());
+    const saving = saveCapture(s.target, 'i1', form());
+    const clearing = clearCapture(s.db);
+    await expect(saving).rejects.toThrow('Payment capture was turned off.');
+    await clearing;
+    expect(await s.rows()).toEqual([]);
+    await add(check());
+    const again = saveCapture(s.target, 'i1', form());
+    stopCapture();
+    await expect(again).rejects.toThrow('Payment capture was turned off.');
+    expect(await s.rows()).toEqual([]);
+  });
+
+  test('no message text gets into the ledger', async () => {
+    await add(check());
+    await saveCapture(s.target, 'i1', form());
+    expect(JSON.stringify([await s.rows(), await s.repo.list('payees')])).not.toMatch(PRIVATE);
+    expect(JSON.stringify(client().prepare('select * from capture_items').all())).not.toMatch(PRIVATE);
+  });
+});
+
+test('Remove drops one message and teaches nothing', async () => {
+  await add(check(), check({ id: 'i2', postedAt: POSTED + HOUR }));
+  await removeCapture(s.target, 'i1');
+  expect(await s.store.items()).toEqual([item({ status: 'done', text: null }), check({ id: 'i2', postedAt: POSTED + HOUR })]);
+  expect([await s.rows(), await s.store.rules()]).toEqual([[], []]);
+});
+
+describe('Same payment', () => {
+  test('links the row that is there, and writes nothing', async () => {
+    const t = await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    await add(check());
+    await samePayment(s.target, 'i1', t.id);
+    expect(await s.rows()).toEqual([t]);
+    expect(await s.store.items()).toEqual([
+      item({ status: 'done', text: null, transactionId: t.id, signedAmount: -25_000, currency: 'IQD' }),
+    ]);
+    expect(await s.store.rules()).toEqual([]);
+  });
+
+  test('of a transfer, links the row in the account of the app, whichever was found', async () => {
+    const [from, to] = await s.services.addTransfer({ fromAccountId: 'Card', toAccountId: 'Wallet', amount: 25_000, date: DATE });
+    await add(check({ text: SENT }), check({ id: 'i2', pkg: 'fast', text: RECEIVED }));
+    await samePayment(s.target, 'i1', to.id);
+    await samePayment(s.target, 'i2', from.id);
+    expect((await s.store.items()).map((i) => i.transactionId)).toEqual([from.id, to.id]);
+  });
+
+  test('without a row it is an update of another message', async () => {
+    await add(check());
+    await samePayment(s.target, 'i1', null);
+    expect(await s.store.items()).toEqual([item({ status: 'done', text: null })]);
+  });
+
+  test('refuses a row that was deleted', async () => {
+    const t = await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    await s.services.deleteTransaction(t.id);
+    await add(check());
+    await expect(samePayment(s.target, 'i1', t.id)).rejects.toThrow('Transaction not found');
+    expect(await s.store.items()).toEqual([check()]);
+  });
+});
+
+describe("It's this bill", () => {
+  const schedule = (o: object = {}) =>
+    s.services.createSchedule(
+      { accountId: 'Card', categoryId: s.cat('Rent'), name: 'Rent', amount: -25_000, rule: { freq: 'month', every: 1 }, startDate: '2026-12-24', remind: false, ...o },
+      DATE,
+    );
+  const next = async (id: string) => (await s.repo.get<ScheduledTransaction>('scheduled_transactions', id))!.nextDate;
+
+  test('enters the occurrence dated the payment date and advances the schedule, once', async () => {
+    const bill = await schedule();
+    await add(check({ reason: 'scheduled' }), check({ id: 'i2', reason: 'scheduled' }));
+    await isScheduledBill(s.target, 'i1', bill.id, DATE, '2026-12-24');
+    await isScheduledBill(s.target, 'i1', bill.id, DATE, '2026-12-24');
+    // Also when another message, or a retry, is said to be the same occurrence.
+    await isScheduledBill(s.target, 'i2', bill.id, DATE, '2026-12-24');
+    const id = occurrenceId(bill.id, '2026-12-24');
+    expect(await s.rows()).toEqual([expect.objectContaining({ id, date: DATE, approved: true, scheduleId: bill.id, amount: -25_000 })]);
+    expect(await next(bill.id)).toBe('2027-01-24');
+    expect((await s.store.items()).map((i) => [i.status, i.transactionId, i.text])).toEqual([['saved', id, null], ['saved', id, null]]);
+  });
+
+  test('after the schedule entered it by itself, only links it', async () => {
+    const bill = await schedule();
+    await s.services.autoEnterDue('2026-12-24');
+    await add(check({ reason: 'scheduled' }));
+    await isScheduledBill(s.target, 'i1', bill.id, DATE, '2026-12-24');
+    expect(await s.rows()).toHaveLength(1);
+    expect(await next(bill.id)).toBe('2027-01-24');
+  });
+
+  test('refuses when the next date has moved on, and keeps the message', async () => {
+    const bill = await schedule();
+    await s.services.skipNext(bill.id);
+    await add(check({ reason: 'scheduled' }));
+    await expect(isScheduledBill(s.target, 'i1', bill.id, DATE, '2026-12-24')).rejects.toThrow('The next date of this bill has changed.');
+    expect([await s.rows(), await s.store.items()]).toEqual([[], [check({ reason: 'scheduled' })]]);
+  });
+
+  test('a scheduled transfer links the row in the account of the app; a bill of another account is refused', async () => {
+    const move = await schedule({ transferAccountId: 'Wallet', categoryId: null });
+    await add(check({ id: 'i1', pkg: 'fast' }), check({ id: 'i2', pkg: 'fast' }));
+    await isScheduledBill(s.target, 'i1', move.id, DATE, '2026-12-24');
+    expect(await s.stored((await s.store.item('i1'))!.transactionId!)).toMatchObject({ accountId: 'Wallet', amount: 25_000 });
+    const bill = await schedule();
+    await expect(isScheduledBill(s.target, 'i2', bill.id, DATE, '2026-12-24')).rejects.toThrow('This bill is in another account.');
+    expect(await next(bill.id)).toBe('2026-12-24');
+    expect(await balances()).toEqual([-25_000, 25_000]);
+  });
+});
+
+describe('It was a move', () => {
+  /** FIB's message was entered as a plain payment; FastPay's asks. */
+  async function halfEntered() {
+    await s.store.saveRule(rule({ shape: SENT_SHAPE }));
+    await s.store.saveRule(rule({ pkg: 'fast', shape: RECEIVED_SHAPE, action: 'move_in', otherAccountId: 'Card' }));
+    await add(item({ text: SENT }), item({ id: 'i2', pkg: 'fast', text: RECEIVED, postedAt: POSTED + MINUTE }));
+    await drainCaptures(s.target);
+    expect(await s.store.item('i2')).toMatchObject({ status: 'check', reason: 'other_side' });
+  }
+
+  test('leaves one transfer and no plain row, unapproved, each message with its own row', async () => {
+    await halfEntered();
+    await wasAMove(s.target, 'i2', 'i1');
+    await wasAMove(s.target, 'i2', 'i1');
+    const rows = await s.rows();
+    expect(rows).toHaveLength(2);
+    expect(rows.every((t) => t.kind === 'transfer' && !t.approved && t.categorySource === 'captured' && t.date === DATE)).toBe(true);
+    expect(await s.stored('i1')).toMatchObject({ deleted: true });
+    const [first, second] = await s.store.items();
+    expect(second).toMatchObject({ status: 'entered', transactionId: 'i2', signedAmount: 25_000 });
+    expect(await s.stored('i2')).toMatchObject({ accountId: 'Wallet', amount: 25_000 });
+    expect(await s.stored(first.transactionId!)).toMatchObject({ accountId: 'Card', amount: -25_000, transferPeerId: 'i2' });
+    expect(await balances()).toEqual([-25_000, 25_000]);
+  });
+
+  test('a second real move of the same amount is not taken for the first', async () => {
+    await halfEntered();
+    await wasAMove(s.target, 'i2', 'i1');
+    await s.store.saveRule(rule({ shape: SENT_SHAPE, action: 'move_out', otherAccountId: 'Wallet' }));
+    for (const [hours, a, b] of [[3, 'i3', 'i4'], [6, 'i6', 'i5']] as const) {
+      const at = POSTED + hours * HOUR;
+      // The apps tell it in either order.
+      await add(
+        item({ id: a, text: SENT, postedAt: hours === 3 ? at : at + MINUTE }),
+        item({ id: b, pkg: 'fast', text: RECEIVED, postedAt: hours === 3 ? at + MINUTE : at }),
+      );
+    }
+    await drainCaptures(s.target);
+    expect(await balances()).toEqual([-75_000, 75_000]);
+    expect((await s.store.items()).every((i) => i.status === 'entered' || i.status === 'done')).toBe(true);
+  });
+
+  test('refuses a row that is not the other half, and an app without an account', async () => {
+    await halfEntered();
+    const other = await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -7_000 });
+    const mine = await s.services.addTransaction({ accountId: 'Wallet', date: DATE, amount: -25_000 });
+    const refused = (id: string) => expect(wasAMove(s.target, 'i2', id)).rejects;
+    await refused(other.id).toThrow('This payment has another amount, so it is not the other half of the move.');
+    await refused(mine.id).toThrow('Cannot transfer to the same account');
+    await s.services.updateTransaction('i1', { cleared: 'reconciled' });
+    await refused('i1').toThrow('reconciled');
+    await s.services.updateTransaction('i1', { cleared: 'uncleared', force: true });
+    await s.store.saveApps([]);
+    await refused('i1').toThrow('No account for IQD');
+    expect((await s.rows()).filter((t) => t.kind === 'transfer')).toEqual([]);
+    expect(await s.store.item('i2')).toMatchObject({ status: 'check' });
+  });
+});
+
+describe('Possible duplicates', () => {
+  const save = async (o: Partial<CaptureForm> = {}, i: Partial<CaptureItem> = {}) => {
+    await add(check(i));
+    await saveCapture(s.target, i.id ?? 'i1', form(o));
+  };
+
+  test('Remove deletes only the captured row, and links the message to the one that stays', async () => {
+    await save();
+    const typed = await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    await removeDuplicate(s.target, 'i1');
+    expect(await s.rows()).toEqual([typed]);
+    expect(await s.store.item('i1')).toMatchObject({ status: 'done', transactionId: typed.id, text: null });
+    await removeDuplicate(s.target, 'i1');
+    expect(await s.rows()).toEqual([typed]);
+  });
+
+  test('Remove refuses when the other payment is gone, so the last record of it stays', async () => {
+    await save();
+    const typed = await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    await s.services.deleteTransaction(typed.id);
+    await expect(removeDuplicate(s.target, 'i1')).rejects.toThrow('This payment is no longer there twice.');
+    expect((await s.rows()).map((t) => t.id)).toEqual(['i1']);
+  });
+
+  test('Remove refuses a move that is paired with a plain row in one account', async () => {
+    await save(moveForm(), { text: SENT });
+    for (const [accountId, amount] of [['Card', -25_000], ['Wallet', 25_000]] as const) {
+      const typed = await s.services.addTransaction({ accountId, date: DATE, amount });
+      await expect(removeDuplicate(s.target, 'i1')).rejects.toThrow(
+        'This was entered as a move between two accounts, and the other payment is only one side of it. Delete the other payment instead.',
+      );
+      expect(await s.rows()).toHaveLength(3);
+      await s.services.deleteTransaction(typed.id);
+    }
+    expect(await balances()).toEqual([-25_000, 25_000]);
+  });
+
+  test('Remove takes a move that was also typed as a move, and relinks both messages', async () => {
+    await save(moveForm(), { text: SENT });
+    await s.store.saveRule(rule({ pkg: 'fast', shape: RECEIVED_SHAPE, action: 'move_in', otherAccountId: 'Card' }));
+    await add(item({ id: 'i2', pkg: 'fast', text: RECEIVED, postedAt: POSTED + MINUTE }));
+    await drainCaptures(s.target);
+    expect(await s.store.item('i2')).toMatchObject({ status: 'done' });
+    const [from, to] = await s.services.addTransfer({ fromAccountId: 'Card', toAccountId: 'Wallet', amount: 25_000, date: DATE });
+    await removeDuplicate(s.target, 'i1');
+    expect((await s.rows()).map((t) => t.id).sort()).toEqual([from.id, to.id].sort());
+    expect((await s.store.items()).map((i) => i.transactionId)).toEqual([from.id, to.id]);
+    expect(await balances()).toEqual([-25_000, 25_000]);
+  });
+
+  test('Remove refuses a move paired with a move to a third account', async () => {
+    await s.repo.upsert<Account>('accounts', { id: 'Third', name: 'Third', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null });
+    await save(moveForm(), { text: SENT });
+    await s.services.addTransfer({ fromAccountId: 'Card', toAccountId: 'Third', amount: 25_000, date: DATE });
+    await expect(removeDuplicate(s.target, 'i1')).rejects.toThrow('only one side of it');
+    expect(await s.rows()).toHaveLength(4);
+  });
+
+  test('Keep both marks the item', async () => {
+    await save();
+    await keepBoth(s.target, 'i1');
+    expect(await s.store.item('i1')).toMatchObject({ keepBoth: true, status: 'saved' });
+    expect(await s.rows()).toHaveLength(1);
+  });
+});
+
+describe('Turn off', () => {
+  test('keeps the transactions and forgets the rest', async () => {
+    await add(check(), check({ id: 'i2', text: SENT }));
+    await saveCapture(s.target, 'i1', form());
+    await turnOffCapture(s.db);
+    expect(await s.rows()).toHaveLength(1);
+    const ctx = await loadContext(s.target);
+    expect([ctx.apps, ctx.rules, ctx.names, ctx.items]).toEqual([[], [], [], []]);
+    expect(clearNativeCapture).toHaveBeenCalledTimes(1);
+  });
+
+  test('says so when a part failed, after trying both', async () => {
+    await add(check());
+    (clearNativeCapture as jest.Mock).mockRejectedValueOnce(new Error('Ref ••••'));
+    await expect(turnOffCapture(s.db)).rejects.toThrow(new Error('Payment capture could not be turned off completely. Try again.'));
+    expect(await s.store.items()).toEqual([]);
+    jest.spyOn(s.store, 'clear').mockRejectedValueOnce(new Error('Ref ••••'));
+    await expect(turnOffCapture(s.db)).rejects.toThrow('Try again.');
+    await turnOffCapture(null);
+    expect(clearNativeCapture).toHaveBeenCalledTimes(3);
+  });
+});
+
+test('a message that the drain entered meanwhile is past every answer', async () => {
+  await s.store.saveRule(rule());
+  await add(item());
+  await drainCaptures(s.target);
+  const typed = await s.services.addTransaction({ accountId: 'Wallet', date: DATE, amount: 25_000 });
+  const [rows, items] = [await s.rows(), await s.store.items()];
+  await saveCapture(s.target, 'i1', form({ action: 'ignore' }));
+  await removeCapture(s.target, 'i1');
+  await samePayment(s.target, 'i1', typed.id);
+  await isScheduledBill(s.target, 'i1', 'any', DATE, DATE);
+  await wasAMove(s.target, 'i1', typed.id);
+  expect(await s.rows()).toEqual(rows);
+  expect(await s.store.items()).toEqual(items);
+  expect(await s.store.rules()).toEqual([rule()]);
+});
+
+test('only a plain error of our own keeps its message', () => {
+  class DriverError extends Error {}
+  expect(safeMessage(new Error('Account not found'))).toBe('Account not found');
+  for (const e of [new DriverError('You paid'), Object.assign(new Error('You paid'), { code: 'E' }), new Error('You paid', { cause: 1 }), 'You paid', null])
+    expect(safeMessage(e)).toBe(CAPTURE_FAILED);
+});
+
+test('what is taught here is what decide reads', async () => {
+  await add(check());
+  await saveCapture(s.target, 'i1', form());
+  const ctx = await loadContext(s.target);
+  expect(decide(item({ id: 'new', postedAt: POSTED + HOUR }), ctx)).toMatchObject({ kind: 'enter' });
+});
