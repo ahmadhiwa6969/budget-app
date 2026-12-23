@@ -4,6 +4,7 @@ import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
 import type { Account, Assignment, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
 import { createCategoryServices } from './categoryServices';
+import { createFavouriteServices } from './favouriteServices';
 import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
 import type { Repository, UpsertInput } from './repository';
@@ -11,6 +12,7 @@ import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
+export type { FavouriteInput, FavouritePatch } from './favouriteServices';
 export type { ScheduleInput, SchedulePatch } from './scheduleServices';
 export type { ImportResult } from './importServices';
 
@@ -268,6 +270,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
   return {
     ...categoryServices,
     ...createRateServices(repo),
+    ...createFavouriteServices(repo),
     ...createScheduleServices(repo, { writeTransaction, writeTransfer, resolvePayee }),
     ...createImportServices(repo, {
       rateFor,
