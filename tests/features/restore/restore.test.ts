@@ -375,3 +375,23 @@ test('one replace at a time, and only once', async () => {
   expect(await a.repo.list('transactions')).toHaveLength(3);
   expect(copiesOf(a)).toHaveLength(1);
 });
+
+test('leaving during the sync of a second try stops it, also after the first one failed in the database; the copy stays', async () => {
+  const a = await app();
+  const before = await a.content();
+  const r = await prepareRestore(a.deps, a.text);
+  const client = (a.db as any).$client;
+  const prepare = client.prepare.bind(client);
+  client.prepare = (sql: string) => {
+    if (sql.startsWith('insert into "transactions"')) throw new Error('disk full');
+    return prepare(sql);
+  };
+  await expect(r.replace()).rejects.toThrow(RESTORE_FAILED);
+  client.prepare = prepare;
+  (a.deps.sync.syncNow as jest.Mock).mockImplementationOnce(async () => (await r.cancel(), { status: 'idle' }));
+  const onAsk = jest.fn(async () => {});
+  await expect(r.replace(onAsk)).rejects.toThrow('This restore is over.');
+  expect(onAsk).not.toHaveBeenCalled();
+  expect(await a.content()).toEqual(before);
+  expect(copiesOf(a)).toHaveLength(1);
+});

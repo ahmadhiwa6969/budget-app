@@ -73,8 +73,10 @@ export async function prepareRestore(deps: RestoreDeps, text: string): Promise<P
   let copyName: string | null = null;
   /** `sent`: the database was asked to replace, so the copy may be the only one of the old budget. */
   let state: 'open' | 'sent' | 'done' | 'cancelled' = 'open';
+  /** The owner left. Apart from `state`: after a try that failed in the database, that stays `sent` to keep the copy. */
+  let isGivenUp = false;
   const mustBeOpen = () => {
-    if (state === 'done' || state === 'cancelled') throw new Error('This restore is over.');
+    if (isGivenUp || state === 'done' || state === 'cancelled') throw new Error('This restore is over.');
   };
 
   async function makeCopy(): Promise<void> {
@@ -132,6 +134,7 @@ export async function prepareRestore(deps: RestoreDeps, text: string): Promise<P
     copy,
     replace: (onAsk) => (replacing ??= copy().then(() => replaceNow(onAsk)).finally(() => (replacing = null))),
     async cancel() {
+      isGivenUp = true;
       if (state !== 'open') {
         if (!replacing && copyName !== null) openCopies.delete(copyName);
         return;
