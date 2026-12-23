@@ -26,7 +26,7 @@ import type { Repository } from '../../src/data/repository';
 import { createServices, type FavouriteInput, type Services } from '../../src/data/services';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { type Favourite, parseFavourites } from '../../src/domain/favourites';
-import type { Account, BudgetSetting, Category, Payee } from '../../src/domain/types';
+import type { Account, BudgetSetting, Category, Payee, Transaction } from '../../src/domain/types';
 import { useDataReady, useRepo, useServices } from '../../src/features/data';
 
 /** The app's own services and repository: a change made with them is one that arrives while a screen is open. */
@@ -359,6 +359,44 @@ describe('Edit in the Add form', () => {
     expect(screen.getByLabelText('Payee').props.value).toBe('Careem');
     expect(screen.getByLabelText('Name / note').props.value).toBe('Late');
     expect(screen.getByRole('button', { name: 'Yesterday', selected: true })).toBeTruthy();
+  });
+
+  test('a payment whose save ends while Edit is open closes Add on the way back, and is saved once', async () => {
+    await open('/add', () => favourite({ name: 'Taxi', amount: 3_000 }));
+    await press('Taxi, 3,000');
+    const add = app.s.addTransaction.bind(app.s);
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const spy = jest.spyOn(app.s, 'addTransaction').mockImplementation(async (input) => {
+      await held;
+      return add(input);
+    });
+    const save = button('Save expense');
+    // Not awaited to its end: act would wait for the save itself.
+    await act(async () => void save.props.onClick({ stopPropagation() {}, nativeEvent: {} }));
+    expect(spy).toHaveBeenCalledTimes(1);
+    await go('/settings/favourites');
+    await onList();
+    await act(async () => finish());
+    await waitFor(async () => expect((await app.repo.list<Transaction>('transactions')).filter((t) => t.amount === -3_000)).toHaveLength(1));
+    // The list is still what is shown: the save closed nothing that is not its own.
+    await onList();
+    expect(screen).toHavePathname('/settings/favourites');
+    await press('Back');
+    await waitFor(() => expect(screen).toHavePathname('/plan'));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test('two quick taps open one screen', async () => {
+    await open('/add', () => favourite({ name: 'Taxi', amount: 3_000 }));
+    const edit = await screen.findByRole('button', { name: 'Edit favourites' });
+    await act(async () => {
+      edit.props.onClick?.({ stopPropagation() {}, nativeEvent: {} });
+      edit.props.onClick?.({ stopPropagation() {}, nativeEvent: {} });
+    });
+    await onList();
+    await press('Back');
+    await waitFor(() => expect(screen).toHavePathname('/add'));
   });
 
   test('is not there without favourites', async () => {

@@ -147,7 +147,7 @@ export const closeKeyboard = () => {
 // ---------- Screens ----------
 
 /** Whether this screen is in front. Also true for a component shown without a router, where useIsFocused throws. */
-function useIsInFront(): boolean {
+export function useIsInFront(): boolean {
   try {
     return useIsFocused();
   } catch {

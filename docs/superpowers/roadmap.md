@@ -56,6 +56,8 @@ reviews → APK → merge to main after tests pass.
 - 4c needs a device check: upgrade over the installed version keeps the data; Assign it returns to one Plan.
 - Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that the keyboard doesn't cover Save in Add person, that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
 - 4e: Plan's category search shows its matches below the banners and Coming up, so on a small screen they need a scroll.
+- 4e favourites, web only: Back has nowhere to go after a reload on the Favourites screen; a split can get its parts twice
+  after a failed schedule followed by a half-failed save (both by reading only).
 - 4e full-screen keyboard needs a device check (Samsung; layout only simulated in a browser so far):
   1. Add expense/income, transfer, loan, schedule, category edit, rates, onboarding name and rate, sign in/up: tap each field.
      It stays visible, and Save (or Continue, Sign in) can be reached with the keyboard open.

@@ -57,7 +57,7 @@ export function FavouritesScreen() {
                     accessibilityRole="button"
                     accessibilityLabel={favouriteLabel(f, accounts)}
                     style={styles.main}
-                    onPress={() => router.push({ pathname: '/favourite/[id]', params: { id: f.id } } as unknown as Href)}
+                    onPress={() => router.navigate({ pathname: '/favourite/[id]', params: { id: f.id } } as unknown as Href)}
                   >
                     <Text style={styles.name} numberOfLines={2}>
                       {f.name}

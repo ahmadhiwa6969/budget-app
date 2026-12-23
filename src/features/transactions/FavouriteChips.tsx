@@ -55,7 +55,7 @@ export function FavouriteChips({
         accessibilityLabel="Edit favourites"
         onPress={() => {
           closeKeyboard();
-          router.push('/settings/favourites' as Href);
+          router.navigate('/settings/favourites' as Href);
         }}
       />
     </ScrollView>

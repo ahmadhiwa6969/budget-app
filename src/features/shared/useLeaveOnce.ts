@@ -1,20 +1,29 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useIsInFront } from '../../ui/components';
 
 /**
  * Leaves the screen at most once, and not at all after it has gone: closing during a save leaves at once, and the save,
- * when it is done, must not leave the next screen as well.
+ * when it is done, must not leave the next screen as well. With another screen on top, going back would close that one:
+ * this screen then leaves when it is in front again.
  */
 export function useLeaveOnce(leave: () => void) {
-  const hasLeft = useRef(false);
+  const isInFront = useIsInFront();
+  const front = useRef(isInFront);
+  const state = useRef<'here' | 'waiting' | 'gone'>('here');
+  const go = useCallback(() => {
+    if (state.current === 'gone') return;
+    state.current = front.current ? 'gone' : 'waiting';
+    if (front.current) leave();
+  }, [leave]);
   useEffect(() => {
-    hasLeft.current = false;
+    state.current = 'here';
     return () => {
-      hasLeft.current = true;
+      state.current = 'gone';
     };
   }, []);
-  return useCallback(() => {
-    if (hasLeft.current) return;
-    hasLeft.current = true;
-    leave();
-  }, [leave]);
+  useEffect(() => {
+    front.current = isInFront;
+    if (isInFront && state.current === 'waiting') go();
+  }, [isInFront, go]);
+  return go;
 }
