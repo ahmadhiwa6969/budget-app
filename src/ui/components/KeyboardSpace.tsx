@@ -147,7 +147,7 @@ export const closeKeyboard = () => {
 // ---------- Screens ----------
 
 /** Whether this screen is in front. Also true for a component shown without a router, where useIsFocused throws. */
-function useIsInFront(): boolean {
+export function useIsInFront(): boolean {
   try {
     return useIsFocused();
   } catch {
@@ -281,7 +281,8 @@ export function KeyboardScrollView(props: Omit<ScrollViewProps, 'onScroll' | 'on
 
 /**
  * For a field with something below it to see while typing (suggestions, an error): while the field has the keyboard, the
- * whole block is kept in view. `block` goes on the View around both, `field` on the TextInput.
+ * whole block is kept in view. `block` goes on the View around both, `field` on the TextInput. `show` brings the block
+ * into view once, without a keyboard too: for what a tap has just opened, maybe below the edge.
  */
 export function useReveal() {
   const scroller = useContext(ScrollerCtx);
@@ -293,8 +294,11 @@ export function useReveal() {
   }, [isTyping, scroller]);
   useEffect(reveal, [reveal]);
   const field = useMemo(() => ({ onFocus: () => setFocused(true), onBlur: () => setFocused(false) }), []);
-  // The suggestions or the error can also come later.
-  return { block: { ref, onLayout: reveal }, field };
+  const show = useCallback(() => {
+    if (ref.current) scroller?.reveal(ref.current);
+  }, [scroller]);
+  // onLayout: the suggestions or the error can also come later.
+  return { block: { ref, onLayout: reveal }, field, show };
 }
 
 /** The ref of what the number keypad writes to, while `isActive`. */

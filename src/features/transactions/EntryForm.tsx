@@ -1,6 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { isInflowCategory, today } from '../../data/serviceUtils';
+import type { CurrencyCode } from '../../domain/currency';
+import { type Favourite, fillFrom } from '../../domain/favourites';
 import { keypadToMinor } from '../../domain/keypad';
 import { parseRate } from '../../domain/money';
 import { effectiveRate } from '../../domain/rates';
@@ -13,18 +15,28 @@ import { useAction } from '../shared/useAction';
 import { AccountPicker } from './AccountPicker';
 import { CategoryPicker } from './CategoryPicker';
 import { DateRow } from './DatePickerSheet';
+import type { EntrySave } from './entrySave';
+import { FavouriteChips } from './FavouriteChips';
 import { fitDigits, minorToDigits } from './format';
 import { AmountHeader, Card, formStyles, FormRow, LeftText, SaveBar } from './parts';
 import { PayeeField } from './PayeeField';
 import { RateRow } from './RateRow';
+import { SaveAsFavourite, useSaveAsFavourite } from './SaveAsFavourite';
+import { SavedPayment } from './SavedPayment';
 import { checkSplits, type SplitDraft, SplitEditor } from './SplitEditor';
 import { categoryName, onBudgetAccounts, payeeNamed, type QuickAddData, suggestedCategories } from './useQuickAddDefaults';
 
 /** State shared by every tab of the add screen (kept when switching tabs). */
 export type FormCommon = {
   data: QuickAddData;
+  /** Of both modes, in display order. */
+  favourites: Favourite[];
   digits: string;
   setDigits: (d: string) => void;
+  /** The amount a favourite gives, in the currency the form then has. Null (it gives none) leaves an amount typed in that currency. */
+  fillDigits: (d: string | null, from: CurrencyCode, to: CurrencyCode) => void;
+  /** Told by every tab: an amount that a favourite filled in is cleared when the form's currency is another one. */
+  onCurrency: (c: CurrencyCode) => void;
   name: string;
   setName: (s: string) => void;
   date: string;
@@ -38,6 +50,7 @@ export type FormCommon = {
   repeatPreset: boolean;
   /** The row being edited (edit mode). */
   edit?: Transaction;
+  save: EntrySave;
   onDone: () => void;
 };
 
@@ -56,12 +69,11 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const [explicit, setExplicit] = useState(!!edit);
   const [rateText, setRateText] = useState<string | null>(null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
-  // A new repeating foreign-currency entry: the row added first (at the typed rate), so a retry after a
-  // failed createSchedule links it instead of adding it again.
-  const firstRow = useRef<string | null>(null);
+  const { written, unfinished, unlessSaving } = common.save;
 
   const account = data.accounts.find((a) => a.id === accountId);
   const currency = account?.currency ?? 'IQD';
+  useLayoutEffect(() => common.onCurrency(currency));
   const editSubs = useMemo(
     () => data.subtransactions.filter((s) => s.transactionId === edit?.id).sort((a, b) => (a.id < b.id ? -1 : 1)),
     [data.subtransactions, edit?.id],
@@ -90,18 +102,37 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const suggested = suggestedCategories(data, payeeDefault, today());
   const selected = category ? data.categories.find((c) => c.id === category) : undefined;
 
-  const onPayee = (text: string) => {
+  const onPayee = unlessSaving((text: string) => {
     setPayee(text);
     const d = data.categories.find((c) => c.id === payeeNamed(data.payees, text)?.defaultCategoryId);
     if (!explicit && d && !d.deleted && (mode === 'income' || !isInflowCategory(d))) setCategoryId(d.id);
-  };
+  });
   const pickCategory = (id: string) => {
     setCategoryId(id);
     setExplicit(true);
   };
+  const favourite = useSaveAsFavourite(common, {
+    // With Repeat, or entered by a schedule, it is a bill.
+    canOffer: canRepeat && !repeat.rule,
+    startName: payee.trim() || (selected ? categoryName(selected) : ''),
+  });
+  const fill = unlessSaving((f: Favourite) => {
+    const filled = fillFrom(f, { ...data, defaultAccountId: common.defaultAccountId });
+    const nextId = filled.accountId ?? common.defaultAccountId;
+    const nextCurrency = data.accounts.find((a) => a.id === nextId)?.currency ?? 'IQD';
+    if (nextCurrency !== currency) setRateText(null); // a typed rate belongs to its currency
+    common.fillDigits(filled.digits, currency, nextCurrency);
+    common.setName(filled.memo);
+    setAccountId(nextId);
+    setPayee(filled.payeeName);
+    setCategoryId(filled.categoryId);
+    setExplicit(filled.categoryId !== null);
+    setSplits(null);
+  });
 
+  // Writes the payment and returns its row, or null when a schedule was made with it.
   const save = () =>
-    run(async () => {
+    favourite.save(run, async () => {
       const amount = sign * minor;
       const parts = split?.parts.map((p) => ({ categoryId: p.categoryId, amount: sign * p.amount }));
       const rate = currency === 'IQD' ? undefined : rateMilli!;
@@ -119,25 +150,26 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             remind: repeat.remind ?? defaultRemind(mode),
           }
         : null;
-      if (!edit && scheduleInput && rate !== undefined) {
+      const row = {
+        // Saved by an earlier try whose schedule failed: that row gets what the form says now, instead of a second one.
+        id: written.current?.row.id,
+        accountId: account!.id,
+        date: common.date,
+        time: common.time,
+        amount,
+        payeeName: payee,
+        categoryId: category,
+        name,
+        splits: parts,
+        rateMilli: rate,
+      };
+      if (!edit && scheduleInput && (rate !== undefined || written.current)) {
         // A schedule has no rate: today's row is added at the rate shown, then becomes occurrence 0.
         // Later occurrences use the rate stored when they are entered.
-        if (!firstRow.current) {
-          firstRow.current = (
-            await services.addTransaction({
-              accountId: account!.id,
-              date: common.date,
-              time: common.time,
-              amount,
-              payeeName: payee,
-              categoryId: category,
-              name,
-              rateMilli: rate,
-            })
-          ).id;
-        }
+        const first = await services.addTransaction(row);
+        written.current = { row: first, left: 'schedule' };
         try {
-          await services.createSchedule({ ...scheduleInput, firstTransactionId: firstRow.current });
+          await services.createSchedule({ ...scheduleInput, firstTransactionId: first.id });
         } catch (e) {
           console.warn('Could not save the schedule:', e);
           throw new Error("Transaction saved, but the schedule couldn't be saved. Try again.");
@@ -146,28 +178,19 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         // The schedule enters this first occurrence (and any other due ones) itself.
         await services.createSchedule(scheduleInput);
       } else if (!edit) {
-        await services.addTransaction({
-          accountId: account!.id,
-          date: common.date,
-          time: common.time,
-          amount,
-          payeeName: payee,
-          categoryId: category,
-          name,
-          splits: parts,
-          rateMilli: rate,
-        });
+        return services.addTransaction(row);
       } else {
         const force = edit.cleared === 'reconciled';
         const newRate = rate !== undefined && rate !== edit.rateMilli ? rate : undefined;
         const rest = { date: common.date, name, payeeName: payee, force };
         const was = editSubs.map((s) => ({ categoryId: s.categoryId, amount: s.amount }));
+        let changed: Transaction;
         if (parts && (edit.kind !== 'split' || amount !== edit.amount || newRate !== undefined || partsKey(parts) !== partsKey(was))) {
-          await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
+          changed = await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
         } else if (parts) {
-          await services.updateTransaction(edit.id, rest);
+          changed = await services.updateTransaction(edit.id, rest);
         } else {
-          await services.updateTransaction(edit.id, {
+          changed = await services.updateTransaction(edit.id, {
             amount,
             date: common.date,
             // Only a changed category is sent: the stored one (and payee learning) stays otherwise.
@@ -181,8 +204,9 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
         // Saving an auto-entered row confirms it.
         if (!edit.approved) await services.approveTransaction(edit.id);
+        return changed;
       }
-      common.onDone();
+      return null;
     });
 
   const startSplit = () => {
@@ -194,9 +218,29 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   };
   const lists = { categories: data.categories, groups: data.groups, budgetRows: budget?.rows, transactions: data.transactions };
 
+  if (unfinished?.left === 'favourite')
+    return (
+      <>
+        <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
+          <SavedPayment payment={unfinished.row} data={data} />
+          <SaveAsFavourite draft={favourite} />
+        </KeyboardScrollView>
+        <SaveBar
+          label={favourite.retryLabel}
+          disabled={!favourite.isReady || busy}
+          onSave={save}
+          error={error}
+          digits={digits}
+          currency={currency}
+        />
+      </>
+    );
   return (
     <>
       <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
+        {!edit && !unfinished ? (
+          <FavouriteChips favourites={common.favourites} mode={mode} accounts={data.accounts} onPick={fill} />
+        ) : null}
         <AmountHeader digits={digits} currency={currency} name={common.name} onName={common.setName} />
         {common.repeatPreset && repeat.rule ? (
           <Text style={formStyles.caption}>Save to schedule this bill. This transaction becomes the first one.</Text>
@@ -217,7 +261,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             value={account?.name ?? 'Choose'}
             onPress={edit ? undefined : () => setSheet('account')}
           />
-          {currency !== 'IQD' ? <RateRow currency={currency} rateMilli={baseRate} text={rateText} onText={setRateText} /> : null}
+          {currency !== 'IQD' ? <RateRow currency={currency} rateMilli={baseRate} text={rateText} onText={unlessSaving(setRateText)} /> : null}
           <DateRow date={common.date} time={common.time} onChange={common.setDate} />
           {schedule ? <EditScheduleRow scheduleId={schedule.id} /> : null}
           {canRepeat ? <RepeatRows value={common.repeat} onChange={common.setRepeat} mode={mode} startDate={common.date} /> : null}
@@ -235,10 +279,11 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             <Chip label="Split" onPress={startSplit} />
           </View>
         ) : null}
+        <SaveAsFavourite draft={favourite} />
       </KeyboardScrollView>
       <SaveBar
         label={edit ? 'Save changes' : mode === 'expense' ? 'Save expense' : 'Save income'}
-        disabled={!canSave}
+        disabled={!favourite.isReady || !canSave}
         onSave={save}
         error={error}
         digits={digits}

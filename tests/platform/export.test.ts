@@ -6,6 +6,7 @@ import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
 import type { Account, Category, CategoryGroup, Payee, Subtransaction, Transaction } from '../../src/domain/types';
 import { Platform } from 'react-native';
+import { parseFavourites } from '../../src/domain/favourites';
 import { csvField } from '../../src/domain/csv';
 import { CSV_HEADER, searchCsvFileName, transactionsCsv, csvFileName, EXPORT_TABLES, exportJson, exportTransactionsCsv, jsonFileName, plainAmount, shareFile } from '../../src/platform/export';
 
@@ -62,6 +63,14 @@ describe('exportJson', () => {
     expect(EXPORT_TABLES).toContain('scheduled_transactions');
     expect(EXPORT_TABLES).toContain('budget_settings');
     expect(parsed.scheduled_transactions).toEqual([expect.objectContaining({ id: s.id, rule: { freq: 'month', every: 1 } })]);
+  });
+
+  test('favourites are exported as their settings rows', async () => {
+    const { repo, svc } = await setup();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const f = await svc.saveFavourite({ name: 'Taxi', mode: 'expense', amount: 3000, accountId: a.id, payeeId: null, categoryId: null, memo: null });
+    const parsed = JSON.parse(await exportJson(repo));
+    expect(parseFavourites(parsed.budget_settings)).toEqual([f]);
   });
 });
 

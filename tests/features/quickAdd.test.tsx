@@ -992,6 +992,100 @@ describe('quick add: repeat', () => {
     warn.mockRestore();
   });
 
+  describe('after a failed schedule, the row it left behind', () => {
+    const half = async () => {
+      let iqd = '';
+      const m = await mount(async (s, repo) => {
+        await manualRate(s, repo, 1_500_000);
+        iqd = (await cash(s)).id;
+        const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+        return { accountId: usd.id };
+      });
+      jest.spyOn(m.services, 'createSchedule').mockRejectedValueOnce(new Error('boom'));
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      await type('5');
+      await pickRepeat('Every week');
+      await fireEvent.press(save('Save expense'));
+      await screen.findByText("Transaction saved, but the schedule couldn't be saved. Try again.");
+      const [row] = await userTxs(m.repo);
+      return { ...m, iqd, id: row.id };
+    };
+    const done = async (label = 'Save expense') => {
+      await fireEvent.press(save(label));
+      await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    };
+    const toCash = async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'From, Dollars' }));
+      await fireEvent.press(within(await screen.findByTestId('account-picker')).getByText('Cash'));
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    test('is not added again when Repeat is turned off', async () => {
+      const { repo, id } = await half();
+      // Another tab would be about another payment, and this one is saved.
+      expect(screen.getAllByRole('tab').map((t) => t.props.accessibilityLabel)).toEqual(['Expense']);
+      await pickRepeat('Never');
+      await done();
+      const rows = await userTxs(repo);
+      expect(rows.map((t) => [t.id, t.amount, t.scheduleId])).toEqual([[id, -500, null]]);
+      expect(await schedules(repo)).toEqual([]);
+    });
+
+    test('gets every changed value, and stays the first of the schedule', async () => {
+      const { repo, id } = await half();
+      await type('0');
+      await fireEvent.changeText(screen.getByLabelText('Payee'), 'Netflix');
+      await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Films');
+      await fireEvent.press(screen.getByRole('button', { name: 'Yesterday' }));
+      await fireEvent.press(screen.getByRole('button', { name: /^Rate, / }));
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1400');
+      await fireEvent.press(screen.getByRole('button', { name: /^Category, / }));
+      await chooseCategory(await screen.findByTestId('category-picker'), 'Rent');
+      await done();
+      const rows = await userTxs(repo);
+      const [sch] = await schedules(repo);
+      const payee = (await repo.list<Payee>('payees')).find((p) => p.name === 'Netflix')!;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id,
+        amount: -5_000,
+        amountIqd: -70_000,
+        rateMilli: 1_400_000,
+        payeeId: payee.id,
+        name: 'Films',
+        date: addDays(today(), -1),
+        categoryId: (await cat(repo, 'Rent')).id,
+        scheduleId: sch.id,
+      });
+      expect(sch).toMatchObject({ amount: -5_000, payeeId: payee.id, startDate: addDays(today(), -1) });
+    });
+
+    test('moves to an account in dinars', async () => {
+      const { repo, id, iqd } = await half();
+      await toCash();
+      await done();
+      const rows = await userTxs(repo);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id, accountId: iqd, amount: -5, amountIqd: -5, rateMilli: 1000, scheduleId: (await schedules(repo))[0].id });
+    });
+
+    test('is not added again when it becomes a split', async () => {
+      const { repo, id } = await half();
+      await fireEvent.press(screen.getByRole('button', { name: 'Split' }));
+      const editor = await screen.findByTestId('split-editor');
+      for (const [i, [name, amount]] of [['Rent', '2'], ['Fuel', '3']].entries()) {
+        await fireEvent.press(within(editor).getByRole('button', { name: `Split ${i + 1} category` }));
+        await chooseCategory(editor, name);
+        await fireEvent.changeText(within(editor).getByLabelText(`Split ${i + 1} amount`), amount);
+      }
+      await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
+      await done();
+      const rows = await userTxs(repo);
+      expect(rows.map((t) => [t.id, t.kind, t.amount, t.scheduleId])).toEqual([[id, 'split', -500, null]]);
+      expect((await repo.list<Subtransaction>('subtransactions')).map((x) => x.amount).sort()).toEqual([-200, -300]);
+    });
+  });
+
   test('editing a scheduled row shows Edit schedule, not Repeat', async () => {
     let scheduleId = '';
     await mount(async (s, repo) => {

@@ -112,6 +112,12 @@ export function MoreScreen() {
           onPress={() => goto("/categories")}
         />
         <ListRow
+          title="Favourites"
+          subtitle="Payments you add often"
+          right={icon("star")}
+          onPress={() => goto("/settings/favourites")}
+        />
+        <ListRow
           title="Rates"
           right={icon("trending-up")}
           onPress={() => goto("/settings/rates")}

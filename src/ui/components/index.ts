@@ -1,7 +1,7 @@
 export * from './AmountText';
 export * from './Button';
 export * from './Chip';
-export { closeKeyboard, KeyboardScrollView, KeyboardSpace, useKeypadTarget, useReveal, useScreenKeyboard } from './KeyboardSpace';
+export { closeKeyboard, KeyboardScrollView, KeyboardSpace, useIsInFront, useKeypadTarget, useReveal, useScreenKeyboard } from './KeyboardSpace';
 export * from './Keypad';
 export * from './ListRow';
 export * from './MonthSwitcher';

@@ -1,9 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
 import { Button, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
+import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
 
@@ -50,8 +51,9 @@ export function AmountHeader({
 }: {
   digits: string;
   currency: CurrencyCode;
-  name: string;
-  onName: (s: string) => void;
+  /** The name / note below it; left out: only the amount. */
+  name?: string;
+  onName?: (s: string) => void;
   /** Transfer mode: tapping the amount makes it the keypad's target. */
   onPress?: () => void;
   active?: boolean;
@@ -80,14 +82,16 @@ export function AmountHeader({
           </Text>
         </View>
       </Pressable>
-      <TextInput
-        accessibilityLabel="Name / note"
-        value={name}
-        onChangeText={onName}
-        placeholder="Name / note (optional)"
-        placeholderTextColor={theme.color.muted}
-        style={styles.name}
-      />
+      {onName ? (
+        <TextInput
+          accessibilityLabel="Name / note"
+          value={name}
+          onChangeText={onName}
+          placeholder="Name / note (optional)"
+          placeholderTextColor={theme.color.muted}
+          style={styles.name}
+        />
+      ) : null}
     </View>
   );
 }
@@ -136,6 +140,47 @@ export function FormRow({
   );
 }
 
+/** The name of a favourite. `field`: from useReveal, when more than this row should stay in view while typing. */
+export function NameRow({
+  value,
+  onChange,
+  field,
+}: {
+  value: string;
+  onChange: (s: string) => void;
+  field?: Pick<React.ComponentProps<typeof TextInput>, 'onFocus' | 'onBlur'>;
+}) {
+  return (
+    <View style={styles.nameRow}>
+      <Text style={styles.switchLabel}>Name</Text>
+      <TextInput
+        accessibilityLabel="Name"
+        value={value}
+        onChangeText={onChange}
+        placeholder="Required"
+        placeholderTextColor={theme.color.muted}
+        {...field}
+        style={styles.nameInput}
+      />
+    </View>
+  );
+}
+
+/** A switch with its label, below the details card. */
+export function SwitchRow({ label, value, onChange }: { label: string; value: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <View style={styles.switchRow}>
+      <Text style={styles.switchLabel}>{label}</Text>
+      <Switch
+        accessibilityLabel={label}
+        value={value}
+        onValueChange={onChange}
+        {...switchColors({ thumb: true, trackOn: true, trackOff: true })}
+      />
+    </View>
+  );
+}
+
 /** "· 182,500 left" (IQD available this month), red when overspent. */
 export function LeftText({ available }: { available: number | undefined }) {
   if (available === undefined) return null;
@@ -162,14 +207,15 @@ export function SaveBar({
   error: string | null;
   digits: string;
   currency: CurrencyCode;
-  onDigits: (d: string) => void;
+  /** Left out: no number to type, so no keypad. */
+  onDigits?: (d: string) => void;
 }) {
   const { lift } = useScreenKeyboard();
   return (
     <View style={styles.bar}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Button label={label} disabled={disabled} onPress={onSave} />
-      {lift > 0 ? null : (
+      {lift > 0 || !onDigits ? null : (
         <View testID="keypad">
           <Keypad value={digits} currency={currency} onChange={onDigits} />
         </View>
@@ -239,6 +285,19 @@ const styles = StyleSheet.create({
   rowSub: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
   rowValue: { flexShrink: 1, fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.ink, textAlign: 'right' },
   left: { fontFamily: theme.font.regular, fontVariant: ['tabular-nums'] },
+  switchRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  switchLabel: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
+  nameRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: theme.space(3) },
+  // As the payee's: minWidth keeps large text on the screen on the web.
+  nameInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    textAlign: 'right',
+    fontFamily: theme.font.semibold,
+    fontSize: 14,
+    color: theme.color.ink,
+  },
   activeField: { backgroundColor: theme.color.chip },
   bar: {
     gap: theme.space(2),
