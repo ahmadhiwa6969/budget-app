@@ -115,7 +115,7 @@ export function AccountsSheet({
         <Text accessibilityRole="header" style={styles.title}>
           Accounts
         </Text>
-        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           <OptionRow label="All accounts" selected={selected.length === 0} onPress={() => onChange([])} />
           {list.map((a) => (
             <OptionRow

@@ -52,7 +52,7 @@ export function MoveMoneySheet({
       <View testID="move-sheet">
         <Text style={styles.title}>{cover ? `Cover ${category.name}` : `Move money from ${category.name}`}</Text>
         <Text style={styles.hint}>{cover ? 'Take money from' : 'Move money to'}</Text>
-        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           {options.map((o) => (
             <Pressable
               key={o.id}

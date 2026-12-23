@@ -1,4 +1,6 @@
 // The keyboard lies over a sheet's own window (edge-to-edge), so Sheet lifts itself above it.
+import fs from 'fs';
+import path from 'path';
 import React from 'react';
 import { DeviceEventEmitter, Keyboard, Platform, StyleSheet, Text } from 'react-native';
 import { act, render, screen } from '@testing-library/react-native';
@@ -190,4 +192,25 @@ test.each([
   walk(screen.toJSON());
   expect(found.length).toBeGreaterThan(0);
   expect(found.every((v) => v === 'handled')).toBe(true);
+});
+
+// On Android a scrollable parent takes the drag from an inner list, unless the list has nestedScrollEnabled.
+// Read from the source, so that a list added to a sheet later is covered too.
+test('every list with its own height inside a sheet can still be scrolled there', () => {
+  const src = path.join(__dirname, '../../src/features');
+  const files = (fs.readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx'));
+  const lists: string[] = [];
+  const stuck: string[] = [];
+  for (const f of files) {
+    const code = fs.readFileSync(path.join(src, f), 'utf8');
+    if (!code.includes('<Sheet')) continue;
+    const capped = [...code.matchAll(/^ {2}(\w+): \{[^}]*maxHeight/gm)].map((m) => `styles.${m[1]}`);
+    for (const [tag] of code.matchAll(/<ScrollView\b(?:=>|[^>])*>/g)) {
+      if (!tag.includes('maxHeight') && !capped.some((c) => new RegExp(`style=\\{${c}\\}`).test(tag))) continue;
+      lists.push(f);
+      if (!tag.includes('nestedScrollEnabled')) stuck.push(f);
+    }
+  }
+  expect(lists.length).toBeGreaterThanOrEqual(8);
+  expect(stuck).toEqual([]);
 });
