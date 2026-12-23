@@ -720,6 +720,69 @@ test('updateTransaction treats explicitly undefined fields as unchanged', async 
   expect(u).toMatchObject({ amount: -200, rateMilli: 1_310_000, amountIqd: -2620 });
 });
 
+describe('replaceSplits with the ids of the parts', () => {
+  const subsOf = async (repo: Repository, id: string) =>
+    (await repo.list<Subtransaction>('subtransactions', { transactionId: id })).sort((x, y) => (x.id < y.id ? -1 : 1));
+  /** $0.15 in three parts of $0.05: 66 + 66 + 65 of 197 dinars. */
+  async function dollars() {
+    const w = await seeded();
+    const usd = await w.svc.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const t = await w.svc.addTransaction({
+      accountId: usd.id,
+      date: D,
+      amount: -15,
+      splits: [
+        { categoryId: w.byName('Groceries'), amount: -5, name: 'Milk' },
+        { categoryId: w.byName('Fuel'), amount: -5 },
+        { categoryId: w.byName('Rent'), amount: -5 },
+      ],
+    });
+    const parts = await subsOf(w.repo, t.id);
+    return { ...w, t, parts, given: parts.map((p) => ({ id: p.id, categoryId: p.categoryId, amount: p.amount, name: p.name })) };
+  }
+
+  test('a changed note writes that part alone; the others keep their row', async () => {
+    const { repo, svc, t, parts, given } = await dollars();
+    await svc.replaceSplits(t.id, { amount: -15, splits: [given[0], { ...given[1], name: 'Diesel' }, given[2]] });
+    const now = await subsOf(repo, t.id);
+    expect(now[0]).toEqual(parts[0]);
+    expect(now[1]).toMatchObject({ id: parts[1].id, name: 'Diesel', amount: -5, amountIqd: -66 });
+    expect(now[2]).toEqual(parts[2]);
+  });
+
+  test('dinar values from another device stay while the money is the same, and are made anew when it changes', async () => {
+    const { repo, svc, t, parts, given, byName } = await dollars();
+    // Another version put the rounding on the first part.
+    const { budgetId: _b, updatedAt: _u, deleted: _d, ...first } = parts[0];
+    const { budgetId: _b2, updatedAt: _u2, deleted: _d2, ...last } = parts[2];
+    await repo.upsert<Subtransaction>('subtransactions', { ...first, amountIqd: -65 });
+    await repo.upsert<Subtransaction>('subtransactions', { ...last, amountIqd: -66 });
+    await svc.replaceSplits(t.id, { amount: -15, splits: [given[0], { ...given[1], categoryId: byName('Rent') }, given[2]] });
+    expect((await subsOf(repo, t.id)).map((x) => x.amountIqd)).toEqual([-65, -66, -66]);
+    const u = await svc.replaceSplits(t.id, { amount: -15, rateMilli: 1_500_000, splits: given });
+    const now = await subsOf(repo, t.id);
+    expect(now.map((x) => x.id)).toEqual(parts.map((x) => x.id));
+    expect(now.reduce((sum, x) => sum + x.amountIqd, 0)).toBe(u.amountIqd);
+    expect(u.amountIqd).toBe(-225);
+  });
+
+  test('a part that is left out is deleted, a new one comes last, and one deleted meanwhile is written anew', async () => {
+    const { repo, svc, t, parts, given, byName } = await dollars();
+    await repo.softDelete('subtransactions', parts[2].id);
+    await svc.replaceSplits(t.id, { amount: -15, splits: [given[1], given[2], { categoryId: byName('Groceries'), amount: -5 }] });
+    const now = await subsOf(repo, t.id);
+    expect(now.map((x) => [x.categoryId, x.amount])).toEqual([
+      [byName('Fuel'), -5],
+      [byName('Rent'), -5],
+      [byName('Groceries'), -5],
+    ]);
+    expect(now[0].id).toBe(parts[1].id);
+    expect(now[1].id).not.toBe(parts[2].id);
+    expect(await repo.get('subtransactions', parts[0].id)).toBeNull();
+    expect(now.reduce((sum, x) => sum + x.amountIqd, 0)).toBe(-197);
+  });
+});
+
 describe('fix round 1 (task 15)', () => {
   test('replaceSplits applies date, time, name and payee in the same write', async () => {
     const { repo, svc, byName } = await seeded();

@@ -78,6 +78,12 @@ async function type(...keys: string[]) {
   const pad = screen.getByTestId('keypad');
   for (const k of keys) await fireEvent.press(k === 'back' ? within(pad).getByLabelText('Delete digit') : within(pad).getByText(k));
 }
+/** Types on the split's own keypad; `part` is chosen first. */
+async function typePart(part: number, ...keys: string[]) {
+  await fireEvent.press(screen.getByRole('button', { name: new RegExp(`^Part ${part}, `) }));
+  const pad = within(screen.getByTestId('split-keypad'));
+  for (const k of keys) await fireEvent.press(k === 'back' ? pad.getByLabelText('Delete digit') : pad.getByText(k));
+}
 const save = (label: string) => screen.getByRole('button', { name: label });
 
 /** setManualRate, then wait for the provider's rate cache to pick it up (its reload is queued first). */
@@ -241,17 +247,17 @@ describe('quick add: expense and income', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Split' }));
     const editor = await screen.findByTestId('split-editor');
     const pick = async (row: number, name: string) => {
-      await fireEvent.press(within(editor).getByRole('button', { name: `Split ${row} category` }));
+      await fireEvent.press(within(editor).getByRole('button', { name: new RegExp(`^Part ${row} category`) }));
       await chooseCategory(editor, name);
     };
     await pick(1, 'Groceries');
-    await fireEvent.changeText(within(editor).getByLabelText('Split 1 amount'), '20000');
+    await typePart(1, '2', '0', '000');
     await pick(2, 'Fuel');
-    await fireEvent.changeText(within(editor).getByLabelText('Split 2 amount'), '5000');
-    expect(within(editor).getByText('Remaining 5,000')).toBeTruthy();
+    await typePart(2, '5', '000');
+    expect(within(editor).getByText('5,000 left to split')).toBeTruthy();
     expect(save('Save expense')).toBeDisabled();
-    await fireEvent.changeText(within(editor).getByLabelText('Split 2 amount'), '10,000');
-    expect(within(editor).getByText('Remaining 0')).toBeTruthy();
+    await typePart(2, 'back', 'back', 'back', 'back', '1', '0', '000');
+    expect(within(editor).getByText('All split')).toBeTruthy();
     await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
     expect(screen.getByRole('button', { name: /^Category, Split \(2\)/ })).toBeTruthy();
     expect(save('Save expense')).toBeEnabled();
@@ -431,7 +437,7 @@ describe('quick add: edit mode', () => {
     await fireEvent.press(screen.getByRole('button', { name: /^Category, Split/ }));
     const editor = await screen.findByTestId('split-editor');
     expect(within(editor).queryByRole('button', { name: "Don't split" })).toBeNull();
-    await fireEvent.changeText(within(editor).getByLabelText('Split 2 amount'), '8000');
+    await typePart(2, 'back', 'back', 'back', 'back', '8', '000');
     await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
     await fireEvent.press(save('Save changes'));
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
@@ -691,7 +697,7 @@ describe('quick add: fix round 1', () => {
     await type('back', '8');
     await fireEvent.press(screen.getByRole('button', { name: /^Category, Split/ }));
     const editor = await screen.findByTestId('split-editor');
-    await fireEvent.changeText(within(editor).getByLabelText('Split 1 amount'), '4008');
+    await typePart(1, 'back', '8');
     await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
     await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Shop');
     await fireEvent.press(save('Save changes'));
@@ -1074,9 +1080,9 @@ describe('quick add: repeat', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Split' }));
       const editor = await screen.findByTestId('split-editor');
       for (const [i, [name, amount]] of [['Rent', '2'], ['Fuel', '3']].entries()) {
-        await fireEvent.press(within(editor).getByRole('button', { name: `Split ${i + 1} category` }));
+        await fireEvent.press(within(editor).getByRole('button', { name: new RegExp(`^Part ${i + 1} category`) }));
         await chooseCategory(editor, name);
-        await fireEvent.changeText(within(editor).getByLabelText(`Split ${i + 1} amount`), amount);
+        await typePart(i + 1, amount);
       }
       await fireEvent.press(within(editor).getByRole('button', { name: 'Done' }));
       await done();

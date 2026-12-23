@@ -8,10 +8,13 @@ export function Keypad({
   value,
   currency,
   onChange,
+  compact,
 }: {
   value: string;
   currency: CurrencyCode;
   onChange: (digits: string) => void;
+  /** Lower keys, for a sheet on a small screen. */
+  compact?: boolean;
 }) {
   const bottomLeft: KeypadKey = CURRENCIES[currency].decimals === 0 ? '000' : '.';
   const rows: KeypadKey[][] = [
@@ -21,7 +24,7 @@ export function Keypad({
     [bottomLeft, '0', 'back'],
   ];
   return (
-    <View style={styles.grid}>
+    <View style={[styles.grid, compact && styles.compactGrid]}>
       {rows.map((row, i) => (
         <View key={i} style={styles.row}>
           {row.map((k) => (
@@ -29,7 +32,7 @@ export function Keypad({
               key={k}
               accessibilityRole="button"
               accessibilityLabel={k === 'back' ? 'Delete digit' : undefined}
-              style={styles.key}
+              style={[styles.key, compact && styles.compactKey]}
               onPress={() => onChange(applyKey(value, k, currency))}
             >
               <Text style={styles.keyText}>{k === 'back' ? '⌫' : k}</Text>
@@ -43,6 +46,7 @@ export function Keypad({
 
 const styles = StyleSheet.create({
   grid: { gap: theme.space(2) },
+  compactGrid: { gap: theme.space(1.5) },
   row: { flexDirection: 'row', gap: theme.space(2) },
   key: {
     flex: 1,
@@ -52,6 +56,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  compactKey: { height: 46 },
   keyText: {
     fontFamily: theme.font.medium,
     fontSize: 22,

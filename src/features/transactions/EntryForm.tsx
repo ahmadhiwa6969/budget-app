@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { isInflowCategory, today } from '../../data/serviceUtils';
 import type { CurrencyCode } from '../../domain/currency';
@@ -7,7 +7,7 @@ import { keypadToMinor } from '../../domain/keypad';
 import { parseRate } from '../../domain/money';
 import { effectiveRate } from '../../domain/rates';
 import type { Transaction } from '../../domain/types';
-import { Chip, KeyboardScrollView } from '../../ui/components';
+import { Chip, KeyboardScrollView, useReveal } from '../../ui/components';
 import { useBudget, useServices } from '../data';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, type RepeatDraft, scheduleOf } from '../schedules/repeatDraft';
 import { EditScheduleRow, RepeatRows } from '../schedules/RepeatRows';
@@ -17,13 +17,14 @@ import { CategoryPicker } from './CategoryPicker';
 import { DateRow } from './DatePickerSheet';
 import type { EntrySave } from './entrySave';
 import { FavouriteChips } from './FavouriteChips';
-import { fitDigits, minorToDigits } from './format';
+import { fitDigits } from './format';
 import { AmountHeader, Card, formStyles, FormRow, LeftText, SaveBar } from './parts';
 import { PayeeField } from './PayeeField';
 import { RateRow } from './RateRow';
 import { SaveAsFavourite, useSaveAsFavourite } from './SaveAsFavourite';
 import { SavedPayment } from './SavedPayment';
-import { checkSplits, type SplitDraft, SplitEditor } from './SplitEditor';
+import { SplitEditor } from './SplitEditor';
+import { checkSplits, draftsOf, EMPTY_PART, isSameSplit, partsToSave, splitCategories, type SplitDraft } from './splits';
 import { categoryName, onBudgetAccounts, payeeNamed, type QuickAddData, suggestedCategories } from './useQuickAddDefaults';
 
 /** State shared by every tab of the add screen (kept when switching tabs). */
@@ -54,8 +55,6 @@ export type FormCommon = {
   onDone: () => void;
 };
 
-const partsKey = (xs: { categoryId: string; amount: number }[]) => JSON.stringify(xs.map((x) => [x.categoryId, x.amount]));
-
 /** Expense / income: payee, category (or splits), account, date and, for foreign currency, the rate. */
 export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common: FormCommon }) {
   const { data, edit } = common;
@@ -74,13 +73,13 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const account = data.accounts.find((a) => a.id === accountId);
   const currency = account?.currency ?? 'IQD';
   useLayoutEffect(() => common.onCurrency(currency));
-  const editSubs = useMemo(
-    () => data.subtransactions.filter((s) => s.transactionId === edit?.id).sort((a, b) => (a.id < b.id ? -1 : 1)),
-    [data.subtransactions, edit?.id],
+  // The split as the form opened with it: what the user leaves alone isn't written.
+  const [stored] = useState<SplitDraft[] | null>(() =>
+    edit?.kind === 'split'
+      ? draftsOf(data.subtransactions.filter((s) => s.transactionId === edit.id), edit.amount, currency)
+      : null,
   );
-  const [splits, setSplits] = useState<SplitDraft[] | null>(() =>
-    edit?.kind === 'split' ? editSubs.map((s) => ({ categoryId: s.categoryId, text: minorToDigits(Math.abs(s.amount), currency) })) : null,
-  );
+  const [splits, setSplits] = useState(stored);
 
   const rtaId = data.categories.find((c) => c.systemKey === 'rta')?.id ?? null;
   // A new income on an on-budget account defaults to Ready to Assign; an expense never goes there.
@@ -91,13 +90,19 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const baseRate = currency === 'IQD' ? 1000 : edit ? edit.rateMilli : effectiveRate(currency, data.rates);
   const rateMilli = rateText !== null ? parseRate(rateText) : baseRate;
   const sign = mode === 'expense' ? -1 : 1;
-  const split = splits ? checkSplits(splits, minor, currency) : null;
+  const splitMissing = useMemo(
+    () => (splits ? checkSplits(splits, minor, currency, splitCategories(data.categories)).missing : null),
+    [splits, minor, currency, data.categories],
+  );
+  // A damaged split (from another device) doesn't stand in the way of a new date or name, as long as its money stays.
+  const isSplitKept =
+    !!edit && !!splits && !!stored && sign * minor === edit.amount && rateMilli === baseRate && isSameSplit(splits, stored, currency);
   const schedule = scheduleOf(edit, data.schedules);
   // Splits do not repeat; a row a schedule entered links to its schedule instead.
   const canRepeat = !splits && !schedule;
   const repeat = canRepeat ? common.repeat : NO_REPEAT;
   const canSave =
-    !!account && minor > 0 && rateMilli !== null && (!split || split.valid) && !endsError(repeat, common.date) && !busy;
+    !!account && minor > 0 && rateMilli !== null && (!splitMissing || isSplitKept) && !endsError(repeat, common.date) && !busy;
   const payeeDefault = payeeNamed(data.payees, payee)?.defaultCategoryId ?? null;
   const suggested = suggestedCategories(data, payeeDefault, today());
   const selected = category ? data.categories.find((c) => c.id === category) : undefined;
@@ -134,7 +139,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const save = () =>
     favourite.save(run, async () => {
       const amount = sign * minor;
-      const parts = split?.parts.map((p) => ({ categoryId: p.categoryId, amount: sign * p.amount }));
+      const parts = splits ? partsToSave(splits, stored, sign, currency) : undefined;
       const rate = currency === 'IQD' ? undefined : rateMilli!;
       const name = common.name.trim() || null;
       const scheduleInput = repeat.rule
@@ -183,9 +188,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         const force = edit.cleared === 'reconciled';
         const newRate = rate !== undefined && rate !== edit.rateMilli ? rate : undefined;
         const rest = { date: common.date, name, payeeName: payee, force };
-        const was = editSubs.map((s) => ({ categoryId: s.categoryId, amount: s.amount }));
         let changed: Transaction;
-        if (parts && (edit.kind !== 'split' || amount !== edit.amount || newRate !== undefined || partsKey(parts) !== partsKey(was))) {
+        if (parts && !isSplitKept) {
           changed = await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
         } else if (parts) {
           changed = await services.updateTransaction(edit.id, rest);
@@ -211,8 +215,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
 
   const startSplit = () => {
     setSplits([
-      { categoryId: category !== rtaId ? category : null, text: '' },
-      { categoryId: null, text: '' },
+      { ...EMPTY_PART, categoryId: category !== rtaId ? category : null },
+      EMPTY_PART,
     ]);
     setSheet('split');
   };
@@ -250,9 +254,10 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         ) : null}
         <Card>
           <PayeeField value={payee} onChange={onPayee} payees={data.payees} transactions={data.transactions} />
-          <FormRow
-            label="Category"
+          <CategoryRow
+            isSplitOpen={sheet === 'split'}
             value={splits ? `Split (${splits.length})` : selected ? categoryName(selected) : 'None'}
+            warning={splitMissing}
             extra={!splits && selected && selected.systemKey !== 'rta' ? <LeftText available={budget?.rows[selected.id]?.available} /> : null}
             onPress={() => setSheet(splits ? 'split' : 'category')}
           />
@@ -332,6 +337,22 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         />
       ) : null}
     </>
+  );
+}
+
+/** Comes into view when the split is closed unfinished: it says why Save is off, and on a small phone it can be above the edge. */
+function CategoryRow({ isSplitOpen, ...row }: Omit<React.ComponentProps<typeof FormRow>, 'label'> & { isSplitOpen: boolean }) {
+  const { block, show } = useReveal();
+  const wasOpen = useRef(false);
+  const isUnfinished = !!row.warning;
+  useEffect(() => {
+    if (wasOpen.current && !isSplitOpen && isUnfinished) show();
+    wasOpen.current = isSplitOpen;
+  }, [isSplitOpen, isUnfinished, show]);
+  return (
+    <View {...block}>
+      <FormRow label="Category" {...row} />
+    </View>
   );
 }
 
