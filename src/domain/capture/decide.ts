@@ -173,9 +173,9 @@ function otherSides(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar[
 
 type Repeat = Pick<Query, 'itemId' | 'pkg' | 'postedAt' | 'currency' | 'signedAmount'>;
 
-/** A message of the same app with the same amount: an update of this one, or a second equal payment. */
-function sameAgain(q: Repeat, ctx: Pick<CaptureContext, 'items' | 'transactions' | 'accounts'>): Similar | null {
-  const items = ctx.items.filter((i) => {
+/** The messages of the same app with the same amount: updates of one payment, or a second equal payment. */
+function repeatsOf(q: Repeat, ctx: Pick<CaptureContext, 'items' | 'transactions' | 'accounts'>): CaptureItem[] {
+  return ctx.items.filter((i) => {
     // An update of a payment without a row keeps its amount; "Not a payment" and "Remove" leave none.
     const isIgnored = i.status === 'done' && i.transactionId === null && i.signedAmount === null;
     if (i.id === q.itemId || i.pkg !== q.pkg || isIgnored || Math.abs(i.postedAt - q.postedAt) > REPEAT_WINDOW_MS) return false;
@@ -184,9 +184,20 @@ function sameAgain(q: Repeat, ctx: Pick<CaptureContext, 'items' | 'transactions'
     const row = liveRow(i.transactionId, ctx);
     return row?.amount === q.signedAmount && ctx.accounts.find((a) => a.id === row.accountId)?.currency === q.currency;
   });
-  const itemId = nearest(items.map((i) => ({ postedAt: i.postedAt, value: i.id })), q.postedAt);
+}
+
+/** The nearest of them. */
+function sameAgain(q: Repeat, ctx: Pick<CaptureContext, 'items' | 'transactions' | 'accounts'>): Similar | null {
+  const itemId = nearest(repeatsOf(q, ctx).map((i) => ({ postedAt: i.postedAt, value: i.id })), q.postedAt);
   return itemId === null ? null : { kind: 'item', itemId };
 }
+
+/** Whether any message that this one repeats has its payment in this account already, also when a nearer one has none. */
+export const isRepeatOfEntered = (q: Query, ctx: CaptureContext): boolean =>
+  repeatsOf(q, ctx).some((i) => {
+    const row = liveRow(i.transactionId, ctx);
+    return row !== undefined && [row, liveRow(row.transferPeerId, ctx)].some((r) => r?.accountId === q.accountId);
+  });
 
 /** The live row of the message that this one repeats, or null. */
 export function repeatedRow(item: CaptureItem, ctx: Pick<CaptureContext, 'items' | 'transactions' | 'accounts'>): Transaction | null {

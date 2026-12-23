@@ -211,13 +211,14 @@ describe('the amount', () => {
     expect(isChosen('IQD 90,000')).toBe(false);
   });
 
-  test('Done without a change keeps the payment and never teaches the balance beside it', async () => {
+  test('Done without a change keeps the payment and never teaches an equal balance beside it', async () => {
     const s = await form({ text: 'Balance IQD 25,000 after you paid IQD 25,000 at Hiwa Market' });
     await press('Amount, IQD 25,000');
     await fireEvent.press(within(screen.getByTestId('amount-sheet')).getByRole('button', { name: 'Done' }));
     await press('Save');
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
-    expect(await s.store.rules()).toEqual([expect.objectContaining({ amountIndex: 1 })]);
+    expect(await s.rows()).toEqual([expect.objectContaining({ amount: -25_000 })]);
+    expect(await s.store.rules()).toEqual([]);
   });
 
   test('an amount that stands twice for no clear reason is saved, but not taught', async () => {
@@ -402,6 +403,34 @@ describe('what may already stand for it', () => {
     await press(/^It was a move: Also entered: /);
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
     expect((await balances(s)).Wallet).toBe(25_000);
+  });
+
+  test('a bill beside a payment that is there has no button, and says to skip it', async () => {
+    const s = await form({}, async (x) => {
+      await typed(x);
+      await x.services.createSchedule({ accountId: 'Card', amount: -25_000, payeeName: 'Gym', categoryId: x.cat('Rent'), rule: { freq: 'month', every: 1 }, startDate: '2026-12-23', remind: false });
+    });
+    expect(screen.getByText('This looks like Gym, due 23 Dec 2026')).toBeTruthy();
+    expect(screen.getByText('This payment is entered already. If it is this bill, skip the bill in Coming up.')).toBeTruthy();
+    expect(offered()).toEqual(['Same payment']);
+    await press(/^Same payment/);
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await balances(s)).toEqual({ Card: -25_000, Wallet: 0 });
+  });
+
+  test('matches that do not fit say how many there are, and to scroll', async () => {
+    await form({}, async (x) => {
+      await typed(x);
+      await theirs(x);
+    });
+    const HINT = '2 possible matches. Scroll to see all.';
+    expect(screen.queryByText(HINT)).toBeNull();
+    const list = screen.getByTestId('notices');
+    await fireEvent(list, 'layout', { nativeEvent: { layout: { height: 200 } } });
+    await fireEvent(list, 'contentSizeChange', 300, 200);
+    expect(screen.queryByText(HINT)).toBeNull();
+    await fireEvent(list, 'contentSizeChange', 300, 420);
+    expect(screen.getByText(HINT)).toBeTruthy();
   });
 
   test('without an answer it says what to do, and that keeps both balances right', async () => {

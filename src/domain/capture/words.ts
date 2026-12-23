@@ -1,5 +1,5 @@
 import { normaliseText } from '../search';
-import { captureTokens, isArrow, isHiddenWeekday } from './text';
+import { captureTokens, hasUnreadAmount, isArrow, isHiddenWeekday } from './text';
 import type { CaptureAction, CaptureToken, Guess, NameRange } from './types';
 
 // These word lists are assumptions: nobody has checked them against a real message from any payment app. They only
@@ -99,22 +99,18 @@ function guessName(text: string, tokens: CaptureToken[]): NameRange | null {
   return null;
 }
 
-/** Prefills the form for wording that was never taught. Null where the message does not say. */
-export function guessMessage(text: string): Guess {
-  const tokens = captureTokens(text);
-  const name = guessName(text, tokens);
-
+/** What the word before each amount says it is, by the place of the amount. `other` can be the payment. */
+function amountRoles(tokens: CaptureToken[]): { roles: ('balance' | 'fee' | 'other')[]; sawBalance: boolean } {
   let sawBalance = false;
   /** The balance or fee word whose amount has not come yet, and the tokens since. */
   let label: 'balance' | 'fee' | null = null;
   let since = 0;
-  const amounts: { index: number; isFee: boolean }[] = [];
+  const roles: ('balance' | 'fee' | 'other')[] = [];
   for (const t of tokens) {
     since++;
     const word = wordOf(t);
     if (t.amountIndex !== undefined) {
-      const isLabelled = label !== null && since <= AMOUNT_REACH;
-      if (!isLabelled || label === 'fee') amounts.push({ index: t.amountIndex, isFee: isLabelled });
+      roles[t.amountIndex] = label !== null && since <= AMOUNT_REACH ? label : 'other';
       label = null;
     } else if (isIn(BALANCE, word) || isIn(FEE, word)) {
       label = isIn(BALANCE, word) ? 'balance' : 'fee';
@@ -123,10 +119,41 @@ export function guessMessage(text: string): Guess {
     } else if (t.kind === 'newline' || hasDirection([t])) label = null;
     if (t.endsClause) label = null;
   }
+  return { roles, sawBalance };
+}
 
-  const isOnlyBalance = sawBalance && amounts.length === 0 && !hasDirection(tokens);
+/** Prefills the form for wording that was never taught. Null where the message does not say. */
+export function guessMessage(text: string): Guess {
+  const tokens = captureTokens(text);
+  const { roles, sawBalance } = amountRoles(tokens);
+  const isOnlyBalance = sawBalance && roles.every((r) => r === 'balance') && !hasDirection(tokens);
   // With a fee and another amount, the message does not say whether one includes the other.
-  const [only] = amounts;
-  const amountIndex = amounts.length === 1 && !only.isFee ? only.index : null;
-  return { action: isOnlyBalance ? 'ignore' : guessAction(tokens), amountIndex, name };
+  const isClear = !roles.includes('fee') && roles.filter((r) => r === 'other').length === 1;
+  return { action: isOnlyBalance ? 'ignore' : guessAction(tokens), amountIndex: isClear ? roles.indexOf('other') : null, name: guessName(text, tokens) };
+}
+
+/** "Amount" and "of", which say that a number is one. */
+const AMOUNT = wordSet(['amount', 'of', 'قدره', 'بقيمة', 'قيمة', 'مبلغ', 'بمبلغ', 'المبلغ', 'بڕی', 'بڕ']);
+/** Kurdish has the verb after the amount. */
+const VERB_AFTER = wordSet(['درا', 'نێردرا', 'وەرگیرا', 'کڕین']);
+/** Digits alone, as an amount without a currency or separators is stored. */
+const BARE_NUMBER = /^[0-9•]{1,9}$/;
+
+/** `Paid ••••• at Hiwa`: a number where the payment stands. */
+function hasHiddenPayment(text: string, tokens: CaptureToken[]): boolean {
+  const says = (t: CaptureToken | undefined, ...lists: Set<string>[]) => t !== undefined && lists.some((l) => isIn(l, wordOf(t)));
+  return tokens.some((t, i) => {
+    if (t.kind !== 'number' || !BARE_NUMBER.test(normaliseText(text.slice(t.start, t.end)))) return false;
+    const before = tokens.at(i - 1);
+    return (i > 0 && !before!.endsClause && says(before, OUT, IN, REFUND, AMOUNT)) || (!t.endsClause && says(tokens.at(i + 1), VERB_AFTER));
+  });
+}
+
+/**
+ * Whether the amount at this place can be taught as the payment. Not a balance or a fee, and nothing at all while
+ * another amount of the message, which may be the payment, is hidden, in words or in a form that cannot be read.
+ */
+export function canTeachAmount(text: string, index: number): boolean {
+  const tokens = captureTokens(text);
+  return amountRoles(tokens).roles[index] === 'other' && !hasUnreadAmount(text) && !hasHiddenPayment(text, tokens);
 }

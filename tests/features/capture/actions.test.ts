@@ -97,6 +97,18 @@ describe('Save', () => {
     expect(await s.store.names()).toEqual([]);
   });
 
+  test.each([
+    ['a balance, beside the payment in words', 'Paid IQD 25 ألف at Hiwa Market. Balance IQD 25,000', 1],
+    ['the amount in words', 'Paid IQD 25 ألف at Hiwa Market. Balance IQD 25,000', 0],
+    ['one of two equal amounts', 'Paid IQD 25,000 at Hiwa Market. Total IQD 25,000', 0],
+    ['a balance that is alone', 'Balance IQD 25,000 at Hiwa Market', 0],
+  ])('whatever a screen sends, %s is entered but teaches nothing', async (_, text, amountIndex) => {
+    await add(check({ text }));
+    await saveCapture(s.target, 'i1', form({ amountIndex, name: nameIn(text) }));
+    expect((await s.rows()).map((t) => t.amount)).toEqual([-25_000]);
+    expect(await s.store.rules()).toEqual([]);
+  });
+
   test('a second Save of the same item adds nothing, also at the same time', async () => {
     await add(check());
     await Promise.all([saveCapture(s.target, 'i1', form()), saveCapture(s.target, 'i1', form({ amount: 1_000 }))]);

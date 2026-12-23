@@ -228,6 +228,17 @@ Reading a message
       `$100 CAD`;
     - a multiple of up to three digits: `5,000 IQD x 3`, `each`. A longer hidden number, as in `x••••`, is the
       end of a card number.
+    **Only the payment is taught**, because a wrong place would be entered without a question from then on. Save
+    enters the payment but teaches no wording when:
+    - the amount is not in the message, or stands in it more than once, even beside a balance word;
+    - its place comes after a balance or fee word (Ruling 23);
+    - the message has another amount that may be the payment but cannot be read: one of those that are uncertain
+      every time, one in words, one in another currency, or a hidden number beside a currency or where the payment
+      stands (`Paid •••• at …`). An amount of zero does not count;
+    - the amount was typed, and the message has it at another place than the one it points at. A tap on an
+      amount is a clear choice.
+
+    `saveCapture` checks this itself. *Cost*: messages that write amounts as `25 ألف` ask every time.
 20. **Actions** a message can mean: Spent, Money in, Refund, Moved to another account, Moved in from
     another account, Not a payment.
 21. **Entered without asking** only if all hold: one matching rule; action Spent or Moved; the amount
@@ -270,7 +281,7 @@ Duplicates (the owner decides; nothing is dropped or doubled silently)
     same amount within **1 day** holds the message, offering **Same payment**. Processing waits for the
     session's first sync, so web entries are seen.
 28. **Schedules**: a schedule of the same account and amount due within **3 days** holds it, offering
-    **It's this bill**, which enters that occurrence on the payment date. An occurrence already entered
+    **It's this bill**, which enters that occurrence on the payment date, unless the payment is there already. An occurrence already entered
     counts as in 27, with 3 days.
 29. **Moves between own accounts**: when both apps report one move and both wordings are taught as
     moves between those two accounts, the second is marked done against the first, one to one. If the
@@ -356,9 +367,11 @@ UI
 - Form: `What was this?` · `Spent` · `Money in` · `Refund` · `Moved to another account` · `Moved in from another account` · `Not a payment` · `Amount` · `Tap the shop or person in the message` · `Payee` · `Account` · `Other account` · `Category` · `Date` · `Save` · `Remove`
   - `Next time, Budget will enter messages like this for you to approve.` (Spent and Moved) · `Next time, Budget will fill this in and ask you.` (Money in, Refund) · `Budget will ignore messages like this from now on.` (Not a payment)
   - `Next time, Budget will enter messages like this in {account} for you to approve.` when another account than the app's was picked; the "ask you" text when the app has no account in that currency
-  - `Next time, Budget will ask about messages like this again.` when Save teaches nothing: the amount is not in the message, or it stands in several places and the message does not say which one is the payment
+  - `Next time, Budget will ask about messages like this again.` when Save teaches nothing: the amount is not in the message, or its place is not certain to be the payment's (Ruling 19)
   - `Same payment` · `It's this bill` · `It was a move` · `Also entered: {title}, {date}` · `Other message: {date} {time}` (it has no payment)
-  - every match with an answer is shown, at most three, the strongest first: a repeat, a payment that is there, the other side of a move, a bill. When a repeat has a payment here, no move is offered.
+  - every match with an answer is shown, at most three, the strongest first: a repeat, a payment that is there, the other side of a move, a bill. When any message that this one repeats has a payment here, no move is offered.
+  - when the payment is in this account already, typed or captured, no bill is offered, and neither is a scheduled transfer whose other side is there: `This payment is entered already. If it is this bill, skip the bill in Coming up.`
+  - when the matches do not fit: `{n} possible matches. Scroll to see all.`
   - when no match has an answer: `It is already in {account}. If this is the same money, choose {Spent or Money in} and save, so that it is not counted there twice.` · `If it is this bill, save this and skip the bill in Coming up.`
   - above Save, what it enters: `{action} · {amount} · {account}` or `{amount} from {account} to {account}`
   - `Clear the name` (the ✕ beside the chosen name) · no value yet: `Check the amount`, `Choose`, `Needs a category`, `No account for {currency}` · typing an amount: `Done`

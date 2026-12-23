@@ -117,7 +117,7 @@ function CheckForm({
   const checked = useMemo(() => checkDraft(item, draft, ctx), [item, draft, ctx]);
   const reading = useMemo(() => readMessage(item, ctx), [item, ctx]);
   const settled = reading.prefill.amountIndex;
-  const choices = useMemo(() => amountChoices(text, ctx, settled), [text, ctx, settled]);
+  const choices = useMemo(() => amountChoices(text, ctx), [text, ctx]);
   const reasons = useMemo(() => checkReasons(withoutSimilar(item), reading, ctx), [item, reading, ctx]);
   // The second tap of a double tap in the list must not answer anything here.
   const isOpened = useSettled('');
@@ -305,46 +305,57 @@ function Notices({
   const { height } = useWindowDimensions();
   // A button that has just appeared was not what the finger went for.
   const isSettled = useSettled(notices.map((n) => (n.answer ? answerKey(n.answer) : '')).join());
+  const [boxHeight, setBoxHeight] = useState<number | null>(null);
+  const [contentHeight, setContentHeight] = useState(0);
+  // With large text the second one can be out of sight.
+  const isCut = !isCompact && notices.length > 1 && boxHeight !== null && contentHeight > boxHeight + 1;
   const about = ({ similar, row }: Notice): string | null => {
     if (row) return alsoEntered(registerItems(ctx, { rows: [row] })[0]);
     const other = similar.kind === 'item' ? ctx.items.find((i) => i.id === similar.itemId) : undefined;
     return other ? otherMessage(other) : null;
   };
   return (
-    <ScrollView
-      style={{ maxHeight: height * 0.4 }}
-      contentContainerStyle={styles.notices}
-      keyboardShouldPersistTaps="handled"
-      nestedScrollEnabled
-      alwaysBounceVertical={false}
-    >
-      {(isCompact ? notices.slice(0, 1) : notices).map((n, i) => {
-        const { similar, answer, hint } = n;
-        const title = noticeText(similar, ctx);
-        const detail = about(n);
-        return (
-          <View key={i} style={styles.notice}>
-            <View style={styles.noticeWords}>
-              <Text accessibilityLiveRegion="polite" numberOfLines={isCompact ? 1 : undefined} style={styles.noticeTitle}>
-                {title}
-              </Text>
-              {detail && !isCompact ? <Text style={styles.noticeText}>{detail}</Text> : null}
-              {hint && !isCompact ? <Text style={styles.noticeText}>{hint}</Text> : null}
+    <>
+      {isCut ? <Text style={styles.noticeTitle}>{`${notices.length} possible matches. Scroll to see all.`}</Text> : null}
+      <ScrollView
+        testID="notices"
+        persistentScrollbar
+        onLayout={(e) => setBoxHeight(e.nativeEvent.layout.height)}
+        onContentSizeChange={(_, h) => setContentHeight(h)}
+        style={{ maxHeight: height * 0.4 }}
+        contentContainerStyle={styles.notices}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
+        alwaysBounceVertical={false}
+      >
+        {(isCompact ? notices.slice(0, 1) : notices).map((n, i) => {
+          const { similar, answer, hint } = n;
+          const title = noticeText(similar, ctx);
+          const detail = about(n);
+          return (
+            <View key={i} style={styles.notice}>
+              <View style={styles.noticeWords}>
+                <Text accessibilityLiveRegion="polite" numberOfLines={isCompact ? 1 : undefined} style={styles.noticeTitle}>
+                  {title}
+                </Text>
+                {detail && !isCompact ? <Text style={styles.noticeText}>{detail}</Text> : null}
+                {hint && !isCompact ? <Text style={styles.noticeText}>{hint}</Text> : null}
+              </View>
+              {answer && !isCompact ? (
+                <Button
+                  variant="chip"
+                  label={ANSWER_LABELS[answer.kind]}
+                  accessibilityLabel={`${ANSWER_LABELS[answer.kind]}: ${detail ?? title}`}
+                  busy={busy === answerKey(answer)}
+                  disabled={busy !== null || !isSettled}
+                  onPress={() => onAnswer(answer)}
+                />
+              ) : null}
             </View>
-            {answer && !isCompact ? (
-              <Button
-                variant="chip"
-                label={ANSWER_LABELS[answer.kind]}
-                accessibilityLabel={`${ANSWER_LABELS[answer.kind]}: ${detail ?? title}`}
-                busy={busy === answerKey(answer)}
-                disabled={busy !== null || !isSettled}
-                onPress={() => onAnswer(answer)}
-              />
-            ) : null}
-          </View>
-        );
-      })}
-    </ScrollView>
+          );
+        })}
+      </ScrollView>
+    </>
   );
 }
 

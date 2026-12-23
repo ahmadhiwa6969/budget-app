@@ -3,9 +3,10 @@ import { captureStore } from '../../data/captureStore';
 import { RECONCILED } from '../../data/services';
 import { must } from '../../data/serviceUtils';
 import type { Db } from '../../data/sqliteRepository';
-import { type PossibleDuplicate, possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
+import { type PossibleDuplicate, isMove, possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
 import { captureTokens, findAmounts, nameKey, nameText, readAmount, shapeOf } from '../../domain/capture/text';
-import type { AmountToken, CaptureAction, CaptureApp, CaptureCurrency, CaptureItem, NameRange, Reading } from '../../domain/capture/types';
+import { canTeachAmount } from '../../domain/capture/words';
+import type { AmountOption, AmountToken, CaptureAction, CaptureApp, CaptureCurrency, CaptureItem, CaptureRule, NameRange, Reading } from '../../domain/capture/types';
 import type { Account, Transaction } from '../../domain/types';
 import { captureStatus, enableCapture } from '../../platform/notificationCapture';
 import { captureGeneration, eraseCapture, isClearingCapture } from './clear';
@@ -72,17 +73,49 @@ async function rowOfApp(step: CaptureStep, pkg: string, row: Transaction): Promi
 
 // ---------- Save ----------
 
-/** Whether the message says this amount in this reading. An amount typed over it says nothing about the next message. */
-function saysAmount(token: AmountToken, f: CaptureForm, currency: CaptureCurrency): boolean {
-  const { options } = token.currency === null ? readAmount(token.number, currency) : token;
-  // An amount that asks every time is never read by a rule, which then only fills in the form.
-  return token.alwaysAsk || options.some((o) => o.reading === f.reading && o.minor === f.amount);
+/** The readings of this amount in this currency. */
+function readingsOf(token: AmountToken, currency: CaptureCurrency): AmountOption[] {
+  if (token.currency === null) return readAmount(token.number, currency).options;
+  return token.currency === currency ? token.options : [];
 }
+
+/**
+ * Whether the message says this amount at this place and nowhere else, and it can be nothing but the payment. A wrong
+ * place would be entered without a question from then on, so in any doubt Budget asks again.
+ */
+function saysPayment(text: string, f: CaptureForm, currency: CaptureCurrency): boolean {
+  const places = findAmounts(text).map((t) => readingsOf(t, currency).filter((o) => o.minor === f.amount));
+  if (places.filter((p) => p.length > 0).length !== 1) return false;
+  return !!places[f.amountIndex]?.some((o) => o.reading === f.reading) && canTeachAmount(text, f.amountIndex);
+}
+
+/** A move and "Not a payment" are taught by their exact wording only: decide() asks about any other rule for them. */
+const taughtName = (f: CaptureForm) => (isMove(f.action) || f.action === 'ignore' ? null : f.name);
 
 /** Whether Save teaches this wording. `currency` is the one of the account. */
 export function teachesWording(text: string, f: CaptureForm, currency: CaptureCurrency): boolean {
-  const token = findAmounts(text)[f.amountIndex] as AmountToken | undefined;
-  return captureTokens(text).length > 0 && (f.action === 'ignore' || (token !== undefined && saysAmount(token, f, currency)));
+  return captureTokens(text).length > 0 && (f.action === 'ignore' || saysPayment(text, f, currency));
+}
+
+/** The rule that Save teaches: the wording of the message and what the owner said it means. Null when it teaches none. */
+export function ruleOf(
+  { pkg, text }: Pick<CaptureItem, 'pkg' | 'text'>,
+  f: CaptureForm,
+  currency: CaptureCurrency,
+  payeeId: string | null,
+): Omit<CaptureRule, 'id'> | null {
+  if (!teachesWording(text ?? '', f, currency)) return null;
+  const name = taughtName(f);
+  return {
+    pkg,
+    shape: shapeOf(captureTokens(text ?? ''), name),
+    action: f.action,
+    amountIndex: findAmounts(text ?? '')[f.amountIndex] ? f.amountIndex : 0,
+    currency,
+    reading: f.reading,
+    payeeId: name ? null : payeeId,
+    otherAccountId: isMove(f.action) ? f.otherAccountId : null,
+  };
 }
 
 async function writePayment(step: CaptureStep, item: CaptureItem, f: CaptureForm, currency: CaptureCurrency | null): Promise<Transaction> {
@@ -91,7 +124,7 @@ async function writePayment(step: CaptureStep, item: CaptureItem, f: CaptureForm
   const posted = postedDate(item.postedAt);
   // Of another day, the time of the message would be wrong.
   const common = { date: f.date, time: f.date === posted.date ? posted.time : null, approved: true, categorySource: 'captured' } as const;
-  if (f.action === 'move_out' || f.action === 'move_in') {
+  if (isMove(f.action)) {
     const other = await accountFor(step, f.otherAccountId, account.currency);
     const isOut = f.action === 'move_out';
     await step.write.addTransfer({
@@ -120,10 +153,8 @@ async function writePayment(step: CaptureStep, item: CaptureItem, f: CaptureForm
  * Then the messages that asked only for this wording or name are decided again; this does not wait for that.
  */
 export async function saveCapture(t: CaptureTarget, itemId: string, f: CaptureForm): Promise<void> {
-  const isMove = f.action === 'move_out' || f.action === 'move_in';
   const isIgnored = f.action === 'ignore';
-  // A move and "Not a payment" are taught by their exact wording only: decide() asks about any other rule for them.
-  const name = isMove || isIgnored ? null : f.name;
+  const name = taughtName(f);
   const isSaved = await onOpenItem(t, itemId, async (step, item) => {
     const existing = await enteredAs(step, item.id);
     if (existing) return step.store.updateItem(item.id, existing);
@@ -141,19 +172,8 @@ export async function saveCapture(t: CaptureTarget, itemId: string, f: CaptureFo
 
     const key = name && row?.payeeId ? nameKey(nameText(text, tokens, name)) : '';
     if (key !== '') await step.store.saveName({ key, payeeId: row!.payeeId! });
-    if (teachesWording(text, f, currency)) {
-      await step.store.saveRule({
-        id: uuidv7(),
-        pkg: item.pkg,
-        shape: shapeOf(tokens, name),
-        action: f.action,
-        amountIndex: token ? f.amountIndex : 0,
-        currency,
-        reading: f.reading,
-        payeeId: name ? null : (row?.payeeId ?? null),
-        otherAccountId: isMove ? f.otherAccountId : null,
-      });
-    }
+    const rule = ruleOf(item, f, currency, row?.payeeId ?? null);
+    if (rule) await step.store.saveRule({ id: uuidv7(), ...rule });
     await step.store.askAgain(item.pkg);
   });
   if (isSaved) void drainCaptures(t); // never throws

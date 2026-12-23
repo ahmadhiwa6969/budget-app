@@ -1,4 +1,4 @@
-import { findAllSimilar, guessCategory, isMove, type MessageReading, payeeForName, postedDate, queryFor, readMessage, signedFor } from '../../domain/capture/decide';
+import { findAllSimilar, guessCategory, isMove, isRepeatOfEntered, type MessageReading, payeeForName, postedDate, type Query, queryFor, readMessage, signedFor } from '../../domain/capture/decide';
 import { captureTokens, findAmounts, nameText, readAmount } from '../../domain/capture/text';
 import type { CaptureAction, CaptureContext, CaptureCurrency, CaptureItem, NameRange, Reading, Similar } from '../../domain/capture/types';
 import { hasStopWord } from '../../domain/capture/words';
@@ -12,7 +12,7 @@ import { ACTION_LABELS } from './labels';
 
 // What the check form shows and saves, worked out from the message, the budget and what the owner changed.
 
-/** The place of an amount that the message does not have, or has in several places without saying which one is the payment. */
+/** The place of an amount that the message does not have, or has in several places. */
 const NO_PLACE = -1;
 
 /** An amount in one reading, or one that the owner typed. `minor` is positive; `index` is its place in the message, or NO_PLACE. */
@@ -38,12 +38,10 @@ const isSame = (a: Amount, b: Pick<Amount, 'minor' | 'currency'>) => a.minor ===
 
 /**
  * Every amount that the message can mean, each once. An amount without a currency is offered in every currency that has
- * an account. One that no reading gets right (`25 ألف`) is left out: the owner types it.
- *
- * `settled` is the place that the rule or the wording points at. An amount that stands in several places has that one,
- * else no place: the wrong one could be a balance, which Budget would then enter by itself next time.
+ * an account. One that no reading gets right (`25 ألف`) is left out: the owner types it. One that stands in several
+ * places has none: the wrong one could be a balance, which Budget would then enter by itself next time.
  */
-export function amountChoices(text: string, { accounts }: Pick<CaptureContext, 'accounts'>, settled: number | null): Amount[] {
+export function amountChoices(text: string, { accounts }: Pick<CaptureContext, 'accounts'>): Amount[] {
   const all = findAmounts(text).flatMap((token, index): Amount[] => {
     if (token.alwaysAsk) return [];
     const currencies = token.currency ? [token.currency] : CAPTURE_CURRENCIES.filter((c) => accountsFor(accounts, c).length > 0);
@@ -53,16 +51,14 @@ export function amountChoices(text: string, { accounts }: Pick<CaptureContext, '
   });
   return all.flatMap((a, i) => {
     if (all.findIndex((b) => isSame(b, a)) !== i) return [];
-    const places = all.filter((b) => isSame(b, a));
-    if (places.every((b) => b.index === a.index)) return [a];
-    return [places.find((b) => b.index === settled) ?? { ...a, index: NO_PLACE }];
+    return [all.every((b) => !isSame(b, a) || b.index === a.index) ? a : { ...a, index: NO_PLACE }];
   });
 }
 
 /**
- * An amount that the owner typed over `current`. The same one stays as it is, and one that the message offers is that
- * choice, so that its reading is taught. Any other can only be one that no reading gets right, where the message leaves
- * no doubt which.
+ * An amount that the owner typed over `current`. The same one stays as it is. One that the message offers is that choice,
+ * so that its reading is taught, but only at `settled`, the place that the rule or the wording points at, or when the
+ * message has no other amount: elsewhere the two may be equal by chance. A tap on it is a clear choice.
  */
 export function typedAmount(
   text: string,
@@ -74,12 +70,8 @@ export function typedAmount(
 ): Amount {
   if (current && isSame(current, { minor, currency })) return current;
   const offered = choices.find((c) => isSame(c, { minor, currency }));
-  if (offered) return offered;
-  const tokens = findAmounts(text);
-  const place = settled ?? (tokens.length === 1 ? 0 : NO_PLACE);
-  const token = tokens.at(place);
-  const isIt = place !== NO_PLACE && token?.alwaysAsk && (token.currency === null || token.currency === currency);
-  return { minor, currency, index: isIt ? place : NO_PLACE, reading: 'plain' };
+  const isIts = offered && (offered.index === settled || findAmounts(text).length === 1);
+  return isIts ? offered : { minor, currency, index: NO_PLACE, reading: offered?.reading ?? 'plain' };
 }
 
 /** The currency of the message, when all its amounts have the same one. */
@@ -149,7 +141,7 @@ export type CheckedDraft = {
   account: Account | null;
   other: Account | null;
   categoryId: string | null;
-  /** What may already stand for this payment: all that can be answered, or else the strongest one. */
+  /** What may already stand for this payment: all that can be answered or skipped, or else the strongest one. */
   notices: Notice[];
   /** What Save writes; null while something is missing. */
   form: CaptureForm | null;
@@ -181,8 +173,8 @@ export function checkDraft(item: CaptureItem, d: Draft, ctx: CaptureContext): Ch
 
   let notices: Notice[] = [];
   if (action && action !== 'ignore' && amount && account) {
-    const q = { accountId: account.id, currency: amount.currency, signedAmount: signedFor(action, amount.minor), otherAccountId: other?.id ?? null };
-    notices = noticesFor(findAllSimilar(queryFor(item, q), ctx), item, account, q.signedAmount, ctx);
+    const read = { accountId: account.id, currency: amount.currency, signedAmount: signedFor(action, amount.minor), otherAccountId: other?.id ?? null };
+    notices = noticesFor(queryFor(item, read), item, account, ctx);
   }
 
   let form: CaptureForm | null = null;
@@ -205,16 +197,31 @@ export function checkDraft(item: CaptureItem, d: Draft, ctx: CaptureContext): Ch
   return { accounts, others, currency, currencies, account, other, categoryId, notices, form, nextTime };
 }
 
-function noticesFor(similar: Similar[], item: CaptureItem, account: Account, signedAmount: number, ctx: CaptureContext): Notice[] {
-  const all = similar.map((s) => noticeFor(s, item, account, signedAmount, ctx));
-  // This message repeats a payment that is in this account already, so a move made from it would count that one twice.
-  const isRepeat = all.some((n) => n.similar.kind === 'item' && n.row?.accountId === account.id);
-  const answered = all.filter((n) => n.answer && !(isRepeat && n.answer.kind === 'move'));
-  if (answered.length === 0) return all.slice(0, 1);
+const SKIP_BILL = 'This payment is entered already. If it is this bill, skip the bill in Coming up.';
+
+function noticesFor(q: Query, item: CaptureItem, account: Account, ctx: CaptureContext): Notice[] {
+  const found = findAllSimilar(q, ctx).map((s) => noticeFor(s, item, account, q.signedAmount, ctx));
+  // A move or a bill entered from this message would count a payment that is in this account already twice.
+  const isRepeat = isRepeatOfEntered(q, ctx);
+  const isHere = isRepeat || found.some((n) => n.similar.kind === 'transaction' && n.answer !== null);
+  /** A bill that is a transfer also writes a row in the other account, which can have its side already. */
+  const hasOtherSide = (scheduleId: string) => {
+    const s = ctx.schedules.find((x) => x.id === scheduleId);
+    const otherId = s?.accountId === account.id ? s.transferAccountId : s?.accountId;
+    return found.some((n) => n.row !== null && n.row.accountId === otherId);
+  };
+  const all = found.map((n): Notice => {
+    if (n.answer?.kind === 'move' && isRepeat) return { ...n, answer: null };
+    if (n.answer?.kind === 'bill' && (isHere || hasOtherSide(n.answer.scheduleId))) return { ...n, answer: null, hint: SKIP_BILL };
+    return n;
+  });
+  // Those that say something to do. The strongest one is always among them.
+  const useful = all.filter((n) => n.answer || n.hint === SKIP_BILL);
+  const kept = useful.some((n) => n.answer) ? useful : [...new Set([...all.slice(0, 1), ...useful])];
   // One of each kind first, so that many equal payments do not crowd out another answer.
-  const isFirst = (n: Notice) => answered.find((m) => m.similar.kind === n.similar.kind) === n;
-  const shown = [...answered.filter(isFirst), ...answered.filter((n) => !isFirst(n))].slice(0, MAX_NOTICES);
-  return answered.filter((n) => shown.includes(n));
+  const isFirst = (n: Notice) => kept.find((m) => m.similar.kind === n.similar.kind) === n;
+  const shown = [...kept.filter(isFirst), ...kept.filter((n) => !isFirst(n))].slice(0, MAX_NOTICES);
+  return kept.filter((n) => shown.includes(n));
 }
 
 function noticeFor(similar: Similar, item: CaptureItem, account: Account, signedAmount: number, ctx: CaptureContext): Notice {
@@ -269,7 +276,6 @@ function nextTimeOf(text: string, f: CaptureForm, currency: CaptureCurrency, { r
   const asksAlways =
     f.action === 'money_in' ||
     f.action === 'refund' ||
-    findAmounts(text)[f.amountIndex]?.alwaysAsk ||
     hasStopWord(text) ||
     (f.name !== null && f.payeeName === '') ||
     !ownAccount ||

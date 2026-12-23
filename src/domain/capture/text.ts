@@ -8,6 +8,9 @@ import type { AmountOption, AmountToken, CaptureCurrency, CaptureToken, NameRang
 // ---------- Characters ----------
 
 const MASK = '•';
+/** Stands for an amount that was read. From the private use area, so no ordinary text has it. */
+const AMOUNT_MARK = '\uE001';
+const CAPTURE_CURRENCIES: CaptureCurrency[] = ['IQD', 'USD'];
 /** Zero-width characters, and letters and symbols that look like a space. */
 const INVISIBLE = '\\u00AD\\u200B-\\u200F\\u2060-\\u2064\\uFEFF\\u2800\\u115F\\u1160\\u3164\\uFFA0';
 const INVISIBLES = new RegExp(`[${INVISIBLE}]`, 'g');
@@ -143,7 +146,8 @@ const NUMBER_WORD =
   '|(?:ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر)(?:ه|ون|ين|ي|يه)?' +
   '|(?:(?:يهك|دوو?|سێ|چوار|چار|پێنج|پێن|شهش|شهس|شه|حهوت|حهفت|ههشت|نۆ|نهه?) ?)?(?:سهد|ههزار)\\p{L}{0,2}' +
   '|يهك|دوو|سێ|چوار|پێنج|شهش|حهوت|ههشت|نۆ|ده|بيست|سي|چل|پهنجا|شهست|حهفتا|ههشتا|نهوهد' +
-  '|(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))';
+  '|يازده|دوازده|سيازده|سێزده|چوارده|پازده|پانزده|شازده|شانزده|حهڤده|حهفده|ههژده|نۆزده' +
+  '|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))';
 const PART_WORD = '(?:half|quarter|نصف|ربع|نيو)';
 const SMALL_UNIT = '(?:cents?|سنتا?|فلسا?|سهنت)';
 /** `25 ألف`, `2 million`, `5 and a half`, `5 and 50 cents`. The first letters can be an ending: دینار|ی. */
@@ -308,6 +312,45 @@ function readAmounts(text: string): ShapedAmount[] {
 /** The money amounts of a stored text. An amount that may be wrong is never `sure`. */
 export function findAmounts(text: string): AmountToken[] {
   return readAmounts(text).map(({ norm: _, ...amount }) => amount);
+}
+
+// ---------- Amounts that are not found, or cannot be read ----------
+
+/** Currency words that are not the gate's, or stand alone, in the letters of `wordLetters`. */
+const MONEY_WORD =
+  '(?:iqd|usd|us\\$|\\$|د\\.ع|(?:دينار|دولار|دۆلار)\\p{L}{0,3}|دنانير|يورو\\p{L}{0,2}|dinars?|dollars?|euros?|pounds?)';
+const WRITTEN_AMOUNT = new RegExp(
+  `(?<!\\p{L})${SCALE_WORD}${NO_LETTER}` +
+    `|(?<!\\p{L})[وفبل]{0,2}(?:ال)?${NUMBER_WORD}${SIGNED_GAP}${MONEY_WORD}${NO_LETTER}` +
+    `|(?<!\\p{L})${MONEY_WORD}${SIGNED_GAP}${NUMBER_WORD}${NO_LETTER}` +
+    // Two dinars, two dollars.
+    `|(?<!\\p{L})(?:دينار|دولار)(?:ين|ان)${NO_LETTER}` +
+    `|[0-9${MASK}]${LINE_GAP}${MONEY_WORD}${NO_LETTER}|(?<!\\p{L})${MONEY_WORD}${LINE_GAP}[0-9${MASK}]` +
+    `|[0-9${MASK}] ?(?:k|m|mn|b|bn)(?![-&'’]?[\\p{L}0-9${MASK}])`,
+  'u',
+);
+const FOREIGN_AMOUNT = new RegExp(
+  `(?<!${LATIN})${CODE}${LINE_GAP}[0-9${MASK}]|[0-9${MASK}]${LINE_GAP}${CODE}(?!${LATIN})|[€£¥₺]${LINE_GAP}[0-9${MASK}]|[0-9${MASK}]${LINE_GAP}[€£¥₺]`,
+);
+const ZERO = /^[0.,٫٬]+$/;
+const canBeRead = (t: AmountToken) =>
+  ZERO.test(asciiDigits(t.number)) || (!t.alwaysAsk && CAPTURE_CURRENCIES.some((c) => (t.currency ?? c) === c && readAmount(t.number, c).options.length > 0));
+
+/**
+ * Whether the message has an amount that `findAmounts` does not find (in words, hidden, in another currency) or that no
+ * reading gets right. It may be the payment, whatever the other amounts look like. An amount of zero is not one.
+ */
+export function hasUnreadAmount(text: string): boolean {
+  const amounts = findAmounts(text);
+  if (!amounts.every(canBeRead)) return true;
+  let rest = '';
+  let at = 0;
+  for (const { start, end } of amounts) {
+    rest += `${text.slice(at, start)} ${AMOUNT_MARK} `;
+    at = end;
+  }
+  rest += text.slice(at);
+  return FOREIGN_AMOUNT.test(asciiDigits(rest)) || WRITTEN_AMOUNT.test(wordLetters(rest));
 }
 
 // ---------- Tokens ----------
