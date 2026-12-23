@@ -17,12 +17,12 @@ reviews → APK → merge to main after tests pass.
   Android file picker).
 - 4c Regular-bill detection (Schedule it / Not a bill, synced via budget_settings) + Your month review.
 - Add screen: Loan tab (Lent, Got paid back, Borrowed, Paid back; shares the widget's writes); screens and sheets clear the phone's navigation bar.
+- Sheets stay above the keyboard; tall ones scroll.
+- 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
+  about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
 ## Next, in order
-1. **4d Notification capture** (Android, sideloaded APK) — read FIB / FastPay / SuperQi / Qi Card
-   notification texts via NotificationListenerService, parse amount/merchant, create "needs
-   approval" transactions; per-app parsers with tests on sample texts; opt-in with clear privacy.
-2. **4e Quality** — keyboard avoidance on sheets with text fields, transaction templates/
+1. **4e Quality** — keyboard avoidance on full-screen forms (below), transaction templates/
    favourites, split transactions UI polish, attachments (receipt photo), Google sign-in, backup
    to file.
 
@@ -53,9 +53,33 @@ reviews → APK → merge to main after tests pass.
 - 4c: a no-payee transfer or income schedule hides spending suggestions with exactly the same name.
 - 4c needs a device check: upgrade over the installed version keeps the data; Assign it returns to one Plan.
 - Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that the keyboard doesn't cover Save in Add person, that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
+- Full-screen forms the keyboard can cover (4e): Add expense/income, loan, transfer, schedule, sign in/up, rates, onboarding
+  name and rate, category edit, and the ends of the Plan, Search and Register lists.
+- 4d: every sample text is invented. Needs real samples from FIB, FastPay and SuperQi, then per-app parsers (`APP_PARSERS`);
+  the gate's rules and the word lists (declined, scale words, fees, balances) are unverified, above all in Kurdish.
+- 4d: fees beside an amount and repayments to "I owe" accounts are entered by hand.
+- 4d: two equal moves within an hour, each reported by only one app, count as one; balances then differ until reconciled.
+- 4d: some payment shapes are dropped and only counted (card digits beside an amount, `Dec 22 IQD 5000`).
+- 4d: a real move that repeats a row already in the account offers only Same payment.
+- 4d: Play Protect did not block apk-7 on the owner's phone (2026-12-23). If it does later, build with `capture` off.
+- 4d: a widget save made while the app is loaded doesn't refresh the screen; `openDeviceDatabase` leaves its connection open
+  when a migration fails.
+- Android developer verification for sideloaded apps reaches all regions in 2027: decide how the owner keeps installing.
+- 4d needs a device check:
+  1. The access page opens; note the exact wording of "Allow restricted settings", and whether an update asks again.
+  2. The three payment apps show under Likely payment apps.
+  3. A small real payment in each app shows in Check these with the right amount and name; a second one enters by itself.
+  4. A login code does not appear, and the "looked like a code" (or "no amount") count goes up. On Android 15+, note whether
+     payments arrive hidden.
+  5. Capture works with Budget closed for a day, and after a restart of the phone.
+  6. Turn off empties the list and a later payment is not captured. Sign-out does the same.
+  7. Moving money between two of the apps creates one transfer.
+  8. The check form and Save stay above the keyboard; words can be tapped with TalkBack; Arabic is aligned right.
+  9. Speed of opening the app with messages waiting.
 
 ## APK builds (2026-12-20)
 The EAS cloud quota is used up until 2027-01-01, so APKs build on GitHub Actions instead:
 `.github/workflows/android-apk.yml` runs `eas build --local` (manual trigger; EXPO_TOKEN repo
 secret added by the user) and publishes `budget.apk` as a prerelease `apk-N`. Dispatch with
 `gh api -X POST repos/ahmadhiwa6969/budget-app/actions/workflows/android-apk.yml/dispatches -f ref=main`.
+Payment capture is included by default; add `-F 'inputs[capture]=false'` to leave it out.
