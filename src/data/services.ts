@@ -7,7 +7,7 @@ import { createCategoryServices } from './categoryServices';
 import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
 import type { Repository, UpsertInput } from './repository';
-import { createScheduleServices } from './scheduleServices';
+import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
@@ -31,6 +31,8 @@ export type AddTransactionInput = {
   approved?: boolean;
   /** The schedule that created this row (default null). */
   scheduleId?: string | null;
+  /** Default 'manual'; 'captured' marks a row that came from a payment app's message. */
+  categorySource?: 'manual' | 'captured';
 };
 
 export type SplitInput = { categoryId: string; amount: number; name?: string | null };
@@ -74,18 +76,32 @@ export type AddTransferInput = {
   approved?: boolean;
   /** The schedule that created both legs (default null). */
   scheduleId?: string | null;
+  /** On both legs; see AddTransactionInput. */
+  categorySource?: 'manual' | 'captured';
 };
 
 /**
  * Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the
  * current name; `categoryId` omitted keeps the current category while the transfer still has an "I owe" side.
  */
-export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'approved' | 'scheduleId'> & {
+export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'approved' | 'scheduleId' | 'categorySource'> & {
   force?: boolean;
+};
+
+/** Writers that join the transaction of `inTransaction`. */
+export type TransactionWriters = {
+  addTransaction(input: AddTransactionInput): Promise<Transaction>;
+  addTransfer(input: AddTransferInput): Promise<Transaction[]>;
+  replaceWithTransfer(transactionId: string, input: AddTransferInput): Promise<Transaction[]>;
+  deleteTransaction(id: string): Promise<void>;
+  /** The schedule's occurrence due on `dueDate`, entered on `date` and approved, unless it is there already. */
+  enterBill(scheduleId: string, dueDate: string, date: string): Promise<Transaction>;
 };
 
 /** Fields that would desync a transfer pair if edited on one side only. */
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
+
+export const RECONCILED = "This transaction is reconciled, so it can't be changed or deleted here. Your reconciled balance would no longer match.";
 
 const norm = (s: string) => s.trim().toLowerCase();
 
@@ -162,7 +178,11 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     const splits = input.splits && input.splits.length > 0 ? input.splits : null;
     const categoryId = splits ? null : (input.categoryId ?? null);
     if (splits) await checkSplits(tx, splits, input.amount);
-    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, categoryId) : null;
+    const categorySource = input.categorySource ?? 'manual';
+    const approved = input.approved ?? true;
+    // The category of an automatic captured row is a guess, so the payee does not learn it.
+    const learned = categorySource === 'captured' && !approved ? null : categoryId;
+    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned) : null;
     const t = await tx.upsert<Transaction>('transactions', {
       ...(input.id ? { id: input.id } : {}),
       accountId: account.id,
@@ -178,8 +198,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       transferPeerId: null,
       transferAccountId: null,
       cleared: 'uncleared',
-      approved: input.approved ?? true,
-      categorySource: 'manual',
+      approved,
+      categorySource,
       flag: null,
       scheduleId: input.scheduleId ?? null,
     });
@@ -199,10 +219,42 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         ...r,
         approved: input.approved ?? true,
         scheduleId: r.kind === 'transfer' ? (input.scheduleId ?? null) : null,
+        categorySource: input.categorySource ?? 'manual',
       }),
     );
     // Both legs (and the fee) in one write: a single statement on the web, so never one-sided.
     return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
+  }
+
+  /** deleteTransaction's body, inside the caller's transaction. */
+  async function removeTransaction(tx: Repository, id: string, force = false): Promise<void> {
+    const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
+    const peer = t.transferPeerId ? await tx.get<Transaction>('transactions', t.transferPeerId) : null;
+    if ((t.cleared === 'reconciled' || peer?.cleared === 'reconciled') && !force)
+      throw new Error(RECONCILED);
+    const ids = t.transferPeerId ? [t.id, t.transferPeerId] : [t.id];
+    for (const tid of ids) {
+      for (const s of await tx.list<Subtransaction>('subtransactions', { transactionId: tid }))
+        await tx.softDelete('subtransactions', s.id);
+      await tx.softDelete('transactions', tid);
+    }
+  }
+
+  /** replaceWithTransfer's body, inside the caller's transaction. */
+  async function rewriteAsTransfer(tx: Repository, transactionId: string, input: AddTransferInput): Promise<Transaction[]> {
+    const t = await must<Transaction>(tx, 'transactions', transactionId, 'Transaction');
+    if (t.kind !== 'normal') throw new Error('Only a plain transaction can become a transfer');
+    await removeTransaction(tx, t.id);
+    // The memo goes on both legs, as for any transfer: editing one takes it from the leg the money left.
+    const rows = await writeTransfer(tx, { ...input, name: input.name ?? t.name });
+    // For its account this leg is the same payment, so its cleared balance stays.
+    return Promise.all(
+      rows.map((r) =>
+        r.kind === 'transfer' && r.accountId === t.accountId
+          ? tx.upsert<Transaction>('transactions', { ...editable(r), cleared: t.cleared, flag: t.flag })
+          : r,
+      ),
+    );
   }
 
   const categoryServices = createCategoryServices(repo, rateFor);
@@ -249,7 +301,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       if (changes.rateMilli !== undefined) assertRate(changes.rateMilli);
       return repo.transaction(async (tx) => {
         const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
-        if (t.cleared === 'reconciled' && !force) throw new Error('Transaction is reconciled; pass force: true to edit');
+        if (t.cleared === 'reconciled' && !force) throw new Error(RECONCILED);
         if (t.kind === 'transfer') {
           const locked = TRANSFER_LOCKED.filter((k) => changes[k] !== undefined);
           if (locked.length) throw new Error(`Cannot change ${locked.join(', ')} of a transfer row; edit the transfer with updateTransfer`);
@@ -299,7 +351,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.transaction(async (tx) => {
         const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
         if (t.kind !== 'split' && t.kind !== 'normal') throw new Error(`Cannot split a ${t.kind} transaction`);
-        if (t.cleared === 'reconciled' && !input.force) throw new Error('Transaction is reconciled; pass force: true to edit');
+        if (t.cleared === 'reconciled' && !input.force) throw new Error(RECONCILED);
         const account = await must<Account>(tx, 'accounts', t.accountId, 'Account');
         await checkSplits(tx, input.splits, input.amount);
         const rateMilli = account.currency === 'IQD' ? 1000 : (input.rateMilli ?? t.rateMilli);
@@ -334,18 +386,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
      * `force: true`. A transfer's fee row is an independent expense and is not deleted with it.
      */
     async deleteTransaction(id: string, opts?: { force?: boolean }): Promise<void> {
-      await repo.transaction(async (tx) => {
-        const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
-        const peer = t.transferPeerId ? await tx.get<Transaction>('transactions', t.transferPeerId) : null;
-        if ((t.cleared === 'reconciled' || peer?.cleared === 'reconciled') && !opts?.force)
-          throw new Error('Transaction is reconciled; pass force: true to delete');
-        const ids = t.transferPeerId ? [t.id, t.transferPeerId] : [t.id];
-        for (const tid of ids) {
-          for (const s of await tx.list<Subtransaction>('subtransactions', { transactionId: tid }))
-            await tx.softDelete('subtransactions', s.id);
-          await tx.softDelete('transactions', tid);
-        }
-      });
+      await repo.transaction((tx) => removeTransaction(tx, id, opts?.force));
     },
 
     addTransfer(input: AddTransferInput): Promise<Transaction[]> {
@@ -353,8 +394,29 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     },
 
     /**
+     * Deletes a plain, unreconciled row and writes the transfer that it was a part of, as one change. The leg in the
+     * row's account keeps its cleared state and flag; the memo is kept too.
+     */
+    replaceWithTransfer(transactionId: string, input: AddTransferInput): Promise<Transaction[]> {
+      return repo.transaction((tx) => rewriteAsTransfer(tx, transactionId, input));
+    },
+
+    /** Several writes that stand or fall together. `fn` may use only `tx` and `write`: anything else waits for ever. */
+    inTransaction<R>(fn: (tx: Repository, write: TransactionWriters) => Promise<R>): Promise<R> {
+      return repo.transaction((tx) =>
+        fn(tx, {
+          addTransaction: (input) => writeTransaction(tx, input),
+          addTransfer: (input) => writeTransfer(tx, input),
+          replaceWithTransfer: (id, input) => rewriteAsTransfer(tx, id, input),
+          deleteTransaction: (id) => removeTransaction(tx, id),
+          enterBill: (id, dueDate, date) => enterBill(tx, { writeTransaction, writeTransfer, resolvePayee }, id, dueDate, date),
+        }),
+      );
+    },
+
+    /**
      * Rebuilds both sides of a transfer (called with either side's id), keeping both ids and each
-     * side's cleared/approved/flag/payee. The fee row is an independent expense and is not touched.
+     * side's cleared/approved/flag/payee and where it came from. The fee row is an independent expense and is not touched.
      */
     async updateTransfer(transactionId: string, input: UpdateTransferInput): Promise<Transaction[]> {
       if (input.fromAccountId === input.toAccountId) throw new Error('Cannot transfer to the same account');
@@ -363,7 +425,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         if (t.kind !== 'transfer' || !t.transferPeerId) throw new Error('Transaction is not a transfer');
         const peer = await must<Transaction>(tx, 'transactions', t.transferPeerId, 'Transfer peer');
         if ((t.cleared === 'reconciled' || peer.cleared === 'reconciled') && !input.force)
-          throw new Error('Transfer is reconciled; pass force: true to edit');
+          throw new Error(RECONCILED);
         const [oldFrom, oldTo] = t.amount < 0 ? [t, peer] : [peer, t];
         const from = await must<Account>(tx, 'accounts', input.fromAccountId, 'Account');
         const to = await must<Account>(tx, 'accounts', input.toAccountId, 'Account');
@@ -379,7 +441,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           feeCategoryId: '',
           rateMilliFrom: rateFor(from.currency),
         });
-        const keep = (old: Transaction) => ({ id: old.id, cleared: old.cleared, approved: old.approved, flag: old.flag, payeeId: old.payeeId, scheduleId: old.scheduleId });
+        const keep = (old: Transaction) => ({ id: old.id, cleared: old.cleared, approved: old.approved, flag: old.flag, payeeId: old.payeeId, scheduleId: old.scheduleId, categorySource: old.categorySource });
         return tx.upsertMany<Transaction>('transactions', [
           { ...editable(bf), ...keep(oldFrom), transferPeerId: oldTo.id },
           { ...editable(bt), ...keep(oldTo), transferPeerId: oldFrom.id },

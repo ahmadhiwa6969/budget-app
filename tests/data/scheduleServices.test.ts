@@ -586,3 +586,29 @@ describe('schedule errors shown to the user', () => {
     expect((err as Error).message).toBe('Schedule not found');
   });
 });
+
+describe('enterBill (the occurrence that a captured message is)', () => {
+  const enter = (svc: ReturnType<typeof createServices>, id: string, due: string, date: string) =>
+    svc.inTransaction((_tx, write) => write.enterBill(id, due, date));
+
+  test('enters that occurrence on the payment date, approved; repeated, it only returns it', async () => {
+    const { repo, svc, base } = await seeded();
+    const s = await svc.createSchedule({ ...base, startDate: '2027-01-14' }, TODAY);
+    const first = await enter(svc, s.id, '2027-01-14', '2027-01-12');
+    expect(first).toMatchObject({ id: occurrenceId(s.id, '2027-01-14'), date: '2027-01-12', approved: true, scheduleId: s.id, amount: -400_000 });
+    expect(await enter(svc, s.id, '2027-01-14', '2027-01-13')).toEqual(first);
+    expect(await sched(repo, s.id)).toMatchObject({ enteredCount: 1, nextDate: '2027-02-14' });
+    expect(await scheduled(repo, s.id)).toHaveLength(1);
+  });
+
+  test('refuses another occurrence than the next, and one that was entered and deleted', async () => {
+    const { repo, svc, base } = await seeded();
+    const s = await svc.createSchedule({ ...base, startDate: '2027-01-14' }, TODAY);
+    await expect(enter(svc, s.id, '2027-02-14', TODAY)).rejects.toThrow('The next date of this bill has changed.');
+    const row = await enter(svc, s.id, '2027-01-14', TODAY);
+    await svc.deleteTransaction(row.id);
+    await expect(enter(svc, s.id, '2027-01-14', TODAY)).rejects.toThrow('This bill was already entered, and then deleted.');
+    expect(await scheduled(repo, s.id)).toHaveLength(0);
+    expect(await sched(repo, s.id)).toMatchObject({ nextDate: '2027-02-14' });
+  });
+});

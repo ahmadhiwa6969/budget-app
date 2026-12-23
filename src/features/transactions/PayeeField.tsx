@@ -58,6 +58,8 @@ const styles = StyleSheet.create({
   label: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },
   input: {
     flex: 1,
+    // A field on the web is otherwise never narrower than some 20 letters, which large text pushes off the screen.
+    minWidth: 0,
     minHeight: 44,
     textAlign: 'right',
     fontFamily: theme.font.semibold,

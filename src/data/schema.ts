@@ -1,5 +1,6 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+import type { CaptureAction, CaptureCurrency, CheckReason, ItemStatus, Reading } from '../domain/capture/types';
 import type { ScheduleRule, Target } from '../domain/types';
 
 const base = {
@@ -166,6 +167,51 @@ export const outbox = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.tableName, t.rowId] })],
 );
+
+// Payment capture. Local only, and private: these must NEVER join `tables`, `TableName`, SYNC_ORDER or EXPORT_TABLES,
+// because `capture_items` holds the text of the owner's messages. Read and written only through captureStore.ts.
+export const captureApps = sqliteTable('capture_apps', {
+  pkg: text('pkg').primaryKey(),
+  label: text('label').notNull(),
+  iqdAccountId: text('iqd_account_id'),
+  usdAccountId: text('usd_account_id'),
+});
+
+export const captureItems = sqliteTable('capture_items', {
+  id: text('id').primaryKey(),
+  pkg: text('pkg').notNull(),
+  /** Epoch milliseconds. */
+  postedAt: integer('posted_at').notNull(),
+  text: text('text'),
+  status: text('status').$type<ItemStatus>().notNull(),
+  reason: text('reason').$type<CheckReason>(),
+  detail: text('detail'),
+  signedAmount: integer('signed_amount'),
+  currency: text('currency').$type<CaptureCurrency>(),
+  transactionId: text('transaction_id'),
+  keepBoth: integer('keep_both', { mode: 'boolean' }).notNull().default(false),
+});
+
+export const captureRules = sqliteTable(
+  'capture_rules',
+  {
+    id: text('id').primaryKey(),
+    pkg: text('pkg').notNull(),
+    shape: text('shape').notNull(),
+    action: text('action').$type<CaptureAction>().notNull(),
+    amountIndex: integer('amount_index').notNull(),
+    currency: text('currency').$type<CaptureCurrency>().notNull(),
+    reading: text('reading').$type<Reading>().notNull(),
+    payeeId: text('payee_id'),
+    otherAccountId: text('other_account_id'),
+  },
+  (t) => [uniqueIndex('capture_rules_pkg_shape_uq').on(t.pkg, t.shape)],
+);
+
+export const captureNames = sqliteTable('capture_names', {
+  key: text('key').primaryKey(),
+  payeeId: text('payee_id').notNull(),
+});
 
 export const tables = {
   budgets,

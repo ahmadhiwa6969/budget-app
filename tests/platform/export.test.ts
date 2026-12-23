@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { captureStore } from '../../src/data/captureStore';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
 import { createServices } from '../../src/data/services';
 import type { Account, Category, CategoryGroup, Payee, Subtransaction, Transaction } from '../../src/domain/types';
@@ -16,7 +17,7 @@ async function setup() {
   const svc = createServices(repo, (c) => RATES[c]);
   await svc.seedBudget('Home', ['Groceries', 'Fuel']);
   const cat = async (n: string) => (await repo.list<Category>('categories')).find((c) => c.name === n)!.id;
-  return { repo, svc, cat };
+  return { db, repo, svc, cat };
 }
 
 describe('csv helpers', () => {
@@ -61,6 +62,27 @@ describe('exportJson', () => {
     expect(EXPORT_TABLES).toContain('scheduled_transactions');
     expect(EXPORT_TABLES).toContain('budget_settings');
     expect(parsed.scheduled_transactions).toEqual([expect.objectContaining({ id: s.id, rule: { freq: 'month', every: 1 } })]);
+  });
+});
+
+describe('captured messages', () => {
+  // The message is invented.
+  test('an entered payment is exported, the message it came from is not', async () => {
+    const { db, repo, svc, cat } = await setup();
+    const a = await svc.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const tx = await svc.addTransaction({ accountId: a.id, date: '2026-12-01', amount: -7250, categoryId: await cat('Fuel') });
+    const added = await captureStore(db).addItem({
+      id: tx.id, pkg: 'test.pay', postedAt: 1, text: 'Zagros Test Shop took 7,250 IQD ••', status: 'entered', reason: null, detail: null,
+      signedAmount: -7250, currency: 'IQD', transactionId: tx.id, keepBoth: false,
+    });
+    expect(added).toBe(true);
+    const json = await exportJson(repo);
+    const csv = await exportTransactionsCsv(repo);
+    expect(JSON.parse(json).transactions).toContainEqual(expect.objectContaining({ id: tx.id, amount: -7250, name: null }));
+    for (const out of [json, csv]) {
+      expect(out).toContain('-7250');
+      expect(out).not.toMatch(/Zagros|test\.pay|capture_/);
+    }
   });
 });
 

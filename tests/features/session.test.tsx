@@ -35,6 +35,13 @@ jest.mock('../../src/platform/notifications', () => ({
   cancelAllReminders: jest.fn(async () => {}),
   onReminderTap: jest.fn(() => () => {}),
 }));
+jest.mock('../../src/platform/notificationCapture', () => ({
+  captureAvailable: true,
+  readCaptureQueue: jest.fn(async () => []),
+  ackCaptureQueue: jest.fn(async () => {}),
+  clearNativeCapture: jest.fn(async () => {}),
+  captureStatus: jest.fn(async () => ({})),
+}));
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 jest.mock('expo-local-authentication', () => ({
   SecurityLevel: { NONE: 0 },
@@ -43,7 +50,10 @@ jest.mock('expo-local-authentication', () => ({
 }));
 
 import { cancelAllReminders } from '../../src/platform/notifications';
+import { clearNativeCapture } from '../../src/platform/notificationCapture';
 import { clearAll } from '../../src/platform/widgets';
+import { captureStore } from '../../src/data/captureStore';
+import { captureGeneration } from '../../src/features/capture/clear';
 import { createSqliteRepository, getSetting, readOutbox } from '../../src/data/sqliteRepository';
 import { DataProvider, useDataReady, useRepo } from '../../src/features/data';
 import { SessionProvider, UnsyncedChangesError, useSession } from '../../src/features/session';
@@ -248,6 +258,127 @@ describe('session', () => {
     (clearAll as jest.Mock).mockClear();
     await act(() => out2.session.eraseAndContinue());
     expect(clearAll).toHaveBeenCalled();
+  });
+
+  describe('payment capture', () => {
+    const app = { pkg: 'test.pay', label: 'Test Pay', iqdAccountId: null, usdAccountId: null };
+    // An invented message.
+    const message = {
+      id: 'i1', pkg: 'test.pay', postedAt: Date.now(), text: 'Invented 5,000 IQD', status: 'check', reason: 'new_message', detail: null,
+      signedAmount: null, currency: null, transactionId: null, keepBoth: false,
+    } as const;
+    const rule = {
+      id: 'r1', pkg: 'test.pay', shape: 'invented {IQD}', action: 'spent', amountIndex: 0, currency: 'IQD', reading: 'plain', payeeId: null, otherAccountId: null,
+    } as const;
+    const captured = async (db: any) => {
+      const store = captureStore(db);
+      await store.saveApps([app]);
+      await store.addItem(message);
+      await store.saveRule(rule);
+      await store.saveName({ key: 'zagros', payeeId: 'p1' });
+    };
+    const left = async (db: any) => {
+      const store = captureStore(db);
+      return (await Promise.all([store.apps(), store.items(), store.rules(), store.names()])).map((r) => r.length);
+    };
+    const all = [1, 1, 1, 1];
+    const none = [0, 0, 0, 0];
+    const me = { id: 'u1', email: 'me@example.com' };
+    const other = { id: 'u2', email: 'new@example.com' };
+    beforeEach(() => (clearNativeCapture as jest.Mock).mockClear());
+
+    test('sign-out clears it, on the phone and in the database', async () => {
+      const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, captured);
+      const out = await mount(fakeSupabase({ user: me }), driver);
+      await screen.findByText('ready');
+      expect(await left(driver.opened[0])).toEqual(all);
+      expect(clearNativeCapture).not.toHaveBeenCalled();
+      await act(() => out.session.signOut());
+      await flushAuthEvents();
+      expect(clearNativeCapture).toHaveBeenCalled();
+      expect(await left(driver.opened[0])).toEqual(none);
+    });
+
+    test('a refused sign-out stops the work in progress, so that nothing comes in after the check, and keeps the rest', async () => {
+      const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, async (db) => {
+        await captured(db);
+        await unsyncedRow(db);
+      });
+      const out = await mount(fakeSupabase({ user: me }), driver);
+      await screen.findByText('ready');
+      const before = captureGeneration();
+      await expect(out.session.signOut()).rejects.toBeInstanceOf(UnsyncedChangesError);
+      expect(captureGeneration()).not.toBe(before);
+      expect(clearNativeCapture).not.toHaveBeenCalled();
+      expect(await left(driver.opened[0])).toEqual(all);
+    });
+
+    test('an account switch clears it', async () => {
+      const driver = testDeviceDb({ 'budget.id': 'b-old', 'auth.userId': 'u1' }, captured);
+      await mount(fakeSupabase({ user: other }), driver);
+      await screen.findByText('no-budget');
+      expect(clearNativeCapture).toHaveBeenCalled();
+      expect(await left(driver.opened[0])).toEqual(none);
+    });
+
+    test('an account conflict clears it, and so does cancelling the switch', async () => {
+      const driver = testDeviceDb(OLD_ACCOUNT, async (db) => {
+        await captured(db);
+        await unsyncedRow(db);
+      });
+      const out = await mount(fakeSupabase({ user: other }), driver);
+      await waitFor(() => expect(out.session.accountConflict).not.toBeNull());
+      await waitFor(async () => expect(await left(driver.opened[0])).toEqual(none));
+      expect(clearNativeCapture).toHaveBeenCalled();
+      await act(() => captured(driver.opened[0]));
+      (clearNativeCapture as jest.Mock).mockClear();
+      await act(() => out.session.cancelAccountSwitch());
+      await flushAuthEvents();
+      expect(clearNativeCapture).toHaveBeenCalled();
+      expect(await left(driver.opened[0])).toEqual(none);
+    });
+
+    test('opening offline with an expired login stops it and keeps everything; a sign-out that follows clears it', async () => {
+      const client = fakeSupabase({ user: null });
+      const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, captured);
+      const before = captureGeneration();
+      (clearAll as jest.Mock).mockClear();
+      const out = await mount(client, driver);
+      await waitFor(() => expect(out.session.ready).toBe(true));
+      await waitFor(() => expect(clearAll).toHaveBeenCalled()); // widgets as before
+      await flushAuthEvents();
+      expect(out.session.user).toBeNull();
+      expect(captureGeneration()).not.toBe(before);
+      expect(clearNativeCapture).not.toHaveBeenCalled();
+      expect(await left(driver.opened[0])).toEqual(all);
+
+      await act(async () => void (await client.auth.signOut()));
+      await flushAuthEvents();
+      expect(clearNativeCapture).toHaveBeenCalled();
+      expect(await left(driver.opened[0])).toEqual(none);
+    });
+
+    test('opening without a login on a phone that nobody signed in to clears it', async () => {
+      const driver = testDeviceDb({}, captured);
+      const out = await mount(fakeSupabase({ user: null }), driver);
+      await waitFor(() => expect(out.session.ready).toBe(true));
+      await waitFor(async () => expect(await left(driver.opened[0])).toEqual(none));
+      expect(clearNativeCapture).toHaveBeenCalled();
+    });
+
+    test('a phone that cannot be cleared does not hold up the sign-out', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const driver = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, captured);
+      const out = await mount(fakeSupabase({ user: me }), driver);
+      await screen.findByText('ready');
+      (clearNativeCapture as jest.Mock).mockRejectedValueOnce(new Error('no space'));
+      await act(() => out.session.signOut());
+      await flushAuthEvents();
+      expect(out.session.user).toBeNull();
+      expect(driver.destroy).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls).toEqual([['Captured payments could not all be erased from this phone.']]);
+      warn.mockRestore();
+    });
   });
 
   test('signOut refuses with UnsyncedChangesError while the outbox is non-empty', async () => {

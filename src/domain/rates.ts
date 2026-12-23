@@ -13,11 +13,14 @@ export function effectiveRate(currency: CurrencyCode, entries: RateEntry[]): num
   return latest(mine.filter((e) => e.source === 'live'))?.rateMilli ?? null;
 }
 
+/** Also how a captured payment that failed for want of a rate is recognised later. */
+export const noRateMessage = (c: CurrencyCode) => `No exchange rate for ${c}. Set one in Settings → Rates.`;
+
 /** getRate for services: the effective rate from the latest rates rows, or a clear error. */
 export function rateGetter(rates: { current: RateEntry[] }) {
   return (c: CurrencyCode): number => {
     const r = effectiveRate(c, rates.current);
-    if (r === null) throw new Error(`No exchange rate for ${c}. Set one in Settings → Rates.`);
+    if (r === null) throw new Error(noRateMessage(c));
     return r;
   };
 }

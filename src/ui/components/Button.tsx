@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 import { theme } from '../theme';
 
 export type ButtonVariant = 'primary' | 'dark' | 'chip' | 'ghost';
@@ -17,6 +17,7 @@ export function Button({
   label,
   accessibilityLabel = label,
   disabled,
+  busy = false,
 }: {
   variant?: ButtonVariant;
   onPress: () => void;
@@ -24,17 +25,20 @@ export function Button({
   /** Accessible name when the visible label needs context (default: `label`). */
   accessibilityLabel?: string;
   disabled?: boolean;
+  /** Working on the last press: shows a spinner and takes no other. */
+  busy?: boolean;
 }) {
   const v = VARIANTS[variant];
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled: !!disabled || busy, ...(busy ? { busy } : {}) }}
+      disabled={disabled || busy}
       onPress={onPress}
-      style={[styles.btn, { backgroundColor: v.bg }, disabled && styles.disabled]}
+      style={[styles.btn, { backgroundColor: v.bg }, (disabled || busy) && styles.disabled]}
     >
+      {busy ? <ActivityIndicator size="small" color={v.fg} /> : null}
       <Text style={[styles.label, { color: v.fg }]}>{label}</Text>
     </Pressable>
   );
@@ -48,7 +52,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space(5),
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: theme.space(2),
   },
-  label: { fontFamily: theme.font.semibold, fontSize: 15 },
+  label: { flexShrink: 1, fontFamily: theme.font.semibold, fontSize: 15, textAlign: 'center' },
   disabled: { opacity: 0.5 },
 });

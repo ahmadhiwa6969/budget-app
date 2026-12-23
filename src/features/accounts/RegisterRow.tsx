@@ -30,8 +30,8 @@ export function RegisterRow({
   const amount = formatMoney(tx.amount, currency);
   const detail = item.running !== null ? `balance ${formatMoney(item.running, currency)}` : item.accountName;
   const subtitle = item.label !== item.title ? item.label : null;
-  /** Entered by a schedule and not yet looked at (approved by opening and saving it, or Approve). */
-  const pending = !!tx.scheduleId && !tx.approved;
+  /** Entered by a schedule or from a payment app, and not yet looked at (approved by opening and saving it, or Approve). */
+  const pending = tx.approved ? null : tx.scheduleId ? 'Scheduled' : tx.categorySource === 'captured' ? 'Captured' : null;
   return (
     <View testID={`tx-${tx.id}`} style={styles.row}>
       <Pressable
@@ -52,7 +52,7 @@ export function RegisterRow({
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${amount}, ${detail}${pending ? ', Scheduled' : ''}`}
+        accessibilityLabel={`${item.title}, ${amount}, ${detail}${pending ? `, ${pending}` : ''}`}
         onPress={onPress}
         style={styles.body}
       >
@@ -65,8 +65,8 @@ export function RegisterRow({
               {item.title}
             </Text>
             {pending ? (
-              <Text testID="scheduled-tag" style={styles.tag}>
-                Scheduled
+              <Text testID={`${pending.toLowerCase()}-tag`} style={styles.tag}>
+                {pending}
               </Text>
             ) : null}
           </View>

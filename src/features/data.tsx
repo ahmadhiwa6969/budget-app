@@ -15,6 +15,8 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
+import { allowDeciding, drainCaptures } from './capture/drain';
+import { readsApps, reconnectCapture } from './capture/reconnect';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
@@ -42,6 +44,20 @@ type Loaded = { repo: Repository; services: Services; rateServices: RateServices
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
 /**
+ * Enters the due scheduled rows, then the captured payments, so that a message about a scheduled payment finds its row.
+ * Call it only when the ledger is up to date: once the session's first sync run has ended, or on a device without sync.
+ */
+async function enterWaiting(
+  { repo, services, db, budgetId }: { repo: Repository; services: Services; db: Db | null; budgetId: string | null },
+  isCurrent: () => boolean,
+): Promise<void> {
+  await autoEnterSafely(services);
+  if (!db || !budgetId || !isCurrent()) return;
+  allowDeciding(repo, true);
+  await drainCaptures({ repo, services, db, budgetId });
+}
+
+/**
  * First download of a budget this device found remotely. 'checking' until we know whether one is
  * needed; 'done' means the budget's data may be read (also the value everywhere sync is not used).
  */
@@ -55,6 +71,7 @@ const SyncCtx = createContext<SyncState>(IDLE_SYNC);
 
 /** ready: data hooks may be used. error: loading the budget failed; retry() loads it again. */
 export type DataStatus = { ready: boolean; error: string | null; retry(): void };
+const CheckCapturesCtx = createContext<() => void>(() => {});
 const StatusCtx = createContext<DataStatus>({ ready: false, error: null, retry: () => {} });
 
 /**
@@ -84,6 +101,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const firstSyncEnded = useRef<Repository | null>(null);
   // Synced device: waits for the engine's next sync run to end (set by the sync effect).
   const afterNextSync = useRef<{ repo: Repository; wait(fn: () => void): () => void } | null>(null);
+  // Looks for captured messages now (set by the load effect).
+  const checkCaptures = useRef<{ repo: Repository; run(): void } | null>(null);
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
@@ -103,10 +122,16 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     let seeded = false;
     let running: Promise<void> | null = null;
     let loadedServices: Services | null = null;
-    // Due scheduled rows: on load (web, unsynced device) or once the first sync run ended (synced
+    // Due scheduled rows and captured payments: on load (web, unsynced device) or once the first sync run ended (synced
     // device), and again on every return to the foreground. autoEnterSafely shares a run in flight.
     const autoEnter = () => {
-      if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo)) void autoEnterSafely(loadedServices);
+      if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo))
+        void enterWaiting({ repo, services: loadedServices, db, budgetId }, () => alive);
+    };
+    // A captured payment that failed for want of an exchange rate is decided again once there is one. Until
+    // enterWaiting has allowed deciding, this only stores messages.
+    const retryCaptured = () => {
+      if (alive && loadedServices && db && budgetId) void drainCaptures({ repo, services: loadedServices, db, budgetId });
     };
     // Back in the foreground. A synced device first lets the sync run the resume starts pull what
     // other devices did meanwhile (bounded, in case no run starts); before the session's first run
@@ -121,6 +146,19 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         resumeWait = null;
         autoEnter();
       });
+    };
+    // While the app is open: after each sync run, and when Plan or Captured gets focus. Runs that meet share one. A
+    // resume that still waits for its sync run does this itself, with what other devices did.
+    checkCaptures.current = {
+      repo,
+      run: () => {
+        if (resumeWait) return;
+        void readsApps(db).then((isOn) => {
+          if (!isOn || resumeWait) return;
+          if (syncOn && firstSyncEnded.current !== repo) retryCaptured();
+          else autoEnter();
+        });
+      },
     };
     const refreshRates = async () => {
       if (!seeded) {
@@ -142,12 +180,13 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     };
 
     const unsub = repo.onChange((t) => {
-      if (t === 'rates') reloadRates().catch((e) => console.warn('Could not reload rates:', e));
+      if (t === 'rates') reloadRates().then(retryCaptured).catch((e) => console.warn('Could not reload rates:', e));
       if (t === 'categories' && !seeded) refresh();
     });
     const appState = AppState.addEventListener('change', (s) => {
       if (s !== 'active') return;
       refresh();
+      void reconnectCapture(db);
       autoEnterOnResume();
       repo.refresh?.(); // web: pick up what other devices wrote while the tab was hidden
     });
@@ -173,6 +212,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         loadedServices = services;
         autoEnterServices.current = { repo, services };
         autoEnter();
+        void reconnectCapture(db);
         // A budget seeded only part-way (web seeding is not atomic) gets its system categories back.
         services
           .repairSystemCategories()
@@ -194,6 +234,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       alive = false;
       resumeWait?.();
       if (autoEnterServices.current?.repo === repo) autoEnterServices.current = null;
+      if (checkCaptures.current?.repo === repo) checkCaptures.current = null;
       unsub();
       appState?.remove();
       clearInterval(hourly);
@@ -234,12 +275,19 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
           if (alive && !isNetworkError(e)) console.warn('Could not fill category looks:', e);
         }),
     );
+    // Messages that came in meanwhile, after each later run; the first one is for the callback below.
+    let isSyncing = false;
+    const offCaptures = engine.status$.subscribe((status) => {
+      const hasEnded = isSyncing && status !== 'syncing';
+      isSyncing = status === 'syncing';
+      if (hasEnded && firstSyncEnded.current === repo && checkCaptures.current?.repo === repo) checkCaptures.current.run();
+    });
     // Due scheduled rows wait for this session's first sync run to end (see autoEnter in the load effect).
     const offAutoEnter = runAfterFirstSyncRun(engine, () => {
       if (!alive) return;
       firstSyncEnded.current = repo;
       const loaded = autoEnterServices.current;
-      if (loaded?.repo === repo) void autoEnterSafely(loaded.services);
+      if (loaded?.repo === repo) void enterWaiting({ ...loaded, db, budgetId }, () => alive);
     });
     afterNextSync.current = { repo, wait: (fn) => runAfterNextSyncRun(engine, fn, RESUME_SYNC_WAIT_MS) };
     engine.start();
@@ -264,8 +312,10 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       alive = false;
       unsub();
       offLooks();
+      offCaptures();
       offAutoEnter();
       if (firstSyncEnded.current === repo) firstSyncEnded.current = null;
+      allowDeciding(repo, false);
       if (afterNextSync.current?.repo === repo) afterNextSync.current = null;
       unbind();
       engine.stop();
@@ -281,6 +331,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
 
   const tipStore = useMemo(() => (db ? settingsTipStore(db) : webTipStore), [db]);
 
+  const checkCapturesNow = useCallback(() => checkCaptures.current?.run(), []);
+
   const status = useMemo<DataStatus>(() => {
     const ready = loaded !== null && loaded.repo === repo;
     const error = !ready && loadError?.repo === repo ? loadError.message : null;
@@ -293,7 +345,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         <SyncCtx.Provider value={sync}>
           <InitialSyncCtx.Provider value={initialSync}>
             <TipStoreProvider store={tipStore}>
-              {children}
+              <CheckCapturesCtx.Provider value={checkCapturesNow}>{children}</CheckCapturesCtx.Provider>
               {status.ready && loaded && budgetId && widgetsAvailable ? (
                 <WidgetBridge
                   repo={loaded.repo}
@@ -349,6 +401,11 @@ export function useDataReady(): boolean {
 
 export function useDataStatus(): DataStatus {
   return useContext(StatusCtx);
+}
+
+/** Looks for captured messages now, for a screen that shows them. Does nothing where no app is read. */
+export function useCheckCaptures(): () => void {
+  return useContext(CheckCapturesCtx);
 }
 
 export function useRepo(): Repository {

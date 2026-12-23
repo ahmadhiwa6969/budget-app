@@ -9,6 +9,11 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      capture:
+        description: Include payment capture (a notification listener). Turn off if Play Protect blocks the APK
+        type: boolean
+        default: true
 
 permissions:
   contents: write # to publish the APK as a release
@@ -42,17 +47,40 @@ jobs:
       - name: Use the runner's preinstalled Android SDK
         run: echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3 # for the JVM tests; the APK build uses its own Gradle wrapper
       - run: npm ci
       - run: npm test -- --ci
+      - name: Test the capture filter
+        run: gradle -p modules/notification-capture/jvm-test test
       - name: Build APK
         env:
+          BUDGET_CAPTURE: ${{ inputs.capture && '1' || '0' }} # read by app.config.ts, off unless '1'
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx --yes eas-cli@latest build --platform android --profile preview --local --non-interactive --output budget.apk
+      - name: Check the notification listener is there only when asked for
+        env:
+          CAPTURE: ${{ inputs.capture }}
+        run: |
+          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)aapt2"
+          "$aapt2" dump xmltree budget.apk --file AndroidManifest.xml > manifest.txt
+          if [ "$CAPTURE" = "true" ]; then
+            if ! grep -q "app.budget.capture.CaptureListenerService" manifest.txt; then
+              echo "::error::This build was asked to include payment capture, but its manifest has no CaptureListenerService."
+              exit 1
+            fi
+          elif grep -Eq "CaptureListenerService|NotificationListenerService|BIND_NOTIFICATION_LISTENER_SERVICE" manifest.txt; then
+            echo "::error::A build without payment capture must not contain a notification listener."
+            exit 1
+          fi
       - name: Publish as a release
         env:
           GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          TITLE_NOTE: ${{ !inputs.capture && ' WITHOUT PAYMENT CAPTURE' || '' }}
+          CAPTURE_NOTE: ${{ inputs.capture && ' This build includes payment capture (a notification listener). If Play Protect blocks it, keep the version you have and do not turn Play Protect off.' || '' }}
         run: |
           gh release create "apk-${{ github.run_number }}" budget.apk \
             --prerelease --target "${{ github.sha }}" \
-            --title "APK ${{ github.run_number }} (${{ github.ref_name }})" \
-            --notes "Built from ${{ github.ref_name }} at ${{ github.sha }}. Open this page on the phone and tap budget.apk to install."
+            --title "APK ${{ github.run_number }}${TITLE_NOTE} (${REF_NAME})" \
+            --notes "Built from ${REF_NAME} at ${{ github.sha }}. Open this page on the phone and tap budget.apk to install.${CAPTURE_NOTE}"

@@ -2,13 +2,21 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import { deleteDatabaseAsync, openDatabaseSync } from 'expo-sqlite';
 import migrations from '../../drizzle/migrations';
-import type { Db } from './sqliteRepository';
+import { type Db, exclusive } from './sqliteRepository';
 
 const DB_NAME = 'budget.db';
 
 export async function openDeviceDatabase() {
-  const db = drizzle(openDatabaseSync(DB_NAME));
-  await migrate(db, migrations);
+  const client = openDatabaseSync(DB_NAME);
+  try {
+    // Overwrites what is deleted, so that the text of captured messages really leaves the file.
+    client.execSync('PRAGMA secure_delete=ON');
+  } catch {
+    console.warn('Deleted data may stay in the database file for a while.');
+  }
+  const db = drizzle(client);
+  // In turn: the widget's save task or the app may be writing through the same connection.
+  await exclusive(db, () => migrate(db, migrations));
   return db;
 }
 

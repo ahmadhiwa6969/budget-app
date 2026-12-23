@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { getSetting, setSetting } from '../../src/data/sqliteRepository';
 import type { Repository } from '../../src/data/repository';
@@ -69,7 +70,7 @@ async function mount(
   });
   ready = true;
   await r.rerender(tree());
-  return { services, repo, db: () => device.opened[0] };
+  return { services, repo, db: () => device.opened[0], rerender: () => r.rerender(tree()) };
 }
 
 const liveUsd = (repo: Repository, rateMilli = 1_310_000) =>
@@ -235,6 +236,22 @@ describe('more screen', () => {
     await mount(async () => undefined, () => <MoreScreen />);
     await fireEvent.press(await screen.findByRole('button', { name: /^Search/ }));
     expect(mockPush).toHaveBeenLastCalledWith('/search');
+  });
+
+  test('the Payment capture row shows on Android and not on the web', async () => {
+    const os = jest.replaceProperty(Platform, 'OS', 'android');
+    try {
+      const { rerender } = await mount(async () => undefined, () => <MoreScreen key={Platform.OS} />);
+      expect(await screen.findByText('Read payments from your bank apps')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: /^Payment capture/ }));
+      expect(mockPush).toHaveBeenLastCalledWith('/settings/capture');
+      os.replaceValue('web');
+      await rerender();
+      await screen.findByRole('button', { name: /^Search/ });
+      expect(screen.queryByText('Payment capture')).toBeNull();
+    } finally {
+      os.restore();
+    }
   });
 
   test('Show tips again clears every tip key and confirms', async () => {
