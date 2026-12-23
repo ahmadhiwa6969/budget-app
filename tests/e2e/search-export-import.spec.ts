@@ -30,6 +30,14 @@ test('search, filter, export and Money Lover import on web', async ({ page, base
     await page.getByRole('button', { name: 'Import 3 transactions' }).click();
   };
 
+  // 0. A backup can be saved here, but not restored.
+  await tab('More').click();
+  await page.getByRole('button', { name: /^Backup and export/ }).click();
+  await expect(page.getByRole('button', { name: 'Export budget (JSON)' })).toBeVisible();
+  await expect(page.getByText('Restore works in the Android app.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Choose a file' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back' }).click();
+
   // 1. First import.
   await importFixture();
   await expect(page.getByText('Imported 3 transactions (0 bad rows skipped, 0 already imported).')).toBeVisible();

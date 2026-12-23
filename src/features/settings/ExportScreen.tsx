@@ -11,6 +11,9 @@ import {
 import { Button } from "../../ui/components";
 import { ScreenHeader } from "../categories/ScreenHeader";
 import { useRepo } from "../data";
+import { RestoreCards } from "../restore/RestoreCards";
+import { RestoreSteps } from "../restore/RestoreSteps";
+import { useRestore } from "../restore/useRestore";
 import { useAction } from "../shared/useAction";
 import { screen } from "./styles";
 
@@ -19,6 +22,8 @@ export function ExportScreen() {
   const repo = useRepo();
   const { run, busy, error } = useAction();
   const [done, setDone] = useState<string | null>(null);
+  const restore = useRestore();
+  const isWaiting = busy || restore.isPicking;
 
   const go = (build: () => Promise<[string, string, string]>) => {
     setDone(null);
@@ -29,9 +34,10 @@ export function ExportScreen() {
     });
   };
 
+  if (restore.step.name !== "start") return <RestoreSteps restore={restore} />;
   return (
     <View style={screen.root}>
-      <ScreenHeader title="Export" onBack={() => router.back()} />
+      <ScreenHeader title="Backup and export" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={screen.body}>
         <View style={screen.card}>
           <Text style={screen.title}>Whole budget</Text>
@@ -42,7 +48,7 @@ export function ExportScreen() {
           <Button
             variant="dark"
             label="Export budget (JSON)"
-            disabled={busy}
+            disabled={isWaiting}
             onPress={() =>
               go(async () => [
                 jsonFileName(),
@@ -60,7 +66,7 @@ export function ExportScreen() {
           <Button
             variant="dark"
             label="Export all transactions as CSV"
-            disabled={busy}
+            disabled={isWaiting}
             onPress={() =>
               go(async () => [
                 csvFileName(),
@@ -72,6 +78,7 @@ export function ExportScreen() {
         </View>
         {done ? <Text style={screen.text}>{done}</Text> : null}
         {error ? <Text style={screen.error}>{error}</Text> : null}
+        <RestoreCards restore={restore} disabled={busy} />
       </ScrollView>
     </View>
   );

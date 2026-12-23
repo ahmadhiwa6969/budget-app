@@ -17,6 +17,15 @@ type SyncMeta = 'updatedAt' | 'deleted' | 'budgetId';
 /** updatedAt/deleted/budgetId are always set by the repository (any passed values are ignored). */
 export type UpsertInput<T> = Omit<T, SyncMeta | 'id'> & { id?: string };
 
+/** `butUndone` leaves out transactions that a restore undid (see UNDONE_FLAG). */
+export type ExistingOpts = { butUndone?: boolean };
+
+/**
+ * The `flag` of a deleted transaction that a restore undid: as far as an import or a schedule can tell, it was never entered.
+ * One that the owner deleted has another flag or none, and stays deleted. It is on the row, so every device and the web see it.
+ */
+export const UNDONE_FLAG = 'undone';
+
 export interface Repository {
   /** Excludes deleted rows. */
   list<T>(table: TableName, where?: Partial<T>): Promise<T[]>;
@@ -25,7 +34,7 @@ export interface Repository {
   /** The row as stored, soft-deleted ones included (scoped to the budget like list); null if absent. */
   getIncludingDeleted<T>(table: TableName, id: string): Promise<T | null>;
   /** The subset of `ids` stored in the budget, live or soft-deleted (missing ids are left out). */
-  existingIds(table: TableName, ids: string[]): Promise<Set<string>>;
+  existingIds(table: TableName, ids: string[], opts?: ExistingOpts): Promise<Set<string>>;
   /**
    * Always sets updatedAt = max(now, last stamp + 1 ms, stored row's updatedAt + 1 ms) — strictly
    * increasing per client and per row, so a device whose clock runs behind still wins with a later

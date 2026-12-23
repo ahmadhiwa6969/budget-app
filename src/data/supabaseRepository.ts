@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { uuidv7 } from 'uuidv7';
-import { ALL_TABLES, isoMs, type Repository, type TableName, type UpsertInput } from './repository';
+import { ALL_TABLES, type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
 
 // Web Repository: talks to Supabase Postgres directly over PostgREST, with the same semantics
 // as sqliteRepository (stamped updatedAt, soft deletes, budgets id = budgetId, one live
@@ -79,11 +79,13 @@ function makeRepo(
    * Rows by id (deleted rows included), `columns` selected, in chunks of ID_CHUNK ids so the
    * `.in('id', …)` filter keeps the request URL short.
    */
-  async function rowsByIds(table: TableName, columns: string, ids: string[]): Promise<Row[]> {
+  async function rowsByIds(table: TableName, columns: string, ids: string[], opts?: ExistingOpts): Promise<Row[]> {
     const out: Row[] = [];
     for (let i = 0; i < ids.length; i += ID_CHUNK) {
       const chunk = ids.slice(i, i + ID_CHUNK);
-      out.push(...((check(await client.from(table).select(columns).eq('budget_id', budgetId).in('id', chunk)) ?? []) as Row[]));
+      let q = client.from(table).select(columns).eq('budget_id', budgetId).in('id', chunk);
+      if (opts?.butUndone) q = q.or(`deleted.eq.false,flag.is.null,flag.neq.${UNDONE_FLAG}`);
+      out.push(...((check(await q) ?? []) as Row[]));
     }
     return out;
   }
@@ -162,8 +164,8 @@ function makeRepo(
       return row ? fromDb<T>(row as Row) : null;
     },
 
-    async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
-      return new Set((await rowsByIds(table, 'id', ids)).map((r) => r.id as string));
+    async existingIds(table: TableName, ids: string[], opts?: ExistingOpts): Promise<Set<string>> {
+      return new Set((await rowsByIds(table, 'id', ids, opts)).map((r) => r.id as string));
     },
 
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {

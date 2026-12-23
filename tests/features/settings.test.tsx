@@ -30,6 +30,9 @@ jest.mock('expo-router', () => {
   const R = jest.requireActual('react');
   return {
     ...jest.requireActual('expo-router'),
+    // Export is also where a restore begins. That is tested in the real shell: restore/restoreScreen.test.tsx.
+    useNavigation: () => ({}),
+    useRoute: () => ({ key: 'settings/export' }),
     useRouter: () => ({ push: mockPush, back: mockBack, navigate: jest.fn(), replace: jest.fn() }),
     useFocusEffect: (cb: () => void) => R.useEffect(() => cb(), [cb]),
   };
@@ -222,7 +225,7 @@ describe('more screen', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/settings/rates');
     await fireEvent.press(screen.getByRole('button', { name: /^Security/ }));
     expect(mockPush).toHaveBeenLastCalledWith('/settings/security');
-    await fireEvent.press(screen.getByRole('button', { name: /^Export/ }));
+    await fireEvent.press(screen.getByRole('button', { name: /^Backup and export/ }));
     expect(mockPush).toHaveBeenLastCalledWith('/settings/export');
   });
 

@@ -21,14 +21,38 @@ reviews → APK → merge to main after tests pass.
 - 4e (part): fields and buttons on full screens stay above the keyboard (**not yet checked on a phone**).
 - 4e (part): favourites (**not yet checked on a phone**). Save as favourite on Add, chips that fill the form with one tap, and
   More → Favourites to change, order and delete them. Synced via `budget_settings`; no new table.
+- 4e (part): restore a budget from a backup file (**not yet checked on a phone**). More → Backup and export: choose a file, compare it with the
+  budget in the app, confirm. A copy of the present budget is kept on the phone first. Android only.
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
 ## Next, in order
 1. **4e Quality** — split transactions UI polish, attachments
-   (receipt photo), Google sign-in, backup to file.
+   (receipt photo), Google sign-in.
 
 ## Parked minors (from reviews)
+- 4e restore: a backup over 50 MB is refused, so a budget of about 80,000 transactions or more can export a file that it can't restore. Say so at export time.
+  The copy made first has the same limit, so such a budget can't be replaced either.
+- 4e restore: the phone's file picker copies the whole file before the app can check its size. The app can't force a copy to the disk (no fsync).
+- 4e restore: rows that another device wrote offline arrive after the restore; with a clock ahead its edits can win. Devices with an older app
+  version treat every deleted occurrence of a schedule as entered. A web tab with an open form keeps its old rows.
+- 4e restore: a row that the server refuses for good keeps a sync from ending cleanly, and so stops a restore.
+- 4e restore: damage in a file without a checksum (older versions) that still gives a valid budget isn't seen.
+- 4e restore: after restoring into another budget, importing the same Money Lover file again adds its rows twice.
+- 4e restore: a session that ends by itself with unsent changes saves a copy, and that can push out the oldest of the 3 (never one of a restore
+  that isn't uploaded yet).
+- Sync: a request that never gets an answer has no time limit, and later runs join it. Restore gives up waiting, but a new try then only waits for the
+  same run until the connection breaks or the app is closed. A limit on the sync's own requests would end that.
+- 4e restore: a file shared from the app stays in its cache until an export at least an hour later, or the sign-out.
+- 4e restore needs a device check:
+  1. Export, save the file to Downloads and to Drive, change something, and restore from each. The numbers are those of the file.
+  2. `Reading the backup…` and `Replacing your budget…` show before the screen stands still. Note the time with the real budget.
+  3. The phone's Back: on the comparison, on the question, and while it replaces (nothing happens then).
+  4. Leave Add open with something typed, restore, press Done: Plan shows, and Back leaves the app.
+  5. Restore from a copy, and share one. Sign out: the sheet names the copies, and they are gone after signing in again.
+  6. Tap Replace budget on a weak connection, then in flight mode: it comes back to the comparison with a message, within a minute or so.
+  7. With changes waiting, open the app offline after more than an hour, several times: Copies on this phone shows one new copy at most.
+  8. The largest font size, and TalkBack on the comparison. A second device or the web shows the restored budget after a sync.
 - Payoff sheet: system keyboard can cover the keypad while the interest field is focused.
 - Reports: ~13 passes over data per change; fine at a few thousand rows — memoize if slow.
 - Uncategorised spending is excluded from Reports/Forecast.

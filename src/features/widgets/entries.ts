@@ -101,11 +101,11 @@ async function write({ repo, services, getRate }: EntryDeps, e: WidgetEntry): Pr
   }
 }
 
-/** Applies one widget entry. Idempotent by clientId: a transaction that already exists is not written again. */
+/** Applies one widget entry. Idempotent by clientId: a transaction that exists, or that was deleted since, is not written again. */
 export async function applyWidgetEntry(deps: EntryDeps, e: WidgetEntry): Promise<EntryResult> {
   try {
     if (e.budgetId !== deps.budgetId) reject('Different budget');
-    const existing = await deps.repo.get<Transaction>('transactions', e.clientId);
+    const existing = await deps.repo.getIncludingDeleted<Transaction>('transactions', e.clientId);
     const row = existing ?? (await write(deps, e));
     // The row is written: report ok whatever happens to the label, or a retry would save it twice.
     return { clientId: e.clientId, ok: true, label: await labelFor(deps.repo, row).catch(() => fallbackLabel(deps.repo, row)) };

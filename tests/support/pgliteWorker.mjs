@@ -23,6 +23,6 @@ parentPort.on('message', async ({ id, method, sql, params }) => {
       method === 'exec' ? await db.exec(sql) : await db.query(sql, params ?? []);
     parentPort.postMessage({ id, result: method === 'exec' ? null : { rows: result.rows } });
   } catch (e) {
-    parentPort.postMessage({ id, error: e instanceof Error ? e.message : String(e) });
+    parentPort.postMessage({ id, error: e instanceof Error ? e.message : String(e), code: e?.code });
   }
 });

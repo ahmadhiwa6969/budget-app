@@ -12,6 +12,7 @@ import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
 import { cancelAllReminders } from '../platform/notifications';
 import { clearCapture, stopCapture } from './capture/clear';
+import { DATA_LEFT, dropCopies, saveUnsentBudget } from './restore/sessionCopies';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
@@ -151,6 +152,10 @@ export function SessionProvider({
   /** A different user waiting while this device holds the previous account's unsynced changes. */
   const pending = useRef<User | null>(null);
   const retryOp = useRef<(() => Promise<void>) | null>(null);
+  /** The owner pressed Sign out. Without it, a session that ends has ended on its own. */
+  const isSigningOut = useRef(false);
+  /** A sign-out could not delete everything: its error and Retry stay until it could. */
+  const hasLeftovers = useRef(false);
   const unsubAuth = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const alive = useRef(true);
@@ -187,8 +192,13 @@ export function SessionProvider({
       return dbRef.current;
     }
 
+    /** The copies of the budget and the files that were shared, which belong to the data that goes. */
+    async function deleteCopies(): Promise<void> {
+      if (native && !(await dropCopies())) throw new Error(DATA_LEFT);
+    }
+
     /**
-     * Destroy and recreate the device DB. Signs the UI out first so nothing reads the old DB, and
+     * Destroy and recreate the device DB, and delete the copies of the budget. Signs the UI out first so nothing reads the old DB, and
      * lets an in-flight sync finish before closing it. Safe to retry after a failure.
      */
     async function wipe(): Promise<void> {
@@ -203,6 +213,7 @@ export function SessionProvider({
         dbRef.current = null; // only once the old file is really gone
       }
       await ensureDb();
+      await deleteCopies(); // last, so that one that can't be deleted doesn't keep the rest
     }
 
     async function discoverBudget(): Promise<string | null> {
@@ -237,11 +248,14 @@ export function SessionProvider({
       if (!user) {
         adopted.current = null;
         pending.current = null;
-        update({ user: null, budgetId: null });
+        // The event of a sign-out often comes after it.
+        if (hasLeftovers.current) patch({ user: null, budgetId: null });
+        else update({ user: null, budgetId: null });
         // Opened offline with an expired login: nobody signed out, and the same account may sign in again.
         const d = dbRef.current;
         const isLoginExpired = event === 'INITIAL_SESSION' && d !== null && (await getSetting(d, KEY_USER)) !== null;
         await clearSignedOut(d, { keepCapture: isLoginExpired });
+        if (native && d && !isSigningOut.current && (await getSetting(d, KEY_USER))) await saveUnsentBudget(d, await getSetting(d, KEY_BUDGET));
         return;
       }
       if (adopted.current === user.id) return;
@@ -260,12 +274,13 @@ export function SessionProvider({
             return;
           }
           await wipe();
-        }
+        } else if (!prev && !(await getSetting(d, KEY_BUDGET))) await deleteCopies(); // left behind: nobody knows whose they are
         const cur = dbRef.current!;
         await setSetting(cur, KEY_USER, user.id);
         if (user.email) await setSetting(cur, KEY_EMAIL, user.email);
       }
       pending.current = null;
+      hasLeftovers.current = false;
       adopted.current = user.id;
       await lookUpBudget(toUser(user));
     }
@@ -388,23 +403,30 @@ export function SessionProvider({
         if (!client) return; // local-only: nothing to sign out of
         const d = dbRef.current;
         if (d) await syncRef.current?.syncNow().catch(() => undefined);
-        await serial(async () => {
-          if (d) {
-            // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
-            await syncRef.current?.stop();
-            stopCapture();
-            if (!opts?.force && (await readOutbox(d, 1)).length > 0) {
-              syncRef.current?.start(); // still signed in: keep syncing
-              throw new UnsyncedChangesError();
+        try {
+          await serial(async () => {
+            if (d) {
+              // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
+              await syncRef.current?.stop();
+              stopCapture();
+              if (!opts?.force && (await readOutbox(d, 1)).length > 0) {
+                syncRef.current?.start(); // still signed in: keep syncing
+                throw new UnsyncedChangesError();
+              }
             }
-          }
-          await signOutRemote(client);
-        });
-        await guarded(async () => {
-          adopted.current = null;
-          await wipe();
-          update({ user: null, budgetId: null });
-        });
+            isSigningOut.current = true;
+            await signOutRemote(client);
+          });
+          await guarded(async () => {
+            adopted.current = null;
+            hasLeftovers.current = true;
+            await wipe();
+            hasLeftovers.current = false;
+            update({ user: null, budgetId: null });
+          });
+        } finally {
+          isSigningOut.current = false;
+        }
       },
 
       async createBudget(name) {

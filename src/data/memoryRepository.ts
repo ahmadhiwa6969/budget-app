@@ -1,6 +1,6 @@
 import { getTableColumns } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import { isoMs, type Repository, type TableName, type UpsertInput } from './repository';
+import { type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
 import { tables } from './schema';
 
 // In-memory Repository with the same semantics as sqliteRepository (the reference): stamped,
@@ -70,11 +70,12 @@ export function createMemoryRepository(budgetId: string): Repository {
         return r && (table === 'budgets' || r.budgetId === budgetId) ? (copy(r) as T) : null;
       },
 
-      async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
+      async existingIds(table: TableName, ids: string[], opts?: ExistingOpts): Promise<Set<string>> {
         const t = rows(table);
         const stored = (id: string) => {
           const r = t.get(id);
-          return r !== undefined && (table === 'budgets' || r.budgetId === budgetId);
+          if (r === undefined || (opts?.butUndone && r.deleted && r.flag === UNDONE_FLAG)) return false;
+          return table === 'budgets' || r.budgetId === budgetId;
         };
         return new Set(ids.filter(stored));
       },

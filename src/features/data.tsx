@@ -18,6 +18,8 @@ import { widgetsAvailable } from '../platform/widgets';
 import { allowDeciding, drainCaptures } from './capture/drain';
 import { readsApps, reconnectCapture } from './capture/reconnect';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
+import type { RestoreDeps } from './restore/restore';
+import { documentsFolder } from '../platform/restoreCopies';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
@@ -40,6 +42,8 @@ const RATE_REFRESH_MS = 3_600_000;
 const WEB_REFETCH_MS = 60_000;
 /** Synced device, back in the foreground: auto-enter runs anyway if no sync run starts within this. */
 const RESUME_SYNC_WAIT_MS = 10_000;
+/** A restore waits this long for new rates, which it can do without: requests have no time limit of their own on Android. */
+const SETTLE_RATES_MS = 8_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
@@ -72,6 +76,7 @@ const SyncCtx = createContext<SyncState>(IDLE_SYNC);
 /** ready: data hooks may be used. error: loading the budget failed; retry() loads it again. */
 export type DataStatus = { ready: boolean; error: string | null; retry(): void };
 const CheckCapturesCtx = createContext<() => void>(() => {});
+const SettleCtx = createContext<() => Promise<void>>(async () => {});
 const StatusCtx = createContext<DataStatus>({ ready: false, error: null, retry: () => {} });
 
 /**
@@ -103,6 +108,8 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const afterNextSync = useRef<{ repo: Repository; wait(fn: () => void): () => void } | null>(null);
   // Looks for captured messages now (set by the load effect).
   const checkCaptures = useRef<{ repo: Repository; run(): void } | null>(null);
+  // Runs the app's own writers and waits for them (set by the load effect).
+  const settleWriters = useRef<{ repo: Repository; run(): Promise<void> } | null>(null);
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
@@ -179,6 +186,20 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         });
     };
 
+    // Before a restore reads the budget, and after it: all that this app writes by itself, done and waited for. Rates come
+    // first, since a payment may wait for one.
+    settleWriters.current = {
+      repo,
+      async run() {
+        refresh();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([running, new Promise<void>((done) => (timer = setTimeout(done, SETTLE_RATES_MS)))]);
+        clearTimeout(timer);
+        if (!alive || !loadedServices || (syncOn && firstSyncEnded.current !== repo)) return;
+        await enterWaiting({ repo, services: loadedServices, db, budgetId }, () => alive).catch(() => undefined);
+      },
+    };
+
     const unsub = repo.onChange((t) => {
       if (t === 'rates') reloadRates().then(retryCaptured).catch((e) => console.warn('Could not reload rates:', e));
       if (t === 'categories' && !seeded) refresh();
@@ -235,6 +256,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       resumeWait?.();
       if (autoEnterServices.current?.repo === repo) autoEnterServices.current = null;
       if (checkCaptures.current?.repo === repo) checkCaptures.current = null;
+      if (settleWriters.current?.repo === repo) settleWriters.current = null;
       unsub();
       appState?.remove();
       clearInterval(hourly);
@@ -332,6 +354,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const tipStore = useMemo(() => (db ? settingsTipStore(db) : webTipStore), [db]);
 
   const checkCapturesNow = useCallback(() => checkCaptures.current?.run(), []);
+  const settleNow = useCallback(async () => settleWriters.current?.run(), []);
 
   const status = useMemo<DataStatus>(() => {
     const ready = loaded !== null && loaded.repo === repo;
@@ -345,7 +368,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         <SyncCtx.Provider value={sync}>
           <InitialSyncCtx.Provider value={initialSync}>
             <TipStoreProvider store={tipStore}>
-              <CheckCapturesCtx.Provider value={checkCapturesNow}>{children}</CheckCapturesCtx.Provider>
+              <CheckCapturesCtx.Provider value={checkCapturesNow}>
+                <SettleCtx.Provider value={settleNow}>{children}</SettleCtx.Provider>
+              </CheckCapturesCtx.Provider>
               {status.ready && loaded && budgetId && widgetsAvailable ? (
                 <WidgetBridge
                   repo={loaded.repo}
@@ -406,6 +431,19 @@ export function useDataStatus(): DataStatus {
 /** Looks for captured messages now, for a screen that shows them. Does nothing where no app is read. */
 export function useCheckCaptures(): () => void {
   return useContext(CheckCapturesCtx);
+}
+
+/** What `prepareRestore` needs; null where restore doesn't work, which is the web. */
+export function useRestoreDeps(): RestoreDeps | null {
+  const { budgetId } = useSession();
+  const { native, db, client } = useSessionInternals();
+  const { syncNow } = useContext(SyncCtx);
+  const settle = useContext(SettleCtx);
+  return useMemo(
+    // `enabled` is not taken from SyncCtx: it is false there until the engine runs, and a restore must not skip the sync.
+    () => (native && db && budgetId ? { db, budgetId, sync: { enabled: !!client, syncNow }, settle, folder: documentsFolder } : null),
+    [native, db, client, budgetId, syncNow, settle],
+  );
 }
 
 export function useRepo(): Repository {

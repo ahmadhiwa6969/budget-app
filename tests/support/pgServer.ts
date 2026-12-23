@@ -1,0 +1,164 @@
+import Database from 'better-sqlite3';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { readdirSync, readFileSync } from 'fs';
+import { ALL_TABLES, type TableName } from '../../src/data/repository';
+import { createServices } from '../../src/data/services';
+import { createSqliteRepository, type Db, setSetting } from '../../src/data/sqliteRepository';
+import { fromDb } from '../../src/data/supabaseRepository';
+import { createSyncEngine, supabaseRemote } from '../../src/data/sync/syncEngine';
+import { rateGetter } from '../../src/domain/rates';
+import type { RateEntry } from '../../src/domain/types';
+import { startPglite } from './pglite';
+
+export const USER = '01900000-0000-7000-8000-00000000000a';
+type Row = Record<string, any>;
+
+/**
+ * Postgres with the real migrations, behind the part of the Supabase client that sync uses. Every request runs as the
+ * signed-in user, so the row-level security counts as well.
+ */
+export async function pgServer() {
+  const pg = startPglite();
+  await pg.exec(`create schema auth; create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+    create role authenticated; create role anon; grant usage on schema auth, public to authenticated, anon;`);
+  for (const f of readdirSync('supabase/migrations').sort()) await pg.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
+  await pg.query('insert into auth.users (id) values ($1)', [USER]);
+  await pg.save();
+
+  const net = {
+    /** Requests that write rows, from the last `net.reset()`. */
+    pushes: [] as { table: string; rows: Row[] }[],
+    /** What the server said to the pushes that it refused. */
+    refused: [] as string[],
+    /** The connection is lost when this many more pushes went through. */
+    pushesLeft: Infinity,
+    /** The same for requests that read. */
+    pullsLeft: Infinity,
+    pulls: [] as string[],
+    /** A push that this returns a message for is refused, as by a server in trouble. */
+    refuse: (_table: string, _rows: Row[]): string | null => null,
+    /** Called before each push. */
+    onPush: async () => {},
+    reset() {
+      net.pushes = [];
+      net.refused = [];
+      net.pushesLeft = Infinity;
+      net.pullsLeft = Infinity;
+      net.pulls = [];
+      net.refuse = () => null;
+      net.onPush = async () => {};
+    },
+  };
+  const OFFLINE = { data: null, error: { message: 'TypeError: Network request failed' }, status: 0 };
+  const run = async (sql: string, params: unknown[] = []) => {
+    try {
+      return { data: (await pg.query<{ j: any }>(sql, params)).rows[0]?.j ?? null, error: null };
+    } catch (e) {
+      return { data: null, error: { message: (e as Error).message, code: (e as { code?: string }).code }, status: 400 };
+    }
+  };
+
+  const client = {
+    rpc: (name: string, args: Row) => run(`select ${name}($1, $2) as j`, [args.p_id, args.p_name]),
+    from: (table: string) => ({
+      upsert: (rows: Row[]) => ({
+        select: async () => {
+          await net.onPush();
+          if (net.pushesLeft <= 0) return OFFLINE;
+          net.pushesLeft--;
+          const refusal = net.refuse(table, rows);
+          if (refusal) return { data: null, error: { message: refusal, code: '57014' }, status: 500 };
+          net.pushes.push({ table, rows });
+          const cols = Object.keys(rows[0]);
+          const res = await run(
+            `with r as (insert into ${table} (${cols}) select ${cols} from json_populate_recordset(null::${table}, $1)
+               on conflict (id) do update set ${cols.map((c) => `${c} = excluded.${c}`)} returning *) select coalesce(json_agg(r), '[]') as j from r`,
+            [JSON.stringify(rows)],
+          );
+          if (res.error) net.refused.push(`${table}: ${res.error.message}`);
+          return res;
+        },
+      }),
+      select: () => {
+        const conds: string[] = [];
+        const q: any = {
+          eq: (c: string, v: string) => (conds.push(`${c} = '${v}'`), q),
+          gt: (c: string, v: string) => (conds.push(`${c} > '${v}'`), q),
+          in: (c: string, ids: string[]) => (conds.push(`${c} in (${ids.map((i) => `'${i}'`)})`), q),
+          // Without a limit: as the web asks.
+          then: (done: (r: unknown) => void) => void run(`select coalesce(json_agg(t), '[]') as j from (select * from ${table} where ${conds.join(' and ')}) t`).then(done),
+          or: (s: string) => {
+            if (!s.startsWith('server_updated_at')) {
+              const parts = s.split(',').map((x) => x.split('.'));
+              conds.push(`(${parts.map(([c, op, v]) => (op === 'is' ? `${c} is ${v}` : `${c} ${op === 'eq' ? '=' : '<>'} '${v}'`)).join(' or ')})`);
+              return q;
+            }
+            const [, ts, id] = /^server_updated_at\.gt\."([^"]+)",.*id\.gt\.([0-9a-f-]+)\)$/.exec(s)!;
+            conds.push(`(server_updated_at, id) > ('${ts}', '${id}')`);
+            return q;
+          },
+          order: () => q,
+          limit: async (n: number) => {
+            if (net.pullsLeft <= 0) return OFFLINE;
+            net.pullsLeft--;
+            net.pulls.push(table);
+            return run(`select coalesce(json_agg(t), '[]') as j from (select * from ${table} where ${conds.join(' and ')} order by server_updated_at, id limit ${n}) t`);
+          },
+        };
+        return q;
+      },
+    }),
+  } as unknown as SupabaseClient;
+
+  return {
+    pg,
+    client,
+    net,
+    /** An empty server, with nothing but the user. */
+    async restart() {
+      await pg.restore();
+      await pg.exec('grant usage on schema auth, public to authenticated');
+      await pg.query(`select set_config('request.jwt.claim.sub', $1, false)`, [USER]);
+      await pg.exec('set role authenticated');
+      net.reset();
+    },
+    /** The rows as the server has them, deleted ones too. */
+    async rows(table: TableName): Promise<Row[]> {
+      const { data, error } = await run(`select coalesce(json_agg(t), '[]') as j from ${table} t`);
+      if (error) throw new Error(error.message);
+      return (data as Row[]).map((r) => fromDb<Row>(r));
+    },
+    close: () => pg.close(),
+  };
+}
+export type PgServer = Awaited<ReturnType<typeof pgServer>>;
+
+/** A phone: its database, services, and a sync engine to the server. */
+export async function phone(server: PgServer | null, budgetId: string, open: () => InstanceType<typeof Database> = () => new Database(':memory:')) {
+  const sqlite = open();
+  const db = drizzle(sqlite) as unknown as Db;
+  migrate(db as any, { migrationsFolder: './drizzle' });
+  await setSetting(db, 'budget.id', budgetId);
+  const repo = createSqliteRepository(db, budgetId);
+  const rates = { current: [] as RateEntry[] };
+  const services = createServices(repo, rateGetter(rates));
+  const engine = server && createSyncEngine({ db, repo, remote: supabaseRemote(server.client, budgetId), budgetId });
+  return { sqlite, db, repo, services, rates, engine, sync: async () => (engine ? engine.syncNow() : null) };
+}
+export type Phone = Awaited<ReturnType<typeof phone>>;
+
+/** The live rows by table, in the order of their ids and without the columns of sync. An assignment is known by its place. */
+export async function contentOf(list: (t: TableName) => Promise<Row[]>): Promise<Record<string, Row[]>> {
+  const out: Record<string, Row[]> = {};
+  for (const t of ALL_TABLES) {
+    const rows = (await list(t)).filter((r) => !r.deleted);
+    out[t] = rows
+      .map(({ updatedAt: _u, deleted: _d, ...r }) => (t === 'assignments' ? { ...r, id: `${r.categoryId}|${r.month}` } : r))
+      .map((r) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : 1))))
+      .sort((a: Row, b: Row) => (a.id < b.id ? -1 : 1));
+  }
+  return out;
+}

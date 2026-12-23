@@ -1,8 +1,8 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, type Column, eq, getTableColumns, getTableName, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import type { Outbox } from '../domain/types';
-import { isoMs, type Repository, type TableName, type UpsertInput } from './repository';
+import { ALL_TABLES, type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
 import { outbox, settings, tables } from './schema';
 
 // Driver-agnostic: works with better-sqlite3 (sync) and expo-sqlite (async). Every drizzle
@@ -177,13 +177,14 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
       return (rows[0] as T) ?? null;
     },
 
-    async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
+    async existingIds(table: TableName, ids: string[], opts?: ExistingOpts): Promise<Set<string>> {
       const t = tbl(table);
       const found = new Set<string>();
       // Chunked to stay well under SQLite's bound-parameter limit.
       for (let i = 0; i < ids.length; i += EXISTING_IDS_CHUNK) {
         const conds = [inArray(t.id, ids.slice(i, i + EXISTING_IDS_CHUNK))];
         if (table !== 'budgets') conds.push(eq(t.budgetId, budgetId));
+        if (opts?.butUndone) conds.push(or(eq(t.deleted, false), isNull(t.flag), ne(t.flag, UNDONE_FLAG))!);
         for (const r of await d.select({ id: t.id }).from(t).where(and(...conds))) found.add(r.id);
       }
       return found;
@@ -237,6 +238,80 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
   };
   (repo as any)._touch = (t: TableName) => touched?.add(t);
   return repo;
+}
+
+// ---- replacing the whole budget (restore) ----
+
+export type BudgetRows = Record<TableName, Record<string, any>[]>;
+
+const REPLACE_CHUNK = 500;
+/** The time that the last restore gave its rows, until all of them are uploaded. */
+const RESTORE_KEY = 'sync.restore';
+
+/**
+ * Makes the budget's live rows exactly those that `decide` returns, in one transaction, and puts every row in the outbox.
+ * `decide` gets all rows as they are inside the transaction, deleted ones too, and cancels by throwing. All rows, also the
+ * ones that stay deleted, get one new time after every time that is stored, so that they win on the server and on every
+ * device. Transactions that were live and are not in `rows` get UNDONE_FLAG, and so do the deleted ones that `undone` names. `also`
+ * runs in the same transaction, after the rows are written. Any failure leaves everything as it was.
+ */
+export async function replaceBudgetRows(
+  db: Db,
+  budgetId: string,
+  decide: (stored: BudgetRows) => { rows: BudgetRows; undone: string[] },
+  also: () => Promise<void>,
+): Promise<void> {
+  const d = db as any;
+  const s = stateOf(db);
+  const mine = (t: TableName) => (t === 'budgets' ? eq(tables[t].id, budgetId) : eq((tables[t] as any).budgetId, budgetId));
+  try {
+    await runTx(db, async (touched) => {
+      const stored = {} as BudgetRows;
+      let last = 0;
+      for (const t of ALL_TABLES) {
+        stored[t] = await d.select().from(tables[t]).where(mine(t));
+        for (const r of stored[t]) last = Math.max(last, isoMs(r.updatedAt));
+      }
+      const { rows, undone } = decide(stored);
+      const updatedAt = stamp(s, new Date(last).toISOString());
+
+      for (const t of ALL_TABLES) {
+        const table: any = tables[t];
+        // First everything is deleted, so no new row meets an old one in the index of the assignments.
+        // The flag sees the old value of `deleted`.
+        const undo = t === 'transactions' && { flag: sql`case when ${table.deleted} then ${table.flag} else ${UNDONE_FLAG} end` };
+        await d.update(table).set({ deleted: true, updatedAt, ...undo }).where(mine(t));
+        // Each statement gets its rows as one JSON value: with a parameter per value, most of the time goes into making the SQL.
+        const columns = Object.entries(getTableColumns(table)) as [string, Column][];
+        const names = columns.map(([, c]) => `"${c.name}"`);
+        const insert = sql.raw(`insert into "${getTableName(table)}" (${names}) select ${names.map((_, i) => `json_extract(value, '$[${i}]')`)} from json_each(`);
+        const update = sql.raw(`) where true on conflict (id) do update set ${names.map((n) => `${n} = excluded.${n}`)}`);
+        for (let i = 0; i < rows[t].length; i += REPLACE_CHUNK) {
+          const values = rows[t].slice(i, i + REPLACE_CHUNK).map((r) => {
+            const row: Record<string, unknown> = { ...r, updatedAt, deleted: false, ...(t !== 'budgets' && { budgetId }) };
+            return columns.map(([key, c]) => (row[key] == null ? null : c.mapToDriverValue(row[key])));
+          });
+          await d.run(sql`${insert}${JSON.stringify(values)}${update}`);
+        }
+        touched.add(t);
+      }
+      for (let i = 0; i < undone.length; i += EXISTING_IDS_CHUNK)
+        await d
+          .update(tables.transactions)
+          .set({ flag: UNDONE_FLAG })
+          .where(and(mine('transactions'), eq(tables.transactions.deleted, true), inArray(tables.transactions.id, undone.slice(i, i + EXISTING_IDS_CHUNK))));
+
+      await d.delete(outbox);
+      for (const t of ALL_TABLES)
+        await d.run(sql`insert into ${outbox} (table_name, row_id, updated_at) select ${t}, id, updated_at from ${tables[t]} where ${mine(t)}`);
+      await d.insert(settings).values({ key: RESTORE_KEY, value: updatedAt }).onConflictDoUpdate({ target: settings.key, set: { value: updatedAt } });
+      await also();
+    });
+  } catch (e) {
+    // Lists read without the lock, so a view may hold rows that were undone.
+    for (const t of ALL_TABLES) notifyEach(s.listeners, t);
+    throw e;
+  }
 }
 
 // ---- sync write path ----
@@ -342,10 +417,76 @@ export function readRows(
   return exclusive(db, async () => await (db as any).select().from(t).where(inArray(t.id, ids)));
 }
 
+const firstOfOutbox = async (db: Db, limit: number): Promise<Outbox[]> =>
+  (await (db as any).select().from(outbox).limit(limit)).map((r: any) => ({ table: r.tableName, rowId: r.rowId, updatedAt: r.updatedAt }));
+
 export function readOutbox(db: Db, limit: number): Promise<Outbox[]> {
+  return exclusive(db, () => firstOfOutbox(db, limit));
+}
+
+/** One value per restore until its upload is complete, else null. The caller holds the lock. */
+const pendingRestore = async (db: Db): Promise<string | null> =>
+  (await (db as any).select().from(settings).where(eq(settings.key, RESTORE_KEY)).limit(1))[0]?.value ?? null;
+
+/** Whether rows of a restore still wait to be uploaded. */
+export const isRestoreWaiting = (db: Db): Promise<boolean> => exclusive(db, async () => (await pendingRestore(db)) !== null);
+
+/**
+ * What waits to be uploaded: normally the first `limit` entries. After a restore it is the whole outbox, in the stages in which
+ * it must go out: rows, then deletions, then schedules. Cut off
+ * anywhere, that leaves too many rows on the server for a while but never empties it, and no other device gets a schedule before it
+ * can know what became of the payments. A deleted assignment goes with the row that takes its place, which the server refuses
+ * otherwise. An empty outbox ends the wait for the restore.
+ */
+export function readUpload(db: Db, limit: number): Promise<{ restore: string; stages: Outbox[][] } | { restore: null; batch: Outbox[] }> {
   return exclusive(db, async () => {
-    const rows = await (db as any).select().from(outbox).limit(limit);
-    return rows.map((r: any) => ({ table: r.tableName, rowId: r.rowId, updatedAt: r.updatedAt }));
+    const d = db as any;
+    const restore = await pendingRestore(db);
+    if (restore === null) return { restore, batch: await firstOfOutbox(db, limit) };
+    const replaced: Outbox[] = [];
+    const [live, deletions, schedules]: Outbox[][] = [[], [], []];
+    for (const table of ALL_TABLES) {
+      const t: any = tables[table];
+      const isAssignment = table === 'assignments';
+      const rows: { rowId: string; updatedAt: string; deleted: boolean | null; place?: string }[] = await d
+        .select({ rowId: outbox.rowId, updatedAt: outbox.updatedAt, deleted: t.deleted, ...(isAssignment && { place: sql`${t.categoryId} || '|' || ${t.month}` }) })
+        .from(outbox)
+        .leftJoin(t, eq(t.id, outbox.rowId))
+        .where(eq(outbox.tableName, table));
+      const taken = new Set(isAssignment ? rows.filter((r) => !r.deleted).map((r) => r.place) : []);
+      for (const { rowId, updatedAt, deleted, place } of rows) {
+        const stage = table === 'scheduled_transactions' ? schedules : !deleted ? live : place && taken.has(place) ? replaced : deletions;
+        stage.push({ table, rowId, updatedAt });
+      }
+    }
+    const stages = [[...replaced, ...live], deletions, schedules];
+    if (stages.some((s) => s.length)) return { restore, stages };
+    await d.delete(settings).where(eq(settings.key, RESTORE_KEY));
+    return { restore: null, batch: [] };
+  });
+}
+
+/** Rows to push, and which restore is waiting at that moment: when it is another one than before, they are not to be sent. */
+export function readRowsToPush(db: Db, table: TableName, ids: string[]): Promise<{ rows: Record<string, any>[]; restore: string | null }> {
+  const t: any = tables[table];
+  return exclusive(db, async () => ({
+    restore: await pendingRestore(db),
+    rows: await (db as any).select().from(t).where(inArray(t.id, ids)),
+  }));
+}
+
+/** Makes the rows as they are here newer than the server's versions of them, and queues them again. */
+export function outdo(db: Db, table: TableName, theirs: Record<string, any>[]): Promise<void> {
+  const d = db as any;
+  const t: any = tables[table];
+  const s = stateOf(db);
+  return runTx(db, async () => {
+    for (const { id, updatedAt: other } of theirs) {
+      const [mine] = await d.select({ updatedAt: t.updatedAt }).from(t).where(eq(t.id, id)).limit(1);
+      const updatedAt = stamp(s, isoMs(mine?.updatedAt) > isoMs(other) ? mine.updatedAt : other);
+      await d.update(t).set({ updatedAt }).where(eq(t.id, id));
+      await enqueue(d, table, id, updatedAt);
+    }
   });
 }
 

@@ -214,6 +214,10 @@ describe('syncEngine', () => {
     expect(remote.pushes.map((p) => p.rows.map((r) => r.deleted))).toEqual([[true], [false]]);
   });
 
+  test('schedules go after the transactions, so no device sees one count a payment that is not there yet', () => {
+    expect(SYNC_ORDER.indexOf('scheduled_transactions')).toBeGreaterThan(SYNC_ORDER.indexOf('transactions'));
+  });
+
   test('SYNC_ORDER ends with budget_settings', () => {
     expect(SYNC_ORDER[SYNC_ORDER.length - 1]).toBe('budget_settings');
     expect(SYNC_ORDER.slice(-2)).toEqual(['rates', 'budget_settings']);
