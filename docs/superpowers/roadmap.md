@@ -64,6 +64,11 @@ reviews → APK → merge to main after tests pass.
   4. Plan, Search and Register scroll to their last row with the keyboard open; the first tap on a row counts.
   5. A field in a sheet (Add person, category search) does not move the screen behind it, also while the sheet closes.
   6. Closing the keyboard, with back and with Done, leaves no gap.
+  7. Add and Schedule edit: type a payee and close the keyboard with back, with Done, and by opening Category. The amount is
+     in view with the keypad each time, without a visible jump.
+  8. Plan: search, then tap a category: the keyboard closes and the sheet stays put. Save on Add with the keyboard open: Plan's
+     Add button does not jump.
+  9. Add: change the phone's font size while typing a payee, then return: the keypad is there or comes back on a tap on the amount.
 - 4d: every sample text is invented. Needs real samples from FIB, FastPay and SuperQi, then per-app parsers (`APP_PARSERS`);
   the gate's rules and the word lists (declined, scale words, fees, balances) are unverified, above all in Kurdish.
 - 4d: fees beside an amount and repayments to "I owe" accounts are entered by hand.

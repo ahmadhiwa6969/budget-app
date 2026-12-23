@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
-import { Button, Keypad, useScreenKeyboard } from '../../ui/components';
+import { Button, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
 
@@ -56,13 +56,19 @@ export function AmountHeader({
   onPress?: () => void;
   active?: boolean;
 }) {
+  const { lift } = useScreenKeyboard();
+  const target = useKeypadTarget(!onPress || !!active);
+  // While typing, a tap always brings the keypad back.
+  const press = onPress ?? (lift > 0 ? closeKeyboard : undefined);
   return (
     <View>
       <Pressable
-        accessibilityRole={onPress ? 'button' : undefined}
-        accessibilityLabel={onPress ? 'Amount' : undefined}
-        disabled={!onPress}
-        onPress={onPress}
+        ref={target}
+        testID="amount-row"
+        accessibilityRole={press ? 'button' : undefined}
+        accessibilityLabel={press ? 'Amount' : undefined}
+        disabled={!press}
+        onPress={press}
         style={[styles.amountRow, active && styles.activeField]}
       >
         <Text testID="amount" style={styles.amount}>
@@ -105,10 +111,13 @@ export function FormRow({
   extra?: React.ReactNode;
   sub?: string;
   onPress?: () => void;
+  /** The keypad writes to this row. */
   active?: boolean;
 }) {
+  const target = useKeypadTarget(!!active);
   return (
     <Pressable
+      ref={target}
       accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={`${label}, ${value}`}
       disabled={!onPress}

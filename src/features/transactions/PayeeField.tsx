@@ -23,7 +23,7 @@ export function PayeeField({
   const { block, field } = useReveal();
   const matches = matchPayees(payees, transactions, value);
   return (
-    <View ref={block} style={styles.wrap}>
+    <View {...block} style={styles.wrap}>
       <View style={styles.row}>
         <Text style={styles.label}>Payee</Text>
         <TextInput

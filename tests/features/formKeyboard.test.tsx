@@ -1,6 +1,6 @@
 // The keyboard lies over the app's edge-to-edge window, so every full screen with a field gives up that much room itself.
 import React from 'react';
-import { DeviceEventEmitter, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, DeviceEventEmitter, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { fakeSupabase, testDeviceDb } from '../support/sessionFakes';
 
@@ -103,6 +103,7 @@ async function open(url: () => string) {
   const { router } = require('expo-router');
   await act(async () => router.push(url()));
 }
+// renderRouter switches to fake timers.
 /** A screen without the app around it. */
 const alone = (ui: () => React.ReactElement) => renderRouter({ index: ui }, { initialUrl: '/' });
 
@@ -254,6 +255,21 @@ describe('the number keypad of the Add screen', () => {
     expect(screen.getByRole('tab', { name: 'Income' })).toBeTruthy();
   });
 
+  test('the tabs do not come and go while the keyboard changes its height', async () => {
+    mockDims = { ...mockDims, height: 780 };
+    await addTab('/add')();
+    await screen.findByLabelText('Payee');
+    await show(300); // 408 left
+    expect(screen.getByRole('tab', { name: 'Income' })).toBeTruthy();
+    await show(340); // 368
+    expect(screen.getByRole('tab', { name: 'Income' })).toBeTruthy();
+    await hide();
+    await show(340);
+    expect(screen.queryByRole('tab', { name: 'Income' })).toBeNull();
+    await show(300);
+    expect(screen.queryByRole('tab', { name: 'Income' })).toBeNull();
+  });
+
   test('a floating keyboard covers nothing: the keypad stays', async () => {
     await addTab('/add')();
     await screen.findByLabelText('Payee');
@@ -262,30 +278,155 @@ describe('the number keypad of the Add screen', () => {
   });
 });
 
-test('the payee is scrolled to the top, so that its suggestions show; other fields are left to Android', async () => {
-  // The native methods are one shared set of mocks for all refs.
-  const scroller = React.createRef<any>();
-  const view = React.createRef<any>();
-  await alone(() => (
-    <ScrollView ref={scroller}>
-      <View ref={view} />
-    </ScrollView>
-  ));
-  const { scrollTo, getInnerViewRef } = scroller.current;
-  const { measureLayout } = view.current;
-  await screen.unmount();
-  getInnerViewRef.mockReturnValue({});
-  measureLayout.mockImplementation((_to: unknown, done: (x: number, y: number) => void) => done(0, 116));
-  scrollTo.mockClear();
+describe('the scroll position', () => {
+  // A layout for the one shared set of native mocks: the form's content, and how much of it shows.
+  const y = { amount: 0, name: 66, payee: 122, fee: 400 };
+  const TYPING = 200;
+  const RESTING = 115;
+  let offset = 0;
+  let view = RESTING;
+  let measured: jest.Mock[] = [];
+  let scrollTo: jest.Mock;
+  const form = (name: string) => screen.getByLabelText(name);
+  const scroller = () => {
+    let n: any = form('Name / note').parent;
+    while (!/ScrollView/.test(n.type)) n = n.parent;
+    return n;
+  };
+  const scrolled = async (to: number) => {
+    offset = to;
+    await fireEvent(scroller(), 'scroll', { nativeEvent: { contentOffset: { y: to } } });
+  };
+  /** As the phone does it: the scroll view reports each position it was sent to. */
+  const follow = async () => {
+    for (const [{ y: to }] of scrollTo.mock.calls.splice(0)) await scrolled(to);
+  };
+  const settle = async () => {
+    await follow();
+    await act(async () => jest.advanceTimersByTime(1000));
+    await follow();
+  };
+  const openKeyboard = async (label: string) => {
+    await fireEvent(form(label), 'focus');
+    view = TYPING;
+    await show();
+    await settle();
+  };
+  const closeIt = async () => {
+    view = RESTING;
+    await hide();
+    await settle();
+  };
+  const drag = async (to: number) => {
+    await fireEvent(scroller(), 'scrollBeginDrag');
+    await scrolled(to);
+  };
 
-  await addTab('/add')();
-  await fireEvent(await screen.findByLabelText('Name / note'), 'focus');
-  await show();
-  expect(scrollTo).not.toHaveBeenCalled();
-  await fireEvent(screen.getByLabelText('Payee'), 'focus');
-  expect(scrollTo.mock.calls).toEqual([[{ y: 116, animated: true }]]);
-  measureLayout.mockReset();
-  getInnerViewRef.mockReset();
+  beforeEach(async () => {
+    const scroll = React.createRef<any>();
+    const box = React.createRef<any>();
+    await alone(() => (
+      <ScrollView ref={scroll}>
+        <View ref={box} />
+      </ScrollView>
+    ));
+    const { getInnerViewRef, getNativeScrollRef } = scroll.current;
+    const { measureLayout } = box.current;
+    scrollTo = scroll.current.scrollTo;
+    await screen.unmount();
+    offset = 0;
+    view = RESTING;
+    getInnerViewRef.mockReturnValue({});
+    getNativeScrollRef.mockReturnValue({ measure: (done: any) => done(0, 0, 360, view) });
+    // Which block is measured shows in what it holds.
+    measureLayout.mockImplementation(function (this: any, _to: unknown, done: any) {
+      const label = this?.props?.accessibilityLabel ?? '';
+      if (/^Fee/.test(label)) done(0, y.fee, 300, 44);
+      else if (this?.props?.testID === 'amount-row') done(0, y.amount, 300, 66);
+      else done(0, y.payee, 300, 98);
+    });
+    measured = [getInnerViewRef, getNativeScrollRef, measureLayout];
+    scrollTo.mockClear();
+  });
+  afterEach(() => {
+    measured.forEach((m) => m.mockReset());
+  });
+  const openAdd = async (tab?: string) => {
+    await addTab('/add', tab)();
+    await screen.findByLabelText('Name / note');
+  };
+
+  test('the payee scrolls only as far as its suggestions need, and the amount is back when the keyboard closes', async () => {
+    await openAdd();
+    await openKeyboard('Payee');
+    expect(offset).toBe(y.payee + 98 - TYPING);
+    await closeIt();
+    expect(offset).toBe(0);
+  });
+
+  test('a payee that already fits does not scroll', async () => {
+    await openAdd();
+    await fireEvent(form('Payee'), 'focus');
+    view = 300;
+    await show();
+    await settle();
+    expect(offset).toBe(0);
+  });
+
+  test("Android's own scroll to a field is undone too", async () => {
+    await openAdd('Transfer');
+    await openKeyboard('Name / note');
+    await scrolled(60);
+    await closeIt();
+    expect(offset).toBe(0);
+  });
+
+  test('a position chosen by hand stays while it shows the amount', async () => {
+    await openAdd();
+    await openKeyboard('Payee');
+    await drag(0);
+    await closeIt();
+    expect(offset).toBe(0);
+    y.amount = 20;
+    await openKeyboard('Payee');
+    await drag(15);
+    await closeIt();
+    expect(offset).toBe(15);
+    y.amount = 0;
+  });
+
+  test('a position chosen by hand that hides the amount does not stay', async () => {
+    await openAdd();
+    await openKeyboard('Payee');
+    await drag(90);
+    await closeIt();
+    expect(offset).toBe(0);
+  });
+
+  test('a form that was scrolled down before typing still shows the amount for the keypad', async () => {
+    await openAdd();
+    await drag(100);
+    await openKeyboard('Payee');
+    await closeIt();
+    expect(offset).toBe(0);
+  });
+
+  test('the keypad on the fee: the fee is in view, not the amount', async () => {
+    await openAdd('Transfer');
+    await openKeyboard('Name / note');
+    await fireEvent.press(screen.getByRole('button', { name: /^Fee, / }));
+    await closeIt();
+    expect(offset).toBe(y.fee + 44 - RESTING);
+  });
+
+  test('Schedule edit does the same', async () => {
+    await open(() => `/schedule/${ids.schedule}`);
+    await screen.findByLabelText('Payee');
+    await openKeyboard('Payee');
+    expect(offset).toBeGreaterThan(0);
+    await closeIt();
+    expect(offset).toBe(0);
+  });
 });
 
 describe('a screen and the sheets above it', () => {
@@ -310,12 +451,7 @@ describe('a screen and the sheets above it', () => {
 
   beforeEach(async () => {
     await alone(() => <Page />);
-    jest.useFakeTimers();
   });
-  afterEach(() => {
-    jest.useRealTimers();
-  });
-
   test('a field inside a sheet does not move the screen behind it', async () => {
     await sheet(true);
     await show();
@@ -347,6 +483,72 @@ describe('a screen and the sheets above it', () => {
     await sheet(false);
     await act(async () => jest.advanceTimersByTime(2000));
     expect(lift()).toBe(KEYBOARD);
+  });
+});
+
+describe('whose keyboard it is', () => {
+  const planPadding = () => below(screen.getByRole('button', { name: 'Add transaction', includeHiddenElements: true }));
+  const go = (fn: (router: any) => void) => act(async () => fn(require('expo-router').router));
+  test('a screen under another one does not lift, nor when it comes back while the keyboard is closing', async () => {
+    await open(() => '/plan');
+    const rest = planPadding();
+    await go((r) => r.push('/add'));
+    await fireEvent(await screen.findByLabelText('Payee'), 'focus');
+    await show();
+    expect(planPadding()).toBe(rest);
+    await go((r) => r.back());
+    expect(planPadding()).toBe(rest);
+    await hide();
+    expect(planPadding()).toBe(rest);
+  });
+
+  test('a screen that opens while the keyboard stays open for its own field lifts in a moment', async () => {
+    await open(() => '/plan');
+    await show();
+    await go((r) => r.push('/search'));
+    const input = await screen.findByTestId('search-input');
+    const rest = below(input);
+    jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue({} as never);
+    await act(async () => jest.advanceTimersByTime(700));
+    expect(below(screen.getByTestId('search-input')) - rest).toBe(KEYBOARD);
+  });
+
+  test('a hide that never came: the keypad is back on return to the app, when no field is focused', async () => {
+    const active: ((s: string) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, cb: (s: string) => void) => {
+      active.push(cb);
+      return { remove: noop };
+    }) as never);
+    await addTab('/add')();
+    await screen.findByLabelText('Payee');
+    await show();
+    const focused = jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue({} as never);
+    await act(async () => active.forEach((cb) => cb('active')));
+    expect(screen.queryByTestId('keypad')).toBeNull(); // still typing
+    focused.mockReturnValue(null as never);
+    await act(async () => active.forEach((cb) => cb('active')));
+    expect(screen.getByTestId('keypad')).toBeTruthy();
+    // The next opening counts again.
+    await show();
+    expect(screen.queryByTestId('keypad')).toBeNull();
+  });
+
+  test('a hide that never came: tapping the amount brings the keypad back', async () => {
+    await addTab('/add')();
+    await screen.findByLabelText('Payee');
+    expect(screen.queryByRole('button', { name: 'Amount' })).toBeNull();
+    await show();
+    await fireEvent.press(screen.getByRole('button', { name: 'Amount' }));
+    expect(screen.getByTestId('keypad')).toBeTruthy();
+  });
+
+  test('Plan: tapping a category while searching closes the keyboard, and the sheet does not start lifted', async () => {
+    await openPlanSearch();
+    await show();
+    const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(noop);
+    await fireEvent.press(screen.getByRole('button', { name: /^Groceries, / }));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect((StyleSheet.flatten(screen.getByTestId('sheet-root').props.style) as any).paddingBottom ?? 0).toBe(0);
   });
 });
 

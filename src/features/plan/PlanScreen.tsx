@@ -10,7 +10,7 @@ import { formatMoney } from '../../domain/money';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import { totalNeeded } from '../../domain/targets';
 import type { Category, CategoryGroup } from '../../domain/types';
-import { Chip, KeyboardSpace, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
+import { Chip, closeKeyboard, KeyboardSpace, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useBudget, useBudgetWithRows, useServices } from '../data';
 import { RTA_TIP } from '../onboarding';
@@ -255,7 +255,10 @@ export function PlanScreen() {
               row={item}
               first={index === 0}
               last={index === section.data.length - 1}
-              onPress={() => setSheet({ kind: 'assign', id: item.id })}
+              onPress={() => {
+                closeKeyboard(); // the search's: the sheet would open above it and drop when it closes
+                setSheet({ kind: 'assign', id: item.id });
+              }}
             />
           )}
         />
