@@ -7,7 +7,14 @@ import type { Db } from './sqliteRepository';
 const DB_NAME = 'budget.db';
 
 export async function openDeviceDatabase() {
-  const db = drizzle(openDatabaseSync(DB_NAME));
+  const client = openDatabaseSync(DB_NAME);
+  try {
+    // Overwrites what is deleted, so that the text of captured messages really leaves the file.
+    client.execSync('PRAGMA secure_delete=ON');
+  } catch {
+    console.warn('Deleted data may stay in the database file for a while.');
+  }
+  const db = drizzle(client);
   await migrate(db, migrations);
   return db;
 }

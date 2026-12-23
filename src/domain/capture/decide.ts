@@ -10,6 +10,7 @@ import type {
   CaptureItem,
   CaptureRule,
   CheckReason,
+  DamagedRule,
   Decision,
   Guess,
   NameRange,
@@ -285,10 +286,16 @@ export function possibleDuplicates(items: CaptureItem[], transactions: Transacti
 /** Only a rule that the owner taught sets `rule`; without it the message can only be checked. */
 type Meaning = Guess & { rule: CaptureRule | null; payeeId: string | null };
 
-/** The meaning taught for this wording. Null when no rule matches, or when the matching ones do not agree. */
+/**
+ * The meaning taught for this wording. Null when no rule matches, when the matching ones do not agree, or when one that
+ * can no longer be read may have matched and disagreed.
+ */
 function taughtMeaning(item: CaptureItem, text: string, ctx: CaptureContext): Meaning | null {
   const tokens = captureTokens(text);
   if (tokens.length === 0) return null;
+  const mayMatch = ({ pkg, shape }: DamagedRule) =>
+    (pkg === null || pkg === item.pkg) && (shape === null || matchShape(shape, tokens) !== null);
+  if (ctx.damagedRules.some(mayMatch)) return null;
   const matches = ctx.rules.flatMap((rule) => {
     const match = rule.pkg === item.pkg ? matchShape(rule.shape, tokens) : null;
     if (!match) return [];

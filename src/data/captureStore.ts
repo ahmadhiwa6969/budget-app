@@ -7,11 +7,12 @@ import type {
   CaptureName,
   CaptureRule,
   CheckReason,
+  DamagedRule,
   ItemStatus,
   Reading,
 } from '../domain/capture/types';
 import { captureApps, captureItems, captureNames, captureRules } from './schema';
-import { exclusive, runTx, type Db } from './sqliteRepository';
+import { exclusive, notifyEach, runTx, type Db } from './sqliteRepository';
 
 /**
  * What payment capture keeps on this phone. Message text is private: it is never logged, synced or exported, and never
@@ -28,6 +29,8 @@ export type CaptureStore = {
   addItem(i: CaptureItem): Promise<boolean>;
   updateItem(id: string, patch: Partial<Omit<CaptureItem, 'id'>>): Promise<void>;
   rules(): Promise<CaptureRule[]>;
+  /** What is still known of the rules that `rules` leaves out. */
+  damagedRules(): Promise<DamagedRule[]>;
   /** Replaces a rule with the same app and shape. */
   saveRule(r: CaptureRule): Promise<void>;
   deleteRule(id: string): Promise<void>;
@@ -84,7 +87,7 @@ function toApp({ pkg, label, iqdAccountId, usdAccountId }: Raw<CaptureApp>): Cap
   return { pkg, label, iqdAccountId: textOrNull(iqdAccountId), usdAccountId: textOrNull(usdAccountId) };
 }
 
-/** A damaged rule is left out: the message then asks, where a repaired rule could enter a wrong payment. */
+/** A damaged rule is left out, because a repaired one could enter a wrong payment. `damagedRules` names it instead. */
 function toRule({ id, pkg, shape, action, amountIndex, currency, reading, payeeId, otherAccountId }: Raw<CaptureRule>): CaptureRule | null {
   if (!isText(id) || !isText(pkg) || !isText(shape) || !isTextOrNull(payeeId) || !isTextOrNull(otherAccountId)) return null;
   if (!isOneOf(ACTIONS, action) || !isOneOf(CURRENCIES, currency) || !isOneOf(READINGS, reading)) return null;
@@ -92,11 +95,19 @@ function toRule({ id, pkg, shape, action, amountIndex, currency, reading, payeeI
   return { id, pkg, shape, action, amountIndex, currency, reading, payeeId, otherAccountId };
 }
 
+const toDamagedRule = (raw: Raw<CaptureRule>): DamagedRule | null =>
+  toRule(raw) ? null : { pkg: textOrNull(raw.pkg), shape: textOrNull(raw.shape) };
+
 const toName = ({ key, payeeId }: Raw<CaptureName>): CaptureName | null => (isText(key) && isText(payeeId) ? { key, payeeId } : null);
 
-function toItem(raw: Raw<CaptureItem>): CaptureItem | null {
-  const { id, pkg, postedAt } = raw;
-  if (!isText(id) || !isText(pkg) || typeof postedAt !== 'number') return null;
+/** The last time that a Date can hold. */
+const MAX_TIME_MS = 8.64e15;
+
+/** An item without a readable time counts as posted now: it is shown, and its text still has an end. */
+function toItem(raw: Raw<CaptureItem>, now: number): CaptureItem | null {
+  const { id, pkg } = raw;
+  if (!isText(id) || !isText(pkg)) return null;
+  const postedAt = typeof raw.postedAt === 'number' && Math.abs(raw.postedAt) <= MAX_TIME_MS ? raw.postedAt : now;
   const text = textOrNull(raw.text);
   const transactionId = textOrNull(raw.transactionId);
   // An unknown status: with a transaction it must not be entered again, and with a text the owner can still check it.
@@ -160,7 +171,7 @@ function createStore(db: Db): CaptureStore {
   /** All of `fn` or none of it; `fn` returns whether it changed anything. */
   async function write(fn: () => Promise<boolean>): Promise<boolean> {
     const hasChanged = await guarded(runTx(db, fn));
-    if (hasChanged) for (const cb of [...listeners]) cb();
+    if (hasChanged) notifyEach(listeners);
     return hasChanged;
   }
 
@@ -179,12 +190,16 @@ function createStore(db: Db): CaptureStore {
     },
 
     items: () =>
-      read(async () => present((await d.select().from(captureItems).orderBy(captureItems.postedAt, captureItems.id)).map(toItem))),
+      read(async () => {
+        const now = Date.now();
+        const rows: Raw<CaptureItem>[] = await d.select().from(captureItems).orderBy(captureItems.postedAt, captureItems.id);
+        return present(rows.map((row) => toItem(row, now)));
+      }),
 
     item: (id) =>
       read(async () => {
         const [row] = await d.select().from(captureItems).where(eq(captureItems.id, id)).limit(1);
-        return row ? toItem(row) : null;
+        return row ? toItem(row, Date.now()) : null;
       }),
 
     addItem: (i) =>
@@ -203,6 +218,8 @@ function createStore(db: Db): CaptureStore {
     },
 
     rules: () => read(async () => present((await allOf(captureRules)).map(toRule))),
+
+    damagedRules: () => read(async () => present((await allOf(captureRules)).map(toDamagedRule))),
 
     async saveRule(r) {
       await write(async () => {
@@ -233,16 +250,23 @@ function createStore(db: Db): CaptureStore {
       await write(async () => {
         const gone: unknown[] = [];
         const erased: unknown[] = [];
+        const redated: unknown[] = [];
         for (const row of await d.select().from(captureItems)) {
-          const item = toItem(row);
-          // A row that cannot be shown may hold a text whose age nobody knows, so it is not kept.
+          const item = toItem(row, now);
+          // The clock was ahead when this was stored, or its time cannot be read: from now on it ages.
+          if (item && (item.postedAt > now || item.postedAt !== row.postedAt)) {
+            item.postedAt = now;
+            redated.push(row.id);
+          }
+          // Without its id or app a row can never be shown, so its text is not kept.
           const kept = item ? keptOf(item, now, decided) : 'nothing';
           if (kept === 'nothing') gone.push(row.id);
           else if (kept === 'row' && row.text !== null) erased.push(row.id);
         }
         for (const ids of chunksOf(gone)) await d.delete(captureItems).where(inArray(captureItems.id, ids as string[]));
         for (const ids of chunksOf(erased)) await d.update(captureItems).set({ text: null }).where(inArray(captureItems.id, ids as string[]));
-        return gone.length + erased.length > 0;
+        for (const ids of chunksOf(redated)) await d.update(captureItems).set({ postedAt: now }).where(inArray(captureItems.id, ids as string[]));
+        return gone.length + erased.length + redated.length > 0;
       });
     },
 

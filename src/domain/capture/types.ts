@@ -59,6 +59,9 @@ export type CaptureRule = {
   otherAccountId: string | null;
 };
 
+/** A stored rule that cannot be read any more: null is a part that nobody knows. */
+export type DamagedRule = { pkg: string | null; shape: string | null };
+
 /** A name as messages write it (`nameKey`), and the payee it stands for. */
 export type CaptureName = { key: string; payeeId: string };
 
@@ -95,6 +98,7 @@ export type CaptureItem = {
 export type CaptureContext = {
   apps: CaptureApp[];
   rules: CaptureRule[];
+  damagedRules: DamagedRule[];
   names: CaptureName[];
   items: CaptureItem[];
   accounts: Account[];

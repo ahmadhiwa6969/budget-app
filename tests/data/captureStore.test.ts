@@ -270,6 +270,51 @@ describe('purge', () => {
   });
 });
 
+describe('times that cannot be right', () => {
+  test('a time in the future counts as now, so the text goes after 30 days', async () => {
+    const { store } = setup();
+    await store.addItem(item({ postedAt: NOW + 100 * DAY, status: 'check' }));
+    await store.addItem(item({ id: 'i2', postedAt: NOW, status: 'check' }));
+    await store.purge(NOW, new Set());
+    expect(await store.items()).toEqual([item({ status: 'check' }), item({ id: 'i2', status: 'check' })]);
+    await store.purge(NOW + 30 * DAY, new Set());
+    expect((await store.items()).map((i) => i.text)).toEqual([SECRET, SECRET]);
+    await store.purge(NOW + 30 * DAY + 1, new Set());
+    expect(await store.items()).toEqual([]);
+  });
+
+  test.each(["'yesterday'", "x'00ff'", '9e300'])('an unreadable time (%s) counts as now: shown, and kept for 30 days', async (value) => {
+    const { client, store } = setup();
+    await store.addItem(item({ status: 'check' }));
+    client.exec(`update capture_items set posted_at = ${value}`);
+    const before = Date.now();
+    const shown = await store.item('i1');
+    expect(shown).toEqual(item({ status: 'check', postedAt: shown!.postedAt }));
+    expect(shown!.postedAt).toBeGreaterThanOrEqual(before);
+    expect(shown!.postedAt).toBeLessThanOrEqual(Date.now());
+    await store.purge(NOW, new Set());
+    expect(await store.items()).toEqual([item({ status: 'check', postedAt: NOW })]);
+    await store.purge(NOW + 30 * DAY + 1, new Set());
+    expect(await store.items()).toEqual([]);
+  });
+});
+
+describe('a listener that throws', () => {
+  test('never makes a stored write look failed, and the others still run', async () => {
+    const { store } = setup();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const seen = jest.fn();
+    store.onChange(() => {
+      throw new Error(SECRET);
+    });
+    store.onChange(seen);
+    expect(await store.addItem(item())).toBe(true);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([['A change listener failed.']]);
+    warn.mockRestore();
+  });
+});
+
 describe('clear and onChange', () => {
   test('clear empties all four tables and notifies', async () => {
     const { client, store } = setup();
@@ -332,6 +377,13 @@ describe('damaged and unknown values', () => {
     await store.saveRule(rule());
     for (const [n, [column, value]] of damage.entries()) client.exec(`update capture_rules set ${column} = ${value} where id = 'bad${n}'`);
     expect(await store.rules()).toEqual([rule()]);
+    // Their wording is still known, so that a message with it asks.
+    expect(await store.damagedRules()).toEqual(damage.map((_, n) => ({ pkg: 'test.pay', shape: `bad ${n}` })));
+    client.exec("update capture_rules set shape = x'00ff' where id = 'bad0'; update capture_rules set pkg = x'00ff' where id = 'bad1'");
+    expect((await store.damagedRules()).slice(0, 2)).toEqual([{ pkg: 'test.pay', shape: null }, { pkg: null, shape: 'bad 1' }]);
+    // Teaching the wording again replaces the damaged rule.
+    await store.saveRule(rule({ id: 'new', shape: 'bad 2' }));
+    expect((await store.damagedRules()).map((r) => r.shape)).not.toContain('bad 2');
 
     await store.saveName({ key: 'bad', payeeId: 'p' });
     await store.saveName({ key: 'zagros', payeeId: 'p1' });
@@ -359,17 +411,17 @@ describe('damaged and unknown values', () => {
       item({ ...base, id: 'status', postedAt: NOW + 3 }),
       item({ ...base, id: 'status-entered', postedAt: NOW + 4, status: 'entered', transactionId: 't1' }),
       item({ ...base, id: 'status-empty', postedAt: NOW + 5, status: 'done', text: null }),
+      item({ ...base, id: 'time', postedAt: expect.any(Number) as unknown as number }),
     ]);
-    expect(await store.item('time')).toBeNull();
   });
 
-  test('purge works past damaged rows, and does not keep a text whose age is unknown', async () => {
+  test('purge works past damaged rows', async () => {
     const { client, store } = setup();
     for (const id of ['time', 'status', 'old']) await store.addItem(item({ id, postedAt: NOW - 31 * DAY }));
     await store.addItem(item({ id: 'new', status: 'check' }));
     client.exec("update capture_items set posted_at = 'yesterday' where id = 'time'; update capture_items set status = 'odd' where id = 'status'");
     await store.purge(NOW, new Set());
-    expect(client.prepare('select id from capture_items').all()).toEqual([{ id: 'new' }]);
+    expect(client.prepare('select id from capture_items order by id').all()).toEqual([{ id: 'new' }, { id: 'time' }]);
   });
 });
 

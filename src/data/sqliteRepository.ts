@@ -40,6 +40,17 @@ export function exclusive<R>(db: Db, fn: () => Promise<R>): Promise<R> {
   return next;
 }
 
+/** Calls every listener. One that throws must not make a committed write look failed, or keep the others from hearing. */
+export function notifyEach<A extends unknown[]>(listeners: Set<(...args: A) => void>, ...args: A): void {
+  for (const cb of [...listeners]) {
+    try {
+      cb(...args);
+    } catch {
+      console.warn('A change listener failed.'); // not the error: it could carry a captured message
+    }
+  }
+}
+
 /** Exclusive BEGIN..COMMIT; `touched` tables are notified after commit. */
 export function runTx<R>(db: Db, fn: (touched: Set<TableName>) => Promise<R>): Promise<R> {
   const s = stateOf(db);
@@ -59,7 +70,7 @@ export function runTx<R>(db: Db, fn: (touched: Set<TableName>) => Promise<R>): P
       }
       throw e;
     }
-    for (const t of touched) for (const cb of [...s.listeners]) cb(t);
+    for (const t of touched) notifyEach(s.listeners, t);
     return result;
   });
 }

@@ -40,6 +40,7 @@ const mkCtx = (o: Partial<CaptureContext> = {}): CaptureContext => ({
     { pkg: 'fast', label: 'FastPay', iqdAccountId: 'fastIqd', usdAccountId: null },
   ],
   rules: [mkRule()],
+  damagedRules: [],
   names: [],
   items: [],
   accounts: [acct('fibIqd', 'card', 'IQD'), acct('fastIqd', 'wallet', 'IQD'), acct('usd', 'wallet', 'USD'), acct('loan', 'liability', 'IQD')],
@@ -86,6 +87,20 @@ describe('asks', () => {
     for (const text of [TEXT, 'Balance: 1,250,000', 'Refund of 5,000 IQD', '', null])
       expect(result({ rules: [] }, { text })).toBe('new_message');
     expect(result({ rules: [mkRule({ shape: '', action: 'ignore' })] }, { text: null })).toBe('new_message');
+  });
+
+  test('wording that a damaged rule could be about, whatever the other rules say', () => {
+    const asks = (pkg: string | null, shape: string | null) => result({ damagedRules: [{ pkg, shape }] });
+    expect(asks('fib', NAMED)).toBe('new_message');
+    expect(asks('fib', EXACT)).toBe('new_message');
+    expect(asks(null, EXACT)).toBe('new_message');
+    expect(asks('fib', null)).toBe('new_message');
+    expect(asks(null, null)).toBe('new_message');
+    expect(asks('fib', 'other wording {IQD}')).toBe('enter');
+    expect(asks('fast', EXACT)).toBe('enter');
+    expect(asks('fast', null)).toBe('enter');
+    // Nor is it ignored.
+    expect(result({ rules: [mkRule({ shape: EXACT, action: 'ignore' })], damagedRules: [{ pkg: 'fib', shape: NAMED }] })).toBe('new_message');
   });
 
   test('an unknown name, until it is taught', () => {
@@ -530,7 +545,7 @@ test('several reasons: the first in the order of CheckReason', () => {
   ];
   const transactions = [row({ id: 'other', accountId: 'fastIqd' }), row({ id: 'typed', amount: 25_000 })];
   const schedules = [sched({ amount: 25_000 })];
-  const all = { rules: [] as CaptureRule[], apps: [] as CaptureContext['apps'], items, transactions, schedules };
+  const all = { rules: [] as CaptureRule[], damagedRules: [] as CaptureContext['damagedRules'], apps: [] as CaptureContext['apps'], items, transactions, schedules };
   const { apps } = mkCtx();
 
   expect(result(all, { text: declined })).toBe('new_message');

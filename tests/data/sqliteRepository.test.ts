@@ -35,6 +35,21 @@ describe('sqliteRepository', () => {
     expect(await readOutbox(db, 10)).toEqual([]);
   });
 
+  test('a change listener that throws never makes a stored write look failed, and the others still run', async () => {
+    const { repo } = setup();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const seen = jest.fn();
+    repo.onChange(() => {
+      throw new Error('listener');
+    });
+    repo.onChange(seen);
+    const a = await repo.upsert<Account>('accounts', { ...acct });
+    expect(await repo.get('accounts', a.id)).toEqual(a);
+    expect(seen.mock.calls).toEqual([['accounts']]);
+    expect(warn.mock.calls).toEqual([['A change listener failed.']]);
+    warn.mockRestore();
+  });
+
   test('softDelete keeps the row, marked deleted', async () => {
     const { db, repo } = setup();
     const a = await repo.upsert<Account>('accounts', { ...acct });
