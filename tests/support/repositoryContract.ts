@@ -1,4 +1,4 @@
-import type { Repository } from '../../src/data/repository';
+import { type Repository, UNDONE_FLAG } from '../../src/data/repository';
 import { budgetSettingId } from '../../src/domain/budgetSettings';
 import type { Account, Assignment, Budget, BudgetSetting, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
 
@@ -230,6 +230,17 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       expect(await repo.existingIds('payees', [])).toEqual(new Set());
       // Another table with the same ids knows nothing of them.
       expect(await repo.existingIds('accounts', [a.id])).toEqual(new Set());
+    });
+
+    test('existingIds can leave out the payments that a restore took away', async () => {
+      const repo = make();
+      const row = { accountId: 'aaaaaaaa-0000-4000-8000-0000000000aa', date: '2026-12-01', time: null, amount: -1, amountIqd: -1, rateMilli: 1000, payeeId: null, categoryId: null,
+        name: null, kind: 'normal', transferPeerId: null, transferAccountId: null, cleared: 'cleared', approved: true, categorySource: 'manual', scheduleId: null } as const;
+      const ids: string[] = [];
+      for (const flag of [UNDONE_FLAG, null, 'flag', UNDONE_FLAG]) ids.push((await repo.upsert<Transaction>('transactions', { ...row, flag })).id);
+      for (const id of ids.slice(0, 3)) await repo.softDelete('transactions', id);
+      expect(await repo.existingIds('transactions', ids)).toEqual(new Set(ids));
+      expect(await repo.existingIds('transactions', ids, { butUndone: true })).toEqual(new Set(ids.slice(1))); // the last one is live
     });
 
     test('two concurrent transactions serialize', async () => {

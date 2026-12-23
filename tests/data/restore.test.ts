@@ -100,16 +100,6 @@ test('every row gets a time after every row that was there, and goes to the outb
   expect((await b.repo.upsert<Payee>('payees', { ...p, name: 'x' })).updatedAt > p.updatedAt).toBe(true);
 });
 
-test('rows go out first, then deletions, and schedules last', async () => {
-  const b = await changed();
-  await restore(b, b.backup.rows);
-  const live = new Map<string, Set<string>>();
-  for (const t of ALL_TABLES) live.set(t, new Set((await b.repo.list<Row>(t)).map((r) => r.id)));
-  const steps = (await readOutbox(b.db, 100_000)).map((e) => (e.table === 'scheduled_transactions' ? 2 : live.get(e.table)!.has(e.rowId) ? 0 : 1));
-  expect(new Set(steps)).toEqual(new Set([0, 1, 2]));
-  expect(steps).toEqual([...steps].sort());
-});
-
 test('one assignment for a category and month stays one row, whatever its id was', async () => {
   const b = await emptyBudget();
   const [rent, fuel] = [await b.cat('Rent'), await b.cat('Fuel')];
@@ -341,6 +331,24 @@ describe('schedules', () => {
     const b = await rented();
     await b.repo.upsert('scheduled_transactions', { ...(await b.repo.get<any>('scheduled_transactions', b.s.id)), enteredCount: 1, nextDate: '2027-01-01' });
     expect(await b.services.autoEnterDue('2027-02-10')).toBe(0);
+  });
+
+  test('one that was entered early and then deleted by hand comes on its day too', async () => {
+    const b = await rented();
+    await b.services.deleteTransaction(b.id('2027-03-01'));
+    await restore(b, (await settleBackup(b.backup.rows, '2027-02-10')).rows);
+    expect(await b.services.autoEnterDue('2027-03-02')).toBe(1);
+  });
+
+  test('one deleted by hand before the backup stays deleted when the start is moved back', async () => {
+    const b = await emptyBudget();
+    const cash = await b.services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const s = await b.services.createSchedule({ accountId: cash.id, amount: -5, rule: daily, startDate: '2026-12-01', remind: false }, '2026-12-05');
+    await b.services.deleteTransaction(occurrenceId(s.id, '2026-12-01'));
+    await b.services.updateSchedule(s.id, { startDate: '2027-01-15' }, '2026-12-05');
+    await restore(b, (await readBackup(await exportJson(b.repo, NOW))).rows);
+    await b.services.updateSchedule(s.id, { startDate: '2026-12-01' }, '2026-12-05');
+    expect(await b.repo.list('transactions', { scheduleId: s.id } as never)).toEqual([]);
   });
 
   test('one that cannot be entered is not counted and stays due', async () => {

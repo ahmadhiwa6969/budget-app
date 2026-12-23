@@ -1,7 +1,7 @@
 import type { BackupRows } from '../domain/backup';
 import { rateGetter } from '../domain/rates';
 import { occurrenceAt, occurrenceId } from '../domain/schedule';
-import type { Assignment, ScheduledTransaction } from '../domain/types';
+import type { Assignment } from '../domain/types';
 import { uuidv7 } from 'uuidv7';
 import { captureStore } from './captureStore';
 import { createMemoryRepository } from './memoryRepository';
@@ -92,30 +92,32 @@ function placeAssignments(next: Assignment[], live: Assignment[]): Assignment[] 
   return next.map((a) => ({ ...a, id: idAt.get(place(a)) ?? (taken.has(a.id) ? uuidv7() : a.id) }));
 }
 
+/** Enough to find what was entered early or deleted after the backup, without an end for a schedule that has none. */
+const MAX_AHEAD = 400;
+
 /**
- * Deleted payments of schedules whose date is still to come after the restore. As they are, they would keep that date from
- * being entered.
+ * Payments of schedules that are deleted already, and whose turn in the schedule of the file is still to come. Had they been
+ * deleted before the backup, that schedule would have counted them; so this happened after it, and is undone too.
  */
 function undoneOccurrences(stored: Row[], next: BackupRows): string[] {
-  const live = new Set(next.transactions.map((t) => t.id));
-  const schedules = new Map<unknown, ScheduledTransaction>(next.scheduled_transactions.map((s) => [s.id, s]));
-  const passed = new Map<unknown, Set<string>>();
-  const passedOf = (s: ScheduledTransaction) => {
-    let ids = passed.get(s.id);
-    if (!ids) {
-      passed.set(s.id, (ids = new Set()));
-      for (let i = 0; i < s.enteredCount; i++) {
-        const date = occurrenceAt(s, i);
-        if (date === null) break;
-        ids.add(occurrenceId(s.id, date)).add(occurrenceId(s.id, date, 'to'));
-      }
+  const deleted = new Map<unknown, Set<string>>();
+  for (const t of stored) {
+    if (!t.deleted || t.scheduleId === null) continue;
+    const ids = deleted.get(t.scheduleId);
+    if (ids) ids.add(t.id as string);
+    else deleted.set(t.scheduleId, new Set([t.id as string]));
+  }
+  const undone: string[] = [];
+  for (const s of next.scheduled_transactions) {
+    const left = deleted.get(s.id);
+    if (!left) continue;
+    for (let i = s.enteredCount; left.size > 0 && i < s.enteredCount + MAX_AHEAD; i++) {
+      const date = occurrenceAt(s, i);
+      if (date === null) break;
+      for (const id of [occurrenceId(s.id, date), occurrenceId(s.id, date, 'to')]) if (left.delete(id)) undone.push(id);
     }
-    return ids;
-  };
-  return stored.flatMap((t) => {
-    const s = schedules.get(t.scheduleId);
-    return s && !live.has(t.id as string) && !passedOf(s).has(t.id as string) ? [t.id as string] : [];
-  });
+  }
+  return undone;
 }
 
 const withoutTime = ({ updatedAt: _, ...row }: Row): Row => row;
@@ -136,7 +138,7 @@ export async function replaceBudget(db: Db, budgetId: string, seen: BackupRows, 
       const live = Object.fromEntries(ALL_TABLES.map((t) => [t, stored[t].filter((r) => !r.deleted)])) as unknown as BackupRows;
       if (!sameBudget(seen, live)) throw new BudgetChanged();
       rows = { ...next, assignments: placeAssignments(next.assignments, live.assignments) };
-      return { rows, detach: undoneOccurrences(stored.transactions, next) };
+      return { rows, undone: undoneOccurrences(stored.transactions, next) };
     },
     async () => {
       // `list` takes no lock, so it reads inside the open transaction.

@@ -78,7 +78,7 @@ export type PlanInput = {
   rtaId: string;
   feeCategoryId: string;
   rateFor: (c: CurrencyCode) => number;
-  /** Ids of the file's rows and adjustments that are already stored, live or soft-deleted. */
+  /** Ids of the file's rows and adjustments that are already stored, live or soft-deleted, without what a restore undid. */
   existing: Set<string>;
   /**
    * The budget's transactions. Live ones decide which accounts have other data, and whether a stored
