@@ -5,6 +5,9 @@ package app.budget.capture.core
  * [pkg] is null when Android names none.
  */
 data class DefaultSmsApp(val pkg: String?, val canReceiveSms: Boolean) {
-  /** Whether [other] may be read. With no name on a device that receives SMS, any app could be the one: read nothing. */
-  fun allows(other: String): Boolean = if (pkg != null) other != pkg else !canReceiveSms
+  /** With no name on a device that receives SMS, any app could be the one: nothing is read. */
+  val isUnknown: Boolean get() = pkg == null && canReceiveSms
+
+  /** Whether [other] may be read. */
+  fun allows(other: String): Boolean = !isUnknown && other != pkg
 }

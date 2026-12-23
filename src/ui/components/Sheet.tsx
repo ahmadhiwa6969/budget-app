@@ -30,6 +30,17 @@ const subscribeKeyboard = (onChange: () => void) => {
 // negative height (0 minus the navigation bar).
 const keyboardHeight = () => (Keyboard.isVisible() ? Math.max(Keyboard.metrics()?.height ?? 0, 0) : 0);
 
+/**
+ * How much of an edge-to-edge window the keyboard covers above the app's bottom inset. The keyboard does not resize
+ * such a window, so what must stay above it lifts itself. React Native reports the height without the navigation bar
+ * on Android but with the home indicator on iOS.
+ */
+export function useKeyboardLift(): number {
+  const { bottom } = useSafeAreaInsets();
+  const keyboard = useSyncExternalStore(subscribeKeyboard, keyboardHeight, () => 0);
+  return Math.max(Platform.OS === 'ios' ? keyboard - bottom : keyboard, 0);
+}
+
 export function Sheet({
   visible,
   onClose,
@@ -43,12 +54,9 @@ export function Sheet({
   // React Native makes a Modal's window edge-to-edge exactly when the app's own window is, so the app's
   // inset is also the part of the sheet the phone's navigation bar covers (0 when it covers nothing).
   const insets = useSafeAreaInsets();
-  // The keyboard does not resize an edge-to-edge window, so the sheet lifts itself. React Native reports the
-  // keyboard from the app's own window, which gets the same keyboard insets as the Modal's window above it.
-  // The height is without the navigation bar on Android but with the home indicator on iOS; the sheet's
-  // own padding already covers either.
-  const keyboard = useSyncExternalStore(subscribeKeyboard, keyboardHeight, () => 0);
-  const lift = Math.max(Platform.OS === 'ios' ? keyboard - insets.bottom : keyboard, 0);
+  // React Native reports the keyboard from the app's own window, which gets the same keyboard insets as the Modal's
+  // window above it. The sheet's own padding covers the bottom inset.
+  const lift = useKeyboardLift();
   const windowHeight = useWindowDimensions().height;
   // The Modal's real height once laid out: older Androids leave the system bars out of the window dimensions.
   const [rootHeight, setRootHeight] = useState<number | null>(null);

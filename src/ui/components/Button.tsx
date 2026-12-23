@@ -49,6 +49,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { fontFamily: theme.font.semibold, fontSize: 15 },
+  label: { fontFamily: theme.font.semibold, fontSize: 15, textAlign: 'center' },
   disabled: { opacity: 0.5 },
 });

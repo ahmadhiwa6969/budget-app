@@ -20,7 +20,7 @@ function loadBridge(native: object | null, os: 'android' | 'web' = 'android'): {
   return { bridge, lookups };
 }
 
-const OFF = { enabled: false, granted: false, connected: false, sdk: 0, apps: [] };
+const OFF = { enabled: false, granted: false, connected: false, sdk: 0, smsApp: null, smsAppUnknown: false, apps: [] };
 const queued: QueuedNotification = {
   seq: 7,
   pkg: 'com.example.pay',
@@ -67,9 +67,11 @@ describe('platform/notificationCapture bridge', () => {
       granted: true,
       connected: false,
       sdk: 35,
+      smsApp: 'com.example.sms',
+      smsAppUnknown: false,
       apps: [
-        { pkg: 'com.example.pay', lastAt: 1_766_400_000_500, code: 1, noAmount: 2, other: 3 },
-        { pkg: 'com.example.bank', lastAt: null, code: 0, noAmount: 0, other: 0 },
+        { pkg: 'com.example.pay', installed: true, lastAt: 1_766_400_000_500, code: 1, noAmount: 2, other: 3 },
+        { pkg: 'com.example.bank', installed: false, lastAt: null, code: 0, noAmount: 0, other: 0 },
       ],
     };
     const apps = [{ pkg: 'com.example.pay', label: 'Pay' }];
@@ -87,7 +89,7 @@ describe('platform/notificationCapture bridge', () => {
   });
 
   test('C12: a build without the listener still reports that capture was left on', async () => {
-    const native = { unsupported: 'build', enabled: true, granted: false, connected: false, sdk: 35, apps: [] };
+    const native = { unsupported: 'build', enabled: true, granted: false, connected: false, sdk: 35, smsApp: null, smsAppUnknown: false, apps: [] };
     const { bridge } = loadBridge({ getStatus: async () => JSON.stringify(native) });
     await expect(bridge.captureStatus()).resolves.toEqual(native);
   });
@@ -102,10 +104,21 @@ describe('platform/notificationCapture bridge', () => {
   });
 
   test('an unreadable status still lets the app offer Turn off', async () => {
-    for (const bad of ['', '{"a":1}', 'null', '{"enabled":"yes","granted":true,"connected":true,"sdk":35}']) {
+    const wrongType = JSON.stringify({ ...OFF, enabled: 'yes' });
+    for (const bad of ['', '{"a":1}', 'null', wrongType]) {
       const { bridge } = loadBridge({ getStatus: async () => bad });
       await expect(bridge.captureStatus()).resolves.toEqual({ unsupported: 'build', ...OFF, enabled: true });
     }
+  });
+
+  test('says when Android names no messages app, because nothing is read then', async () => {
+    const native = { unsupported: null, ...OFF, enabled: true, smsAppUnknown: true };
+    const { bridge } = loadBridge({ getStatus: async () => JSON.stringify(native) });
+    expect(await bridge.captureStatus()).toMatchObject({ enabled: true, smsApp: null, smsAppUnknown: true });
+    // A status that leaves it out must not look as if messages were read.
+    const { smsAppUnknown: _, ...without } = native;
+    const older = loadBridge({ getStatus: async () => JSON.stringify(without) }).bridge;
+    expect(await older.captureStatus()).toMatchObject({ unsupported: 'build', enabled: true });
   });
 
   test('entries with a missing or wrong-typed field are skipped', async () => {
@@ -117,12 +130,12 @@ describe('platform/notificationCapture bridge', () => {
       ...fields.map(without),
       ...fields.map((f) => ({ ...queued, [f]: typeof queued[f] === 'number' ? '7' : 7 })),
     ];
-    const app = { pkg: 'com.example.pay', lastAt: null, code: 0, noAmount: 0, other: 0 };
+    const app = { pkg: 'com.example.pay', installed: true, lastAt: null, code: 0, noAmount: 0, other: 0 };
     const { bridge } = loadBridge({
       readQueue: async () => JSON.stringify([...bad, queued]),
       listLauncherApps: async () => JSON.stringify([null, { pkg: 'a.b' }, { pkg: 1, label: 'x' }, { pkg: 'a.b', label: 'AB' }]),
       getStatus: async () =>
-        JSON.stringify({ unsupported: null, enabled: true, granted: true, connected: true, sdk: 35, apps: [{ ...app, code: 'x' }, null, app] }),
+        JSON.stringify({ unsupported: null, enabled: true, granted: true, connected: true, sdk: 35, smsApp: null, smsAppUnknown: false, apps: [{ ...app, code: 'x' }, { ...app, installed: 1 }, null, app] }),
     });
     await expect(bridge.readCaptureQueue()).resolves.toEqual([queued]);
     await expect(bridge.listLauncherApps()).resolves.toEqual([{ pkg: 'a.b', label: 'AB' }]);

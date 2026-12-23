@@ -145,6 +145,16 @@ export function MoreScreen() {
           />
         </Group>
       ) : null}
+      {Platform.OS === "android" ? (
+        <Group title="Payment capture">
+          <ListRow
+            title="Payment capture"
+            subtitle="Read payments from your bank apps"
+            right={icon("bell")}
+            onPress={() => goto("/settings/capture")}
+          />
+        </Group>
+      ) : null}
       <Group title="Data">
         <ListRow
           title="Export"

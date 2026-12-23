@@ -2,7 +2,7 @@
 import { CAPTURE_FAILED } from '../../../src/data/captureStore';
 import { decide } from '../../../src/domain/capture/decide';
 import { captureTokens, nameText } from '../../../src/domain/capture/text';
-import type { CaptureItem } from '../../../src/domain/capture/types';
+import type { CaptureApp, CaptureItem } from '../../../src/domain/capture/types';
 import { occurrenceId } from '../../../src/domain/schedule';
 import type { Account, Payee, ScheduledTransaction } from '../../../src/domain/types';
 import {
@@ -14,11 +14,13 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
   readCaptureQueue: jest.fn(async () => []),
   ackCaptureQueue: jest.fn(async () => {}),
   clearNativeCapture: jest.fn(async () => {}),
+  captureStatus: jest.fn(async () => ({ enabled: false })),
+  enableCapture: jest.fn(async () => {}),
 }));
 
-import { clearNativeCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
+import { captureStatus, clearNativeCapture, enableCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import {
-  type CaptureForm, isScheduledBill, keepBoth, removeCapture, removeDuplicate, samePayment, saveCapture, turnOffCapture, wasAMove,
+  type CaptureForm, isScheduledBill, keepBoth, removeCapture, removeDuplicate, samePayment, saveCapture, turnOffCapture, turnOnCapture, wasAMove,
 } from '../../../src/features/capture/actions';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
 import { allowDeciding, captureIdle, drainCaptures, loadContext } from '../../../src/features/capture/drain';
@@ -639,4 +641,93 @@ test('what is taught here is what decide reads', async () => {
   await saveCapture(s.target, 'i1', form());
   const ctx = await loadContext(s.target);
   expect(decide(item({ id: 'new', postedAt: POSTED + HOUR }), ctx)).toMatchObject({ kind: 'enter' });
+});
+
+describe('Turn on', () => {
+  const QI: CaptureApp = { pkg: 'qi', label: 'Qi', iqdAccountId: 'Wallet', usdAccountId: null };
+  const isOn = (enabled: boolean) => (captureStatus as jest.Mock).mockReset().mockResolvedValue({ enabled });
+  const enable = enableCapture as jest.Mock;
+  const clear = clearNativeCapture as jest.Mock;
+  beforeEach(() => {
+    isOn(false);
+    enable.mockReset().mockResolvedValue(undefined);
+  });
+
+  test('the first time, empties the phone and the tables, stores the apps, and only then enables', async () => {
+    await s.store.saveRule(rule());
+    const order: string[] = [];
+    clear.mockImplementation(async () => void order.push('clear'));
+    enable.mockImplementation(async () => void order.push(`enable with ${(await s.store.apps()).map((a) => a.pkg)}`));
+    await turnOnCapture(s.db, [QI]);
+    expect(order).toEqual(['clear', 'enable with qi']);
+    expect(enable).toHaveBeenCalledWith(['qi']);
+    expect(await s.store.rules()).toEqual([]);
+  });
+
+  test('while it is on, only changes the apps', async () => {
+    isOn(true);
+    await s.store.saveRule(rule());
+    await turnOnCapture(s.db, [QI]);
+    expect(clear).not.toHaveBeenCalled();
+    expect(await s.store.apps()).toEqual([QI]);
+    expect(enable).toHaveBeenCalledWith(['qi']);
+    expect(await s.store.rules()).toHaveLength(1);
+  });
+
+  test('left on by an earlier budget: this budget has no apps, so the phone is emptied first', async () => {
+    isOn(true);
+    await s.store.saveApps([]);
+    await turnOnCapture(s.db, [QI]);
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  test('when the phone cannot be emptied, nothing is enabled and the message says what to do', async () => {
+    clear.mockRejectedValue(new Error('Paid 5,000 IQD'));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow(
+      new Error(
+        'Payment capture was not turned on, because old messages could not be deleted from this phone. Free up some space, restart the phone and try again.',
+      ),
+    );
+    expect(enable).not.toHaveBeenCalled();
+    expect((await s.store.apps()).map((a) => a.pkg)).not.toContain('qi');
+  });
+
+  test('when enabling fails, everything is erased again: Android may have it on in memory', async () => {
+    enable.mockRejectedValue(new Error('storage'));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture could not be turned on. Try again.');
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(await s.store.apps()).toEqual([]);
+  });
+
+  test('when a change of apps fails, what Budget learned stays', async () => {
+    isOn(true);
+    await s.store.saveRule(rule());
+    enable.mockRejectedValue(new Error('storage'));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Your apps could not be changed. Try again.');
+    expect(clear).not.toHaveBeenCalled();
+    expect(await s.store.rules()).toHaveLength(1);
+  });
+
+  test('a sign-out meanwhile wins: capture does not stay on', async () => {
+    enable.mockImplementationOnce(async () => clearCapture(s.db));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture was turned off.');
+    expect(clear).toHaveBeenCalledTimes(3); // before, by the sign-out, and after it
+    expect(await s.store.apps()).toEqual([]);
+  });
+
+  test('a sign-out that is called off meanwhile erases nothing', async () => {
+    isOn(true);
+    await s.store.saveRule(rule());
+    enable.mockImplementationOnce(async () => stopCapture());
+    await turnOnCapture(s.db, [QI]);
+    expect(clear).not.toHaveBeenCalled();
+    expect(await s.store.apps()).toEqual([QI]);
+    expect(await s.store.rules()).toHaveLength(1);
+  });
+
+  test('an unreadable state enables nothing, and the native error is not shown', async () => {
+    (captureStatus as jest.Mock).mockRejectedValue(new Error('Paid 5,000 IQD'));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture could not be turned on. Try again.');
+    expect(enable).not.toHaveBeenCalled();
+  });
 });

@@ -18,4 +18,12 @@ class DefaultSmsAppTest {
     assertFalse(DefaultSmsApp(null, canReceiveSms = true).allows("a.b"))
     assertTrue(DefaultSmsApp(null, canReceiveSms = false).allows("a.b"))
   }
+
+  @Test
+  fun theScreenIsToldWhenNothingCanBeReadBecauseItIsUnknown() {
+    assertTrue(DefaultSmsApp(null, canReceiveSms = true).isUnknown)
+    assertFalse(DefaultSmsApp(null, canReceiveSms = false).isUnknown)
+    assertFalse(DefaultSmsApp("x.sms", canReceiveSms = true).isUnknown)
+    assertFalse(DefaultSmsApp("x.sms", canReceiveSms = false).isUnknown)
+  }
 }

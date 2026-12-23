@@ -1,13 +1,15 @@
 import { uuidv7 } from 'uuidv7';
+import { captureStore } from '../../data/captureStore';
 import { must } from '../../data/serviceUtils';
 import type { Db } from '../../data/sqliteRepository';
 import { possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
 import { captureTokens, findAmounts, nameKey, nameText, readAmount, shapeOf } from '../../domain/capture/text';
-import type { AmountToken, CaptureAction, CaptureCurrency, CaptureItem, NameRange, Reading } from '../../domain/capture/types';
+import type { AmountToken, CaptureAction, CaptureApp, CaptureCurrency, CaptureItem, NameRange, Reading } from '../../domain/capture/types';
 import type { Account, Transaction } from '../../domain/types';
-import { captureGeneration, eraseCapture } from './clear';
+import { captureStatus, enableCapture } from '../../platform/notificationCapture';
+import { captureGeneration, eraseCapture, isClearingCapture } from './clear';
 import { drainCaptures, enteredAs, otherLegId } from './drain';
-import { type CaptureStep, type CaptureTarget, captureTransaction } from './transaction';
+import { CaptureStopped, type CaptureStep, type CaptureTarget, captureTransaction } from './transaction';
 
 // What the owner can do with a captured message. Each action is one transaction over the ledger and the message, and
 // does nothing when the message is already settled, so a second tap or a retry never writes twice.
@@ -261,6 +263,46 @@ export async function removeDuplicate(t: CaptureTarget, itemId: string, now: num
 /** They are two payments: the pair is not shown again. */
 export async function keepBoth(t: CaptureTarget, itemId: string): Promise<void> {
   await captureTransaction(t, captureGeneration(), ({ store }) => store.updateItem(itemId, { keepBoth: true }));
+}
+
+const NOT_CLEARED =
+  'Payment capture was not turned on, because old messages could not be deleted from this phone. Free up some space, restart the phone and try again.';
+const NOT_ON = 'Payment capture could not be turned on. Try again.';
+
+/**
+ * Turns capture on for these apps, or changes the apps while it is on. Before the first time everything is erased, so
+ * that messages left for an earlier budget never reach this one; when that fails, nothing is turned on.
+ */
+export async function turnOnCapture(db: Db, apps: CaptureApp[]): Promise<void> {
+  const store = captureStore(db);
+  let generation = captureGeneration();
+  let isOn: boolean;
+  try {
+    // Without apps, the phone has it on for an earlier budget: this one never turned it on.
+    isOn = (await captureStatus()).enabled && (await store.apps()).length > 0;
+  } catch {
+    throw new Error(NOT_ON);
+  }
+  if (!isOn) {
+    if (!(await eraseCapture(db))) throw new Error(NOT_CLEARED);
+    generation = captureGeneration();
+  }
+  await store.saveApps(apps);
+  if (captureGeneration() !== generation) throw new CaptureStopped();
+  try {
+    await enableCapture(apps.map((a) => a.pkg));
+  } catch {
+    if (isOn) throw new Error('Your apps could not be changed. Try again.');
+    // A write that failed can still have turned it on in the phone's memory.
+    await eraseCapture(db);
+    throw new Error(NOT_ON);
+  }
+  // A sign-out or a turn-off that came between must win: the phone may have been emptied before it was enabled.
+  const stored = await store.apps().catch(() => []);
+  if (isClearingCapture() || stored.length === 0) {
+    await eraseCapture(db);
+    throw new CaptureStopped();
+  }
 }
 
 /** Turns capture off and erases everything but the transactions. Throws when a part failed. */

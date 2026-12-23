@@ -76,13 +76,18 @@ class NotificationCaptureModule : Module() {
     if (unsupported == null && state.enabled && granted && !connected) requestRebind()
 
     val apps = JSONArray()
-    state.packages.sorted().forEach { apps.put(CaptureStore.statsJson(state.stats[it] ?: AppStats()).put("pkg", it)) }
+    state.packages.sorted().forEach {
+      apps.put(CaptureStore.statsJson(state.stats[it] ?: AppStats()).put("pkg", it).put("installed", isInstalled(it)))
+    }
+    val sms = SmsLookup.defaultSmsApp(context)
     return JSONObject()
       .put("unsupported", unsupported ?: JSONObject.NULL)
       .put("enabled", state.enabled) // also when unsupported: a normal build over a capture build must offer Turn off
       .put("granted", granted)
       .put("connected", connected)
       .put("sdk", Build.VERSION.SDK_INT)
+      .put("smsApp", sms.pkg ?: JSONObject.NULL)
+      .put("smsAppUnknown", sms.isUnknown)
       .put("apps", apps)
       .toString()
   }
@@ -99,6 +104,15 @@ class NotificationCaptureModule : Module() {
       "build"
     }
   }
+
+  /** Asked only about chosen apps. The launcher `<queries>` entry makes them visible. */
+  private fun isInstalled(pkg: String): Boolean =
+    try {
+      context.packageManager.getApplicationInfo(pkg, 0)
+      true
+    } catch (e: PackageManager.NameNotFoundException) {
+      false
+    }
 
   private fun requestRebind() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return

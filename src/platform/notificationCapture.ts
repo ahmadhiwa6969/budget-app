@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
-export type CaptureAppStats = { pkg: string; lastAt: number | null; code: number; noAmount: number; other: number };
+export type CaptureAppStats = { pkg: string; installed: boolean; lastAt: number | null; code: number; noAmount: number; other: number };
 
 export type CaptureStatus = {
   /** Why capture can't run here: on the web, a build without the listener, or this phone's Android. */
@@ -11,6 +11,11 @@ export type CaptureStatus = {
   granted: boolean;
   connected: boolean;
   sdk: number;
+  /** The default SMS app now. It is never read, also when it was chosen before it became the default. */
+  smsApp: string | null;
+  /** Android names no default SMS app, although this phone receives SMS. Then no app is read at all. */
+  smsAppUnknown: boolean;
+  /** The apps that the phone may read. */
   apps: CaptureAppStats[];
 };
 
@@ -44,14 +49,15 @@ function parse(json: string): unknown {
   }
 }
 
-type FieldType = 'string' | 'number' | 'boolean' | 'number|null';
+type FieldType = 'string' | 'number' | 'boolean' | 'string|null' | 'number|null';
 
 function hasFields(value: unknown, fields: Record<string, FieldType>): boolean {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
-  return Object.entries(fields).every(([k, type]) =>
-    type === 'number|null' ? v[k] === null || typeof v[k] === 'number' : typeof v[k] === type,
-  );
+  return Object.entries(fields).every(([k, type]) => {
+    const [name, orNull] = type.split('|');
+    return typeof v[k] === name || (orNull !== undefined && v[k] === null);
+  });
 }
 
 /** The well-formed entries of a list; anything else is skipped. */
@@ -66,11 +72,21 @@ export async function captureStatus(): Promise<CaptureStatus> {
     granted: false,
     connected: false,
     sdk: 0,
+    smsApp: null,
+    smsAppUnknown: false,
     apps: [],
   };
   if (!native) return none;
   const status = parse(await native.getStatus());
-  if (!hasFields(status, { enabled: 'boolean', granted: 'boolean', connected: 'boolean', sdk: 'number' })) {
+  const fields = {
+    enabled: 'boolean',
+    granted: 'boolean',
+    connected: 'boolean',
+    sdk: 'number',
+    smsApp: 'string|null',
+    smsAppUnknown: 'boolean',
+  } as const;
+  if (!hasFields(status, fields)) {
     // Unknown is not off: with enabled the app still offers Turn off, as it does in a build without the listener.
     return { ...none, enabled: true };
   }
@@ -81,8 +97,11 @@ export async function captureStatus(): Promise<CaptureStatus> {
     granted: s.granted,
     connected: s.connected,
     sdk: s.sdk,
+    smsApp: s.smsApp,
+    smsAppUnknown: s.smsAppUnknown,
     apps: listOf<CaptureAppStats>(s.apps, {
       pkg: 'string',
+      installed: 'boolean',
       lastAt: 'number|null',
       code: 'number',
       noAmount: 'number',
