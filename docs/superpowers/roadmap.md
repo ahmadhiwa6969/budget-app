@@ -112,6 +112,8 @@ reviews → APK → merge to main after tests pass.
   5. Two quick taps on Save, and Back during a save: one payment, and one screen closes.
 - 4e splits: Split evenly replaces the amounts that were typed, and has no undo.
 - 4e splits: a part that goes the other way than its payment (only from another device or a file) can be kept or typed anew, not entered.
+- 4e splits: two devices that edit one split offline can mix it (a note from one, amounts from the other), so that the parts don't add up. The split
+  then says so when it is opened, and is put right by hand.
 - 4e splits: with the largest text on a 360x640 phone one or two parts show at a time; the list scrolls.
 - 4e splits need a device check:
   1. Split 47,250 over two categories: category, amount, category, Rest, Done, Save. No system keyboard opens except to search a category.

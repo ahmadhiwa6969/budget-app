@@ -31,6 +31,9 @@ reason while the split is unfinished.
 12. **An account in another currency:** the digits of the parts stay, exactly as those of the total do (12.50 USD becomes 12 IQD, and is 12.50 again
     on the way back). What the lost cents leave open shows as `left to split`. Nothing is converted.
 13. **Editing writes only what changed.** Untouched parts keep their row, note and dinar value; a split that isn't touched isn't written at all.
+    - Once a save of the parts was tried and failed, all of them are written again, whatever the form then shows: on the web half of it can be saved.
+    - Parts that another device changed while the form was open stay when only another field is saved here.
+    - Parts that add up in the account's currency but not in dinars get their dinars anew when the payment is saved. The usual rounding does add up.
 14. **A damaged split** (from another device: a deleted category, parts that don't add up, a part missing or going the other way) opens and says what
     is wrong. Its date, name and payee can be saved while its money stays as it is; new money needs a complete split.
 15. Back, or a tap beside the sheet, goes from the category list or a note to the parts, and only from there out of the split.

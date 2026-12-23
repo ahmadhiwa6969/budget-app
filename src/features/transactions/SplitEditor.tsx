@@ -110,7 +110,7 @@ function Parts({
   // The list gets what the rest of the sheet leaves, so that the state, the keypad and Done never scroll away.
   const [around, setAround] = useState({ head: 52, foot: 304 });
   const listMax = Math.max(room - around.head - around.foot, LIST_MIN);
-  const { list, row } = useChosenInView(chosen);
+  const { list, row, reveal } = useChosenInView(chosen);
 
   const isCategory = splitCategories(categories);
   const { remaining, missing } = checkSplits(splits, total, currency, isCategory);
@@ -118,7 +118,10 @@ function Parts({
   const even = splitEvenly(total, splits.length, currency);
   const restLabel = `Rest · ${formatMoney(remaining, currency)}`;
   const isLarge = fontScale >= LARGE_TEXT;
-  const setText = (text: string) => onChange(splits.map((s, i) => (i === chosen ? { ...s, text } : s)));
+  const setText = (text: string) => {
+    onChange(splits.map((s, i) => (i === chosen ? { ...s, text } : s)));
+    reveal();
+  };
   const remove = (i: number) => {
     onChange(splits.filter((_, j) => j !== i));
     if (i < chosen || chosen === splits.length - 1) onChoose(chosen - 1);
@@ -180,7 +183,7 @@ function Parts({
                 onPress={() => onChoose(i)}
                 style={[styles.amount, isChosen && styles.chosen]}
               >
-                <Text style={[styles.amountText, !amount && styles.muted]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                <Text style={[styles.amountText, !amount && styles.muted]} numberOfLines={1} adjustsFontSizeToFit>
                   {amount ?? '0'}
                 </Text>
               </Pressable>
@@ -227,7 +230,7 @@ function Parts({
   );
 }
 
-/** Scrolls the list so that the chosen row shows: also one that was just added, or that the list opens with. */
+/** Scrolls the list so that the chosen row shows: also one that was just added, or that the list opens with. `reveal`: when it changes. */
 function useChosenInView(chosen: number) {
   const ref = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const rows = useRef<LayoutRectangle[]>([]);
@@ -241,6 +244,7 @@ function useChosenInView(chosen: number) {
   }, [chosen]);
   useEffect(reveal, [reveal]);
   return {
+    reveal,
     list: {
       ref,
       scrollEventThrottle: 16,

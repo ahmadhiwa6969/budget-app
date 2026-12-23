@@ -1,7 +1,7 @@
 import { isInflowCategory } from '../../data/serviceUtils';
 import type { CurrencyCode } from '../../domain/currency';
 import { formatMoney, parseAmount } from '../../domain/money';
-import type { Category, Subtransaction } from '../../domain/types';
+import type { Category, Subtransaction, Transaction } from '../../domain/types';
 import { fitDigits, minorToDigits } from './format';
 
 // The arithmetic and the words of a split payment. Whole minor units throughout, so that the parts can add up exactly.
@@ -94,6 +94,15 @@ export const isSameSplit = (a: SplitDraft[], b: SplitDraft[], currency: Currency
       p.note === b[i].note &&
       partAmount(p, currency) === partAmount(b[i], currency),
   );
+
+/**
+ * Whether the parts add up in the account's currency but not in dinars: a save on the web was cut off, or two devices were
+ * mixed. (The usual rounding is on one of the parts, so that they do add up.)
+ */
+export const isOffInDinars = (subs: Subtransaction[], payment: Transaction) => {
+  const total = (of: (s: Subtransaction) => number) => subs.reduce((s, p) => s + BigInt(of(p)), 0n);
+  return total((s) => s.amount) === BigInt(payment.amount) && total((s) => s.amountIqd) !== BigInt(payment.amountIqd);
+};
 
 /** The parts as the services take them. A note that was not changed stays exactly as it is. */
 export const partsToSave = (splits: SplitDraft[], stored: SplitDraft[] | null, sign: 1 | -1, currency: CurrencyCode) =>

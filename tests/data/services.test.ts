@@ -766,6 +766,12 @@ describe('replaceSplits with the ids of the parts', () => {
     expect(u.amountIqd).toBe(-225);
   });
 
+  test('the same id twice is refused, and nothing is written', async () => {
+    const { repo, svc, t, parts, given } = await dollars();
+    await expect(svc.replaceSplits(t.id, { amount: -15, splits: [given[0], given[0], given[2]] })).rejects.toThrow(/twice/);
+    expect(await subsOf(repo, t.id)).toEqual(parts);
+  });
+
   test('a part that is left out is deleted, a new one comes last, and one deleted meanwhile is written anew', async () => {
     const { repo, svc, t, parts, given, byName } = await dollars();
     await repo.softDelete('subtransactions', parts[2].id);

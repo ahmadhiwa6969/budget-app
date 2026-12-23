@@ -115,7 +115,7 @@ export function FormRow({
   /** Rendered after the value (e.g. "· 182,500 left"). */
   extra?: React.ReactNode;
   sub?: string;
-  /** Below the label: why it can't be saved like this. */
+  /** Below both, over the whole width: why it can't be saved like this. */
   warning?: string | null;
   onPress?: () => void;
   /** The keypad writes to this row. */
@@ -129,17 +129,17 @@ export function FormRow({
       accessibilityLabel={`${label}, ${value}${warning ? `, ${warning}` : ''}`}
       disabled={!onPress}
       onPress={onPress}
-      style={[styles.row, active && styles.activeField]}
+      style={[styles.row, warning ? styles.warned : undefined, active && styles.activeField]}
     >
-      <View style={warning ? styles.warned : undefined}>
+      <View>
         <Text style={styles.rowLabel}>{label}</Text>
         {sub ? <Text style={styles.rowSub}>{sub}</Text> : null}
-        {warning ? <Text style={[styles.rowSub, styles.warning]}>{warning}</Text> : null}
       </View>
-      <Text style={[styles.rowValue, warning ? styles.whole : undefined]} numberOfLines={1}>
+      <Text style={styles.rowValue} numberOfLines={1}>
         {value}
         {extra}
       </Text>
+      {warning ? <Text style={[styles.rowSub, styles.warning]}>{warning}</Text> : null}
     </Pressable>
   );
 }
@@ -287,11 +287,9 @@ const styles = StyleSheet.create({
   },
   rowLabel: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },
   rowSub: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
-  warning: { color: theme.color.overFg },
   rowValue: { flexShrink: 1, fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.ink, textAlign: 'right' },
-  // The warning wraps before the value is cut.
-  warned: { flexShrink: 1 },
-  whole: { flexShrink: 0 },
+  warned: { flexWrap: 'wrap', rowGap: 0 },
+  warning: { width: '100%', color: theme.color.overFg },
   left: { fontFamily: theme.font.regular, fontVariant: ['tabular-nums'] },
   switchRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchLabel: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },

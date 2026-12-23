@@ -370,6 +370,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       if (input.rateMilli !== undefined) assertRate(input.rateMilli);
       if (input.date !== undefined) assertDate(input.date);
       if (input.splits.length < 2) throw new Error('A split needs at least two parts');
+      const ids = input.splits.flatMap((s) => s.id ?? []);
+      if (new Set(ids).size < ids.length) throw new Error('A part of a split is given twice');
       return repo.transaction(async (tx) => {
         const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
         if (t.kind !== 'split' && t.kind !== 'normal') throw new Error(`Cannot split a ${t.kind} transaction`);

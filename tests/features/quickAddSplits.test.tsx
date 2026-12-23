@@ -1,6 +1,6 @@
 // Splitting a payment on the Add screen: the parts, their keypad, Rest, Split evenly, notes and the words.
 import React from 'react';
-import { DeviceEventEmitter, ScrollView, StyleSheet } from 'react-native';
+import { DeviceEventEmitter, ScrollView, StyleSheet, View } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import AddRoute from '../../app/add';
 import type { Repository } from '../../src/data/repository';
@@ -450,6 +450,119 @@ describe('an existing split', () => {
     expect(parts()).toHaveLength(2);
     expect(screen.queryByRole('button', { name: "Don't split" })).toBeNull();
   });
+
+  describe('a save on the web that was cut off half-way', () => {
+    /** The next try writes only this much of it: there is no transaction to roll it back. */
+    const cutAfter = (w: World, write: (id: string, input: Parameters<Services['replaceSplits']>[1]) => Promise<unknown>) =>
+      jest.spyOn(w.s, 'replaceSplits').mockImplementationOnce(async (id, input) => {
+        await write(id, input);
+        throw new Error('Network request failed');
+      });
+    const failed = () => screen.findByText('Network request failed');
+
+    test('after the payment: trying the new rate again gives the parts their dinars too', async () => {
+      const w = await edit();
+      cutAfter(w, async (id, input) => {
+        const { budgetId: _b, updatedAt: _u, deleted: _d, ...t } = (await w.repo.get<Transaction>('transactions', id))!;
+        await w.repo.upsert<Transaction>('transactions', { ...t, rateMilli: input.rateMilli!, amountIqd: -18_550 });
+      });
+      await press(/^Rate, /);
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1400');
+      await press('Save changes');
+      await failed();
+      await press('Save changes');
+      await closed();
+      expect((await payments(w.repo))[0]).toMatchObject({ rateMilli: 1_400_000, amountIqd: -18_550 });
+      expect((await partsOf(w.repo)).map((p) => [p.amount, p.amountIqd])).toEqual([
+        [-750, -10_500],
+        [-575, -8_050],
+      ]);
+    });
+
+    test('after the first part: putting the amounts back is written as well', async () => {
+      const w = await edit();
+      cutAfter(w, (id, input) => alter(w, id, 0, { amount: input.splits[0].amount, amountIqd: input.splits[0].amount * 15 }));
+      await press('Category, Split (2)');
+      await press(/^Part 1, /);
+      await typePart('back', 'back', 'back', 'back', '8', '.', '2', '5');
+      await press(/^Part 2, /);
+      await typePart('back', 'back', 'back', 'back', '5');
+      await press('Done');
+      await press('Save changes');
+      await failed();
+      await press('Category, Split (2)');
+      await press(/^Part 1, /);
+      await typePart('back', 'back', 'back', 'back', '7', '.', '5');
+      await press(/^Part 2, /);
+      await typePart('back', 'back', 'back', 'back', '5', '.', '7', '5');
+      await press('Done');
+      await press('Save changes');
+      await closed();
+      expect((await partsOf(w.repo)).map((p) => [p.amount, p.amountIqd])).toEqual([
+        [-750, -11_250],
+        [-575, -8_625],
+      ]);
+    });
+  });
+
+  test('parts that add up in dollars but not in dinars get their dinars back when the payment is saved', async () => {
+    const w = await edit((w, id) => alter(w, id, 1, { amountIqd: -8_000 }));
+    expect(button('Category, Split (2)')).toBeTruthy();
+    await press('Save changes');
+    await closed();
+    expect(await partsOf(w.repo)).toMatchObject([
+      { amount: -750, amountIqd: -11_250, name: ' Milk ' },
+      { amount: -575, amountIqd: -8_625 },
+    ]);
+  });
+
+  test('with a deleted category such a split can still get a new name; its parts wait for a category', async () => {
+    const w = await edit(async (w, id) => {
+      await alter(w, id, 1, { amountIqd: -8_000 });
+      await w.repo.softDelete('categories', w.cat('Fuel'));
+    });
+    const before = await partsOf(w.repo);
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Shop');
+    await press('Save changes');
+    await closed();
+    expect((await payments(w.repo))[0].name).toBe('Shop');
+    expect(await partsOf(w.repo)).toEqual(before);
+  });
+
+  test.each([
+    ['the last part', [-66, -66, -65]],
+    ['the first part, by another device', [-65, -66, -66]],
+  ])('the usual rounding on %s is no damage: nothing is written', async (_, dinars) => {
+    let id = '';
+    const w = await mount(async (w) => {
+      // $0.05 is 65.5 dinars, three of them 196.5.
+      const splits = ['Groceries', 'Fuel', 'Rent'].map((name) => ({ categoryId: w.cat(name), amount: -5 }));
+      id = (await w.s.addTransaction({ accountId: w.usd.id, date: today(), amount: -15, rateMilli: 1_310_000, splits })).id;
+      for (const [i, amountIqd] of dinars.entries()) await alter(w, id, i, { amountIqd });
+      return { id };
+    });
+    const before = await partsOf(w.repo);
+    const replace = jest.spyOn(w.s, 'replaceSplits');
+    await press('Save changes');
+    await closed();
+    expect(replace).not.toHaveBeenCalled();
+    expect(await partsOf(w.repo)).toEqual(before);
+  });
+
+  test('parts that another device changes meanwhile stay when only the name is saved here', async () => {
+    const w = await edit();
+    await act(async () => {
+      const { id } = (await payments(w.repo))[0];
+      await alter(w, id, 0, { amount: -825, amountIqd: -12_375, name: 'Bread' });
+      await alter(w, id, 1, { amount: -500, amountIqd: -7_500 });
+    });
+    const theirs = await partsOf(w.repo);
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Shop');
+    await press('Save changes');
+    await closed();
+    expect((await payments(w.repo))[0].name).toBe('Shop');
+    expect(await partsOf(w.repo)).toEqual(theirs);
+  });
 });
 
 describe('the room on a small phone', () => {
@@ -472,6 +585,29 @@ describe('the room on a small phone', () => {
     mockDims = { ...mockDims, height: 844 };
     await press(/^Category, Split/);
     expect(key()).toBe(56);
+  });
+
+  test('typing and Rest bring the chosen part back into view', async () => {
+    await mount();
+    await type('9', '000');
+    await press('Split');
+    for (let i = 0; i < 4; i++) await press('Add part');
+    await press(/^Part 1, /);
+    await laidOut(list(), 144);
+    const rows = (list() as any).children[0].children as any[];
+    for (const [i, row] of rows.entries())
+      await fireEvent(row, 'layout', { nativeEvent: { layout: { x: 0, y: i * 50, width: 328, height: 44 } } });
+    const scrollTo = jest.spyOn(ScrollView.prototype as any, 'scrollTo');
+    const away = () => fireEvent(list(), 'scroll', { nativeEvent: { contentOffset: { x: 0, y: 150 } } });
+    await away();
+    expect(scrollTo).not.toHaveBeenCalled();
+    await typePart('5');
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 0, animated: false });
+    scrollTo.mockClear();
+    await away();
+    await press(/^Rest/);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 0, animated: false });
+    scrollTo.mockRestore();
   });
 
   test("with large text Don't split leaves the first line to Done", async () => {
@@ -501,6 +637,26 @@ describe('the room on a small phone', () => {
     await type('5');
     expect(button('Category, Split (2), 5 left to split')).toBeTruthy();
     expect(reveal).not.toHaveBeenCalled();
+  });
+
+  test('with text so large that the row does not fit, its end is shown: the reason', async () => {
+    const box = React.createRef<any>();
+    const probe = await render(<View ref={box} />);
+    const { measureLayout } = box.current;
+    await probe.unmount();
+    await mount();
+    await press('Split');
+    const scroller = ScrollView.prototype as any;
+    const mocks = [
+      jest.spyOn(scroller, 'getInnerViewRef').mockReturnValue({}),
+      jest.spyOn(scroller, 'getNativeScrollRef').mockReturnValue({ measure: (done: any) => done(0, 0, 360, 75) }),
+      measureLayout.mockImplementation((_to: unknown, done: any) => done(0, 200, 300, 90)),
+    ];
+    const scrollTo = jest.spyOn(scroller, 'scrollTo');
+    await press('Done');
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 200 + 90 - 75, animated: true });
+    mocks.forEach((m) => m.mockReset());
+    scrollTo.mockRestore();
   });
 
   test('the keyboard of a note is gone with it, although the phone reports that later', async () => {

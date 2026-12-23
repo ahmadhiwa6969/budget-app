@@ -24,7 +24,7 @@ import { RateRow } from './RateRow';
 import { SaveAsFavourite, useSaveAsFavourite } from './SaveAsFavourite';
 import { SavedPayment } from './SavedPayment';
 import { SplitEditor } from './SplitEditor';
-import { checkSplits, draftsOf, EMPTY_PART, isSameSplit, partsToSave, splitCategories, type SplitDraft } from './splits';
+import { checkSplits, draftsOf, EMPTY_PART, isOffInDinars, isSameSplit, partsToSave, splitCategories, type SplitDraft } from './splits';
 import { categoryName, onBudgetAccounts, payeeNamed, type QuickAddData, suggestedCategories } from './useQuickAddDefaults';
 
 /** State shared by every tab of the add screen (kept when switching tabs). */
@@ -80,6 +80,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       : null,
   );
   const [splits, setSplits] = useState(stored);
+  // Once a save of the parts was tried, the web can hold half of it: from then on all of them are written.
+  const [isWriteTried, setWriteTried] = useState(false);
 
   const rtaId = data.categories.find((c) => c.systemKey === 'rta')?.id ?? null;
   // A new income on an on-budget account defaults to Ready to Assign; an expense never goes there.
@@ -90,13 +92,11 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const baseRate = currency === 'IQD' ? 1000 : edit ? edit.rateMilli : effectiveRate(currency, data.rates);
   const rateMilli = rateText !== null ? parseRate(rateText) : baseRate;
   const sign = mode === 'expense' ? -1 : 1;
-  const splitMissing = useMemo(
-    () => (splits ? checkSplits(splits, minor, currency, splitCategories(data.categories)).missing : null),
-    [splits, minor, currency, data.categories],
-  );
+  const isCategory = useMemo(() => splitCategories(data.categories), [data.categories]);
+  const splitMissing = splits ? checkSplits(splits, minor, currency, isCategory).missing : null;
   // A damaged split (from another device) doesn't stand in the way of a new date or name, as long as its money stays.
   const isSplitKept =
-    !!edit && !!splits && !!stored && sign * minor === edit.amount && rateMilli === baseRate && isSameSplit(splits, stored, currency);
+    !isWriteTried && !!edit && !!splits && !!stored && sign * minor === edit.amount && rateMilli === baseRate && isSameSplit(splits, stored, currency);
   const schedule = scheduleOf(edit, data.schedules);
   // Splits do not repeat; a row a schedule entered links to its schedule instead.
   const canRepeat = !splits && !schedule;
@@ -190,9 +190,15 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         const rest = { date: common.date, name, payeeName: payee, force };
         let changed: Transaction;
         if (parts && !isSplitKept) {
+          setWriteTried(true);
           changed = await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
         } else if (parts) {
-          changed = await services.updateTransaction(edit.id, rest);
+          // As they are now, not as the form opened with them: another device may have changed them meanwhile.
+          const subs = data.subtransactions.filter((s) => s.transactionId === edit.id);
+          const isRepair = subs.length >= 2 && isOffInDinars(subs, edit) && subs.every((s) => isCategory(s.categoryId));
+          changed = isRepair
+            ? await services.replaceSplits(edit.id, { ...rest, amount, splits: subs })
+            : await services.updateTransaction(edit.id, rest);
         } else {
           changed = await services.updateTransaction(edit.id, {
             amount,
@@ -346,7 +352,7 @@ function CategoryRow({ isSplitOpen, ...row }: Omit<React.ComponentProps<typeof F
   const wasOpen = useRef(false);
   const isUnfinished = !!row.warning;
   useEffect(() => {
-    if (wasOpen.current && !isSplitOpen && isUnfinished) show();
+    if (wasOpen.current && !isSplitOpen && isUnfinished) show('bottom');
     wasOpen.current = isSplitOpen;
   }, [isSplitOpen, isUnfinished, show]);
   return (
