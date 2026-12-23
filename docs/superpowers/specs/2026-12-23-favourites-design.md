@@ -53,7 +53,7 @@ targets are at least 44 dp; everything stays above the keyboard with the shared 
 
 ## Tasks
 1. **Domain and services.** `src/domain/favourites.ts`: `FAVOURITE_PREFIX`, `type Favourite`, `parseFavourites(settings): Favourite[]`
-   (Rulings 3, 4, order of 7), `fillFrom(favourite, { accounts, categories, payees }): { digits: string | null, accountId: string | null,
+   (Rulings 3, 4, order of 7), `fillFrom(favourite, { accounts, categories, groups, payees, defaultAccountId }): { digits: string | null, accountId: string | null,
    payeeName: string, categoryId: string | null, memo: string }` (Rulings 5, 7). Services: `saveFavourite(input)`,
    `updateFavourite(id, patch)`, `deleteFavourite(id)`, `moveFavourite(id, 'up' | 'down')`, the limit of Ruling 10.
 2. **The Add form.** Chips, the switch, name and amount (Rulings 1, 6, 7, 10, 12), in new files next to `EntryForm.tsx`, which is large
