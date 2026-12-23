@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
@@ -50,6 +50,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
 
   const fromCur = from?.currency ?? 'IQD';
   const toCur = to?.currency ?? fromCur;
+  useLayoutEffect(() => common.onCurrency(fromCur));
   const digits = fitDigits(common.digits, fromCur);
   const amount = keypadToMinor(digits, fromCur);
   const feeMinor = keypadToMinor(fitDigits(fee, fromCur), fromCur);

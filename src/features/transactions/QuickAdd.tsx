@@ -1,9 +1,10 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { BillFreq } from '../../domain/bills';
+import type { CurrencyCode } from '../../domain/currency';
 import type { Favourite } from '../../domain/favourites';
 import type { Transaction } from '../../domain/types';
 import { Button, Chip, KeyboardSpace, Sheet, useScreenKeyboard } from '../../ui/components';
@@ -13,6 +14,7 @@ import { useServices } from '../data';
 import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useAction } from '../shared/useAction';
 import { EntryForm, type FormCommon } from './EntryForm';
+import { useEntrySave } from './entrySave';
 import { dateLabel, minorToDigits, nowTime } from './format';
 import type { LoanKind } from './loan';
 import { LoanForm } from './LoanForm';
@@ -41,10 +43,20 @@ export function QuickAdd({
 }) {
   const router = useRouter();
   const data = useQuickAddData();
-  const favourites = useFavourites();
+  const favourites = useFavourites({ emptyOnError: true });
   // Set when a delete starts: the row then vanishes from `data` while the screen closes.
   const deleting = useRef(false);
+  // Closing during a save leaves at once; the save, when it is done, must not leave the next screen as well.
+  const hasLeft = useRef(false);
+  useEffect(() => {
+    hasLeft.current = false;
+    return () => {
+      hasLeft.current = true;
+    };
+  }, []);
   const leave = useCallback(() => {
+    if (hasLeft.current) return;
+    hasLeft.current = true;
     if (router.canGoBack()) router.back();
     else router.replace('/(tabs)/plan' as Href);
   }, [router]);
@@ -104,46 +116,50 @@ function Editor({
   const [repeat, setRepeat] = useState<RepeatDraft>(() =>
     presetFreq ? { ...NO_REPEAT, rule: { freq: presetFreq, every: 1 } } : NO_REPEAT,
   );
-  // Here, not in the form: it has to outlast a look at another tab.
-  const isFavouriteAmount = useRef(false);
-  const setDigits = (d: string) => {
-    isFavouriteAmount.current = false;
+  const save = useEntrySave(onDone);
+  // The currency of an amount that a favourite filled in; null for a typed one. Here, not in the form: it has to outlast
+  // a look at another tab.
+  const filledIn = useRef<CurrencyCode | null>(null);
+  const putAmount = (d: string, filled: CurrencyCode | null) => {
+    filledIn.current = filled;
     putDigits(d);
   };
-  const fillDigits = (d: string | null) => {
-    if (d === null && !isFavouriteAmount.current) return;
-    isFavouriteAmount.current = d !== null;
-    putDigits(d ?? '');
-  };
-  const [isPaid, setPaid] = useState(false);
+  const { unlessSaving } = save;
   const common: FormCommon = {
     data,
     favourites,
     digits,
-    setDigits,
-    fillDigits,
+    setDigits: unlessSaving((d) => putAmount(d, null)),
+    fillDigits: (d, from, to) => {
+      if (d !== null) putAmount(d, to);
+      else if (filledIn.current || from !== to) putAmount('', null);
+    },
+    onCurrency: (c) => {
+      if (filledIn.current && filledIn.current !== c) putAmount('', null);
+    },
     name,
-    setName,
+    setName: unlessSaving(setName),
     date,
-    setDate,
+    setDate: unlessSaving(setDate),
     time,
     defaultAccountId: defaultAccount,
     repeat,
-    setRepeat,
+    setRepeat: unlessSaving(setRepeat),
     repeatPreset: presetFreq !== undefined,
     edit,
-    isPaid,
-    setPaid,
+    save,
     onDone,
   };
-  const allowed: AddMode[] = !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
+  const allowed: AddMode[] = save.unfinished ? [mode] : !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
+  // Nothing can be changed while a save runs. Close still works.
+  const touch = save.isSaving ? 'none' : 'auto';
   // Hidden, not removed: the flag and an approval error keep their state.
   const hidden = useScreenKeyboard().isTight && styles.hidden;
   return (
     <KeyboardSpace testID="quick-add" style={styles.root}>
       <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
-      <View style={hidden}>
-        <ModeTabs mode={mode} allowed={isPaid ? [mode] : allowed} onChange={setMode} />
+      <View style={hidden} pointerEvents={touch}>
+        <ModeTabs mode={mode} allowed={allowed} onChange={unlessSaving(setMode)} />
       </View>
       {edit ? (
         <View style={[styles.flagRow, hidden]}>
@@ -151,7 +167,7 @@ function Editor({
           {!edit.approved ? <ApproveChip tx={edit} /> : null}
         </View>
       ) : null}
-      <View style={styles.body}>
+      <View style={styles.body} pointerEvents={touch}>
         {mode === 'transfer' ? (
           <TransferForm common={common} />
         ) : mode === 'loan' ? (

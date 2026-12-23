@@ -178,14 +178,15 @@ export function SaveBar({
   error: string | null;
   digits: string;
   currency: CurrencyCode;
-  onDigits: (d: string) => void;
+  /** Left out: no number to type, so no keypad. */
+  onDigits?: (d: string) => void;
 }) {
   const { lift } = useScreenKeyboard();
   return (
     <View style={styles.bar}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Button label={label} disabled={disabled} onPress={onSave} />
-      {lift > 0 ? null : (
+      {lift > 0 || !onDigits ? null : (
         <View testID="keypad">
           <Keypad value={digits} currency={currency} onChange={onDigits} />
         </View>

@@ -294,10 +294,10 @@ export function useReveal() {
   }, [isTyping, scroller]);
   useEffect(reveal, [reveal]);
   const field = useMemo(() => ({ onFocus: () => setFocused(true), onBlur: () => setFocused(false) }), []);
-  // The suggestions or the error can also come later.
   const show = useCallback(() => {
     if (ref.current) scroller?.reveal(ref.current);
   }, [scroller]);
+  // onLayout: the suggestions or the error can also come later.
   return { block: { ref, onLayout: reveal }, field, show };
 }
 

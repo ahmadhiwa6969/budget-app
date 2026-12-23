@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
@@ -68,6 +68,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
   const fromCur = (from ?? account)?.currency ?? 'IQD';
   const toCur = to?.currency ?? fromCur;
   const cross = !!from && !!to && fromCur !== toCur;
+  useLayoutEffect(() => common.onCurrency(fromCur));
   const digits = fitDigits(common.digits, fromCur);
   const amount = keypadToMinor(digits, fromCur);
   const receivedDigits = fitDigits(received, toCur);

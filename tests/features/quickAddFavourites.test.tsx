@@ -100,6 +100,28 @@ const pickCategory = async (name: string) => {
   await fireEvent.changeText(picker.getByLabelText('Search categories'), name);
   await fireEvent.press(picker.getByRole('button', { name }));
 };
+const touch = { stopPropagation: () => {}, persist: () => {}, nativeEvent: {} };
+/** A tap on Save that doesn't wait for the save. */
+const tapSave = async () => {
+  const { onClick } = button('Save expense').props;
+  await act(async () => void onClick(touch));
+};
+/** The next call of a service waits until it may go on, or fails. */
+const hold = (s: Services, name: 'addTransaction' | 'saveFavourite') => {
+  const real = s[name] as (...args: unknown[]) => Promise<unknown>;
+  let goOn = () => {};
+  let fail = (_: Error) => {};
+  const gate = new Promise<void>((resolve, reject) => {
+    goOn = resolve;
+    fail = reject;
+  });
+  jest.spyOn(s, name).mockImplementationOnce((async (...args: unknown[]) => {
+    await gate;
+    return real(...args);
+  }) as never);
+  return { goOn: () => goOn(), fail: (e: Error) => fail(e) };
+};
+const PAID = 'The payment is saved. Only the favourite is left to save.';
 const FAILED = "Saved, but the favourite couldn't be saved. Try again.";
 
 beforeEach(() => jest.clearAllMocks());
@@ -127,6 +149,20 @@ describe('the row of favourites', () => {
     expect(chips().map((c) => c.props.accessibilityLabel)).toEqual(['Shop, 50,000']);
     await tab('Transfer');
     expect(screen.queryByTestId('favourites')).toBeNull();
+  });
+
+  test('is not there when the settings table cannot be read: the form works without', async () => {
+    const w = await mount(async (w) => {
+      await favourite(w, { name: 'Taxi', amount: 3_000 });
+      const { list } = w.repo;
+      jest.spyOn(w.repo, 'list').mockImplementation(((table: never, where: never) =>
+        table === 'budget_settings' ? Promise.reject(new Error('no such table')) : list.call(w.repo, table, where)) as never);
+    });
+    expect(screen.queryByTestId('favourites')).toBeNull();
+    await type('5');
+    await press('Save expense');
+    await closed();
+    expect(await payments(w.repo)).toHaveLength(1);
   });
 
   test('is not there when editing', async () => {
@@ -201,6 +237,46 @@ describe('tapping a favourite', () => {
     await type('5');
     await chip('Bread');
     expect(amount()).toHaveTextContent('30,005');
+  });
+
+  test('an amount of a favourite is cleared when the currency changes, by a tab or by hand (review, probe D)', async () => {
+    await mount(async (w) => {
+      await favourite(w, { name: 'Taxi', amount: 3_000 });
+      await favourite(w, { name: 'App', amount: 1_250, accountId: w.usd.id });
+    });
+    const pickAccount = async (name: string) => {
+      await press(/^From, /);
+      await fireEvent.press(within(await screen.findByTestId('account-picker')).getByText(name));
+    };
+    await chip('App, $12.50');
+    await tab('Transfer');
+    await tab('Expense');
+    expect(button('From, Cash')).toBeTruthy();
+    expect(amount()).toHaveTextContent('0');
+    await chip('Taxi, 3,000');
+    await pickAccount('Bank');
+    expect(amount()).toHaveTextContent('3,000');
+    await pickAccount('Dollars');
+    expect(amount()).toHaveTextContent('0.00');
+    // Cleared, not hidden.
+    await pickAccount('Cash');
+    expect(amount()).toHaveTextContent('0');
+    // A typed amount stays when the account is changed by hand.
+    await type('7');
+    await pickAccount('Dollars');
+    expect(amount()).toHaveTextContent('7.00');
+  });
+
+  test('a typed amount is cleared by a favourite without one in another currency only', async () => {
+    await mount(async (w) => {
+      await favourite(w, { name: 'Lunch', accountId: w.bank.id });
+      await favourite(w, { name: 'App', accountId: w.usd.id });
+    });
+    await type('7', '000');
+    await chip('Lunch');
+    expect(amount()).toHaveTextContent('7,000');
+    await chip('App');
+    expect(amount()).toHaveTextContent('0.00');
   });
 
   test("an earlier favourite's amount is known as such after a look at another tab", async () => {
@@ -321,7 +397,6 @@ describe('tapping a favourite', () => {
     await chip('Taxi, 3,000');
     await chip('Taxi, 3,000');
     const { onClick } = button('Save expense').props;
-    const touch = { stopPropagation: () => {}, persist: () => {}, nativeEvent: {} };
     await act(async () => {
       onClick(touch);
       onClick(touch); // before the first tap has rendered
@@ -495,7 +570,17 @@ describe('Save as favourite', () => {
 });
 
 describe('a favourite that could not be saved', () => {
-  test('the retry saves it from the payment, which stays as it was, also after changes in the form', async () => {
+  /** Everything on the screen that could still change the payment. */
+  const expectLocked = () => {
+    expect(screen.getByText(PAID)).toBeTruthy();
+    for (const id of ['keypad', 'favourites', 'suggested', 'payee-suggestions']) expect(screen.queryByTestId(id)).toBeNull();
+    for (const label of ['Payee', 'Name / note', 'Rate']) expect(screen.queryByLabelText(label)).toBeNull();
+    const names = screen.getAllByRole('button').map((b) => b.props.accessibilityLabel);
+    expect(names.filter((n) => /^(Category|From|To|Rate|Repeat|Today|Yesterday|Pick a date|Split)/.test(n))).toEqual([]);
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+  };
+
+  test('the payment can only be read while its favourite waits; the retry saves the favourite', async () => {
     const w = await mount(async (w) => void (await favourite(w, { name: 'Bread', amount: 500 })));
     const save = jest.spyOn(w.s, 'saveFavourite').mockRejectedValueOnce(new Error('disk full'));
     await type('3', '000');
@@ -507,11 +592,10 @@ describe('a favourite that could not be saved', () => {
     expect(before).toHaveLength(1);
     expect(mockBack).not.toHaveBeenCalled();
 
-    // Nothing here can start another payment, and the button says what it still does.
-    expect(screen.queryByRole('tab', { name: 'Transfer' })).toBeNull();
-    expect(screen.queryByTestId('favourites')).toBeNull();
-    await type('9');
-    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Other');
+    expectLocked();
+    expect(screen.getByLabelText('Amount, 3,000')).toBeTruthy();
+    expect(screen.getByLabelText('Payee, Careem')).toBeTruthy();
+    expect(screen.getByLabelText('From, Cash')).toBeTruthy();
     await fireEvent.changeText(screen.getByLabelText('Name'), 'Taxi');
     await turn('Remember the amount', false);
     await turn('Remember the amount', true);
@@ -531,9 +615,6 @@ describe('a favourite that could not be saved', () => {
     await turn('Save as favourite', true);
     await press('Save expense');
     await screen.findByText(FAILED);
-    // Not even a Repeat chosen now can make a second payment.
-    await press('Repeat, Never');
-    await press('Every month');
     await turn('Save as favourite', false);
     await press('Done');
     await closed();
@@ -554,12 +635,150 @@ describe('a favourite that could not be saved', () => {
     await type('0');
     await press('Save changes');
     await screen.findByText(FAILED);
-    await type('0');
+    expectLocked();
     await press('Save favourite');
     await closed();
     expect(update).toHaveBeenCalledTimes(1);
     expect((await payments(w.repo)).map((t) => t.amount)).toEqual([-70_000]);
     expect(await stored(w.repo)).toMatchObject([{ name: 'Shell', amount: 70_000 }]);
+  });
+
+  test('a foreign payment shows its rate, and its date and note', async () => {
+    const w = await mount(async (w) => ({ accountId: w.usd.id }));
+    jest.spyOn(w.s, 'saveFavourite').mockRejectedValueOnce(new Error('disk full'));
+    await type('5');
+    await press(/^Rate, /);
+    await fireEvent.changeText(screen.getByLabelText('Rate'), '1,400');
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Lunch');
+    await press('Yesterday');
+    await pickCategory('Fuel');
+    await turn('Save as favourite', true);
+    await press('Save expense');
+    await screen.findByText(FAILED);
+    expectLocked();
+    for (const row of ['Amount, $5.00', 'Rate, 1 USD = 1,400 IQD', 'Note, Lunch', 'Category, Fuel', 'From, Dollars'])
+      expect(screen.getByLabelText(row)).toBeTruthy();
+    expect(screen.getByLabelText(/^Date, Yesterday/)).toBeTruthy();
+  });
+
+  test('tabs and fields are locked while it saves; then Done only closes (review, probe A)', async () => {
+    const w = await mount();
+    const answer = hold(w.s, 'saveFavourite');
+    await type('3', '000');
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Careem');
+    await turn('Save as favourite', true);
+    await tapSave();
+    await waitFor(() => expect(w.s.saveFavourite).toHaveBeenCalled());
+    await tab('Transfer');
+    await tab('Expense');
+    await type('9');
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Other');
+    await fireEvent.changeText(screen.getByLabelText('Name / note'), 'Other');
+    expect([amount().props.children, value('Payee'), value('Name / note')]).toEqual(['3,000', 'Careem', '']);
+    await act(async () => answer.fail(new Error('offline')));
+    expect(await screen.findByText(FAILED)).toBeTruthy();
+    expectLocked();
+    await turn('Save as favourite', false);
+    await press('Done');
+    await closed();
+    expect((await payments(w.repo)).map((t) => t.amount)).toEqual([-3_000]);
+  });
+
+  test('a look at Transfer during the save does not lose the message (review, probe A2)', async () => {
+    const w = await mount();
+    const answer = hold(w.s, 'saveFavourite');
+    await type('5');
+    await pickCategory('Fuel');
+    await turn('Save as favourite', true);
+    await tapSave();
+    await waitFor(() => expect(w.s.saveFavourite).toHaveBeenCalled());
+    await tab('Transfer');
+    await act(async () => answer.fail(new Error('offline')));
+    expect(await screen.findByText(FAILED)).toBeTruthy();
+    expectLocked();
+  });
+
+  test('a chip tapped while the payment is written changes nothing (review, probe C)', async () => {
+    const w = await mount(async (w) => void (await favourite(w, { name: 'Bread', amount: 500 })));
+    const answer = hold(w.s, 'addTransaction');
+    await type('3', '000');
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Careem');
+    await turn('Save as favourite', true);
+    await tapSave();
+    await chip('Bread, 500');
+    expect(amount()).toHaveTextContent('3,000');
+    await act(async () => answer.goOn());
+    await closed();
+    expect((await payments(w.repo)).map((t) => t.amount)).toEqual([-3_000]);
+    expect((await stored(w.repo)).map((f) => [f.name, f.amount])).toEqual([['Bread', 500], ['Careem', 3_000]]);
+  });
+
+  test('closing during the save leaves the screen once (review, probe E)', async () => {
+    const w = await mount();
+    const answer = hold(w.s, 'addTransaction');
+    await type('5');
+    await tapSave();
+    await press('Close');
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    await act(async () => answer.goOn());
+    await waitFor(async () => expect(await payments(w.repo)).toHaveLength(1));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  test('gone from the screen (the phone\'s Back) during the save: it does not leave the next screen', async () => {
+    const w = await mount();
+    const answer = hold(w.s, 'addTransaction');
+    await type('5');
+    await tapSave();
+    await screen.unmount();
+    await act(async () => answer.goOn());
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  test('a foreign payment whose schedule failed: no chip or tab can start another one (review, probe B)', async () => {
+    const w = await mount(async (w) => {
+      await favourite(w, { name: 'App', amount: 1_250, accountId: w.usd.id });
+      await favourite(w, { name: 'Taxi', amount: 3_000 });
+      return { accountId: w.usd.id };
+    });
+    jest.spyOn(w.s, 'createSchedule').mockRejectedValueOnce(new Error('disk full'));
+    await type('5');
+    await press('Repeat, Never');
+    await press('Every month');
+    await press('Save expense');
+    await screen.findByText(/^Transaction saved, but the schedule/);
+    expect(screen.queryByTestId('favourites')).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    // What the form shows is what the row and its schedule get, and then the favourite's turn comes with the same row.
+    await type('0');
+    await press('Save expense');
+    await closed();
+    const rows = await payments(w.repo);
+    const [schedule] = await w.repo.list<ScheduledTransaction>('scheduled_transactions');
+    expect(rows.map((t) => [t.amount, t.scheduleId])).toEqual([[-5_000, schedule.id]]);
+    expect(schedule.amount).toBe(-5_000);
+  });
+
+  test('schedule failed, Repeat off, then the favourite failed: still that one row', async () => {
+    const w = await mount(async (w) => ({ accountId: w.usd.id }));
+    jest.spyOn(w.s, 'createSchedule').mockRejectedValueOnce(new Error('disk full'));
+    jest.spyOn(w.s, 'saveFavourite').mockRejectedValueOnce(new Error('disk full'));
+    await type('5');
+    await pickCategory('Fuel');
+    await press('Repeat, Never');
+    await press('Every month');
+    await press('Save expense');
+    await screen.findByText(/^Transaction saved, but the schedule/);
+    await press('Repeat, Every month');
+    await press('Never');
+    await turn('Save as favourite', true);
+    await press('Save expense');
+    await screen.findByText(FAILED);
+    expectLocked();
+    await press('Save favourite');
+    await closed();
+    expect((await payments(w.repo)).map((t) => [t.amount, t.scheduleId])).toEqual([[-500, null]]);
+    expect(await stored(w.repo)).toMatchObject([{ name: 'Fuel', amount: 500 }]);
   });
 
   test('a payment that failed itself is tried again, and makes no favourite before', async () => {
