@@ -1,0 +1,374 @@
+import { shiftDays } from '../schedule';
+import type { Account, Transaction } from '../types';
+import { APP_PARSERS } from './parsers';
+import { captureTokens, findAmounts, matchShape, nameKey, nameText, readAmount } from './text';
+import type {
+  AmountToken,
+  CaptureAction,
+  CaptureContext,
+  CaptureCurrency,
+  CaptureItem,
+  CaptureRule,
+  CheckReason,
+  Decision,
+  Guess,
+  NameRange,
+  Reading,
+  Similar,
+} from './types';
+import { guessMessage, hasStopWord } from './words';
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+const REPEAT_WINDOW_MS = 10 * MINUTE_MS;
+const MOVE_WINDOW_MS = 60 * MINUTE_MS;
+const DUPLICATE_DAYS = 1;
+const SCHEDULE_DAYS = 3;
+const HISTORY_DAYS = 180;
+const HISTORY_MIN_ROWS = 2;
+const DUPLICATES_SHOWN_MS = 90 * DAY_MS;
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Date and time in the phone's time zone. */
+export function postedDate(ms: number): { date: string; time: string } {
+  const d = new Date(ms);
+  return {
+    date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+    time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+  };
+}
+
+const isWithinDays = (a: string, b: string, days: number) => a >= shiftDays(b, -days) && a <= shiftDays(b, days);
+/** A scheduled payment is often made some days early or late. */
+const windowFor = (t: Transaction) => (t.scheduleId === null ? DUPLICATE_DAYS : SCHEDULE_DAYS);
+
+// ---------- Accounts, payees, categories ----------
+
+/** The account, if a captured amount in `currency` can go there. "I owe" accounts are off budget. */
+function usableAccount(id: string | null, currency: CaptureCurrency | null, ctx: CaptureContext): Account | null {
+  const account = ctx.accounts.find((a) => a.id === id);
+  return account && !account.deleted && !account.closed && account.type !== 'liability' && account.currency === currency ? account : null;
+}
+
+function appAccount(pkg: string, currency: CaptureCurrency | null, ctx: CaptureContext): Account | null {
+  const app = ctx.apps.find((a) => a.pkg === pkg);
+  if (!app || currency === null) return null;
+  return usableAccount(currency === 'IQD' ? app.iqdAccountId : app.usdAccountId, currency, ctx);
+}
+
+const livePayeeId = (id: string | null, ctx: CaptureContext) => ctx.payees.find((p) => p.id === id && !p.deleted)?.id ?? null;
+
+/** The payee a name was taught for, else the payee with that very name. */
+function payeeForName(name: string, ctx: CaptureContext): string | null {
+  const key = nameKey(name);
+  if (key === '') return null;
+  const taught = livePayeeId(ctx.names.find((n) => n.key === key)?.payeeId ?? null, ctx);
+  return taught ?? ctx.payees.find((p) => !p.deleted && nameKey(p.name) === key)?.id ?? null;
+}
+
+/**
+ * The payee's default category, else the one that leads their spending of the last 180 days. Null when two lead, or
+ * when the leader is hidden, deleted or a system category.
+ */
+export function guessCategory(payeeId: string | null, date: string, ctx: CaptureContext): string | null {
+  const payee = ctx.payees.find((p) => p.id === payeeId && !p.deleted);
+  if (!payee) return null;
+  const usable = (id: string | null) =>
+    ctx.categories.find((c) => c.id === id && !c.deleted && !c.hidden && c.systemKey === null)?.id ?? null;
+  const byDefault = usable(payee.defaultCategoryId);
+  if (byDefault) return byDefault;
+
+  const since = shiftDays(date, -HISTORY_DAYS);
+  const counts = new Map<string, number>();
+  for (const t of ctx.transactions) {
+    if (t.deleted || t.payeeId !== payee.id || t.kind !== 'normal' || t.amount >= 0 || t.date < since || t.date > date) continue;
+    if (t.categoryId !== null) counts.set(t.categoryId, (counts.get(t.categoryId) ?? 0) + 1);
+  }
+  const [first, second] = [...counts].sort((a, b) => b[1] - a[1]);
+  if (!first || first[1] < HISTORY_MIN_ROWS || first[1] === second?.[1]) return null;
+  return usable(first[0]);
+}
+
+// ---------- The same payment, seen another way ----------
+
+type Query = { itemId: string; pkg: string; postedAt: number; accountId: string; currency: CaptureCurrency; signedAmount: number };
+
+/** Whether an item stands for this row: it wrote the row or the other leg of its transfer, or was matched to it. */
+const isLinked = (i: CaptureItem, t: Transaction) =>
+  i.transactionId !== null && (i.transactionId === t.id || i.transactionId === t.transferPeerId);
+
+/** Whether the item itself wrote the row that it names. */
+const isEntered = (i: CaptureItem) => i.transactionId !== null && (i.status === 'entered' || i.status === 'saved');
+
+const liveRow = (id: string | null, ctx: CaptureContext) => ctx.transactions.find((t) => t.id === id && !t.deleted);
+
+/** The nearest in time of the things found; the first one of two that are as near. */
+function nearest<T>(found: { postedAt: number; value: T }[], postedAt: number): T | null {
+  const distance = (f: { postedAt: number }) => Math.abs(f.postedAt - postedAt);
+  return found.reduce<{ postedAt: number; value: T } | null>((best, f) => (best && distance(best) <= distance(f) ? best : f), null)?.value ?? null;
+}
+
+/** The rows that messages of other apps entered at most 60 minutes away. */
+function rowsOfOtherApps(q: Query, ctx: CaptureContext): { postedAt: number; row: Transaction }[] {
+  return ctx.items.flatMap((i) => {
+    if (i.id === q.itemId || i.pkg === q.pkg || !isEntered(i) || Math.abs(i.postedAt - q.postedAt) > MOVE_WINDOW_MS) return [];
+    const row = liveRow(i.transactionId, ctx);
+    return row ? [{ postedAt: i.postedAt, row }] : [];
+  });
+}
+
+/** The leg in this account of a move that the other app's message entered, unless another message was matched to it. */
+function enteredLeg(q: Query, otherAccountId: string, ctx: CaptureContext): string | null {
+  const legs = rowsOfOtherApps(q, ctx).flatMap(({ postedAt, row }) => {
+    if (row.kind !== 'transfer' || row.accountId !== otherAccountId) return [];
+    const leg = liveRow(row.transferPeerId, ctx);
+    const matches = leg?.accountId === q.accountId && leg.amount === q.signedAmount;
+    const isTaken = ctx.items.some((i) => i.id !== q.itemId && i.transactionId === row.transferPeerId);
+    return leg && matches && !isTaken ? [{ postedAt, value: leg.id }] : [];
+  });
+  return nearest(legs, q.postedAt);
+}
+
+/** A plain payment from another app's message that may be the other half of a move. */
+function otherSide(q: Query, ctx: CaptureContext): Similar | null {
+  const rows = rowsOfOtherApps(q, ctx).filter(
+    ({ row }) =>
+      row.kind === 'normal' &&
+      row.accountId !== q.accountId &&
+      row.amount === -q.signedAmount &&
+      ctx.accounts.find((a) => a.id === row.accountId)?.currency === q.currency,
+  );
+  const transactionId = nearest(rows.map(({ postedAt, row }) => ({ postedAt, value: row.id })), q.postedAt);
+  return transactionId === null ? null : { kind: 'other_side', transactionId };
+}
+
+/** A message of the same app with the same amount: an update of this one, or a second equal payment. */
+function sameAgain(q: Query, ctx: CaptureContext): Similar | null {
+  const items = ctx.items.filter((i) => {
+    const isIgnored = i.status === 'done' && i.transactionId === null;
+    if (i.id === q.itemId || i.pkg !== q.pkg || isIgnored || Math.abs(i.postedAt - q.postedAt) > REPEAT_WINDOW_MS) return false;
+    if (i.signedAmount !== null) return i.signedAmount === q.signedAmount && i.currency === q.currency;
+    // An item that was matched to a row may have no amount of its own.
+    const row = liveRow(i.transactionId, ctx);
+    return row?.amount === q.signedAmount && ctx.accounts.find((a) => a.id === row.accountId)?.currency === q.currency;
+  });
+  const itemId = nearest(items.map((i) => ({ postedAt: i.postedAt, value: i.id })), q.postedAt);
+  return itemId === null ? null : { kind: 'item', itemId };
+}
+
+/**
+ * A row of the same account and amount about the same day. Rows of the same app's other messages do not count: two
+ * equal payments hours apart are two payments. Rows of another app do, because both apps can report one move.
+ */
+function sameRow(q: Query, ctx: CaptureContext): Similar | null {
+  const { date } = postedDate(q.postedAt);
+  const row = ctx.transactions.find(
+    (t) =>
+      !t.deleted &&
+      t.accountId === q.accountId &&
+      t.amount === q.signedAmount &&
+      isWithinDays(t.date, date, windowFor(t)) &&
+      t.id !== q.itemId &&
+      t.transferPeerId !== q.itemId &&
+      !ctx.items.some((i) => i.id !== q.itemId && i.pkg === q.pkg && isLinked(i, t)),
+  );
+  return row ? { kind: 'transaction', transactionId: row.id } : null;
+}
+
+function sameSchedule(q: Query, ctx: CaptureContext): Similar | null {
+  const { date } = postedDate(q.postedAt);
+  const schedule = ctx.schedules.find(
+    (s) =>
+      !s.deleted &&
+      s.nextDate !== null &&
+      isWithinDays(s.nextDate, date, SCHEDULE_DAYS) &&
+      // A scheduled transfer also has a side in the other account.
+      ((s.accountId === q.accountId && s.amount === q.signedAmount) ||
+        (s.transferAccountId === q.accountId && s.amount === -q.signedAmount)),
+  );
+  return schedule ? { kind: 'schedule', scheduleId: schedule.id } : null;
+}
+
+/** What may already stand for this payment, so that it is not entered twice. */
+export function findSimilar(q: Query, ctx: CaptureContext): Similar | null {
+  return otherSide(q, ctx) ?? sameAgain(q, ctx) ?? sameRow(q, ctx) ?? sameSchedule(q, ctx);
+}
+
+export type PossibleDuplicate = { itemId: string; captured: Transaction; other: Transaction };
+
+/**
+ * Captured rows of the last 90 days beside a row that came another way (typed, scheduled, imported) with the same
+ * account and amount about the same day. Every row is in one pair at most, the nearest dates first.
+ */
+export function possibleDuplicates(items: CaptureItem[], transactions: Transaction[], now: number): PossibleDuplicate[] {
+  const live = transactions.filter((t) => !t.deleted);
+  const byId = new Map(live.map((t) => [t.id, t]));
+  const linked = new Set(items.flatMap((i) => (i.transactionId === null ? [] : [i.transactionId])));
+  const keyOf = (t: Transaction) => `${t.accountId}|${t.amount}`;
+  const others = new Map<string, Transaction[]>();
+  for (const t of live) {
+    if (linked.has(t.id) || (t.transferPeerId !== null && linked.has(t.transferPeerId))) continue;
+    const same = others.get(keyOf(t));
+    if (same) same.push(t);
+    else others.set(keyOf(t), [t]);
+  }
+
+  const daysApart = (p: PossibleDuplicate) => Math.abs(Date.parse(p.captured.date) - Date.parse(p.other.date));
+  const candidates = items.flatMap((i) => {
+    const captured = i.transactionId === null ? undefined : byId.get(i.transactionId);
+    // A row with a schedule was not written from the message: the owner said that it is that bill.
+    if (!captured || !isEntered(i) || i.keepBoth || captured.scheduleId !== null || i.postedAt < now - DUPLICATES_SHOWN_MS) return [];
+    return (others.get(keyOf(captured)) ?? [])
+      .filter((other) => isWithinDays(other.date, captured.date, windowFor(other)))
+      .map((other) => ({ itemId: i.id, captured, other }));
+  });
+  const used = new Set<string>();
+  return candidates
+    .sort((a, b) => daysApart(a) - daysApart(b))
+    .filter(({ captured, other }) => {
+      if (used.has(captured.id) || used.has(other.id)) return false;
+      used.add(captured.id).add(other.id);
+      return true;
+    });
+}
+
+// ---------- What a message means ----------
+
+/** Only a rule that the owner taught sets `rule`; without it the message can only be checked. */
+type Meaning = Guess & { rule: CaptureRule | null; payeeId: string | null };
+
+/** The meaning taught for this wording. Null when no rule matches, or when the matching ones do not agree. */
+function taughtMeaning(item: CaptureItem, text: string, ctx: CaptureContext): Meaning | null {
+  const tokens = captureTokens(text);
+  if (tokens.length === 0) return null;
+  const matches = ctx.rules.flatMap((rule) => {
+    const match = rule.pkg === item.pkg ? matchShape(rule.shape, tokens) : null;
+    if (!match) return [];
+    const payeeId = match.name ? payeeForName(nameText(text, tokens, match.name), ctx) : livePayeeId(rule.payeeId, ctx);
+    return [{ rule, name: match.name, payeeId }];
+  });
+  if (matches.length === 0) return null;
+
+  // A wording without a name is the more exact one, so it says who was paid.
+  const exact = matches.filter((m) => m.name === null);
+  const best = exact.length > 0 ? exact : matches;
+  const [{ rule, name, payeeId }] = best;
+  const agrees = (r: CaptureRule) =>
+    r.action === rule.action &&
+    // The amount of a message that is not a payment means nothing.
+    (r.action === 'ignore' ||
+      (r.amountIndex === rule.amountIndex &&
+        r.currency === rule.currency &&
+        r.reading === rule.reading &&
+        (!isMove(r.action) || r.otherAccountId === rule.otherAccountId)));
+  if (!matches.every((m) => agrees(m.rule))) return null;
+  if (rule.action !== 'ignore' && best.some((m) => m.payeeId !== payeeId)) return null;
+  return { rule, action: rule.action, amountIndex: rule.amountIndex, name, payeeId };
+}
+
+function guessedMeaning(item: CaptureItem, text: string, ctx: CaptureContext): Meaning {
+  const guess = APP_PARSERS.find((p) => p.packages.includes(item.pkg))?.parse(text) ?? guessMessage(text);
+  const payeeId = guess.name ? payeeForName(nameText(text, captureTokens(text), guess.name), ctx) : null;
+  return { ...guess, rule: null, payeeId };
+}
+
+const isMove = (action: CaptureAction | null) => action === 'move_out' || action === 'move_in';
+
+const SIGN: Record<Exclude<CaptureAction, 'ignore'>, 1 | -1> = { spent: -1, move_out: -1, money_in: 1, refund: 1, move_in: 1 };
+
+/** The amount in minor units when it is certain, else null, and the reading to show in the form. */
+function readToken(token: AmountToken | undefined, rule: CaptureRule | null): { minor: number | null; reading: Reading; currency: CaptureCurrency | null } {
+  if (!token) return { minor: null, reading: rule?.reading ?? 'plain', currency: rule?.currency ?? null };
+  const currency = token.currency ?? rule?.currency ?? null;
+  // `25,000` alone: the owner taught the currency.
+  const options = token.currency === null && currency !== null ? readAmount(token.number, currency).options : token.options;
+  const taught = options.find((o) => o.reading === rule?.reading);
+  const option = taught ?? options.at(0);
+  const isCertain =
+    !token.alwaysAsk && (token.sure || taught !== undefined) && (rule === null || currency === rule.currency);
+  return { minor: isCertain && option ? option.minor : null, reading: option?.reading ?? rule?.reading ?? 'plain', currency };
+}
+
+/** The first of these reasons in the order of `CheckReason`. */
+const firstReason = (reasons: [CheckReason, boolean][]) => reasons.find(([, applies]) => applies)?.[0] ?? null;
+
+/**
+ * What to do with a message. Only wording that the owner taught is entered or marked done; everything else is checked.
+ * Nothing here approves a transaction.
+ */
+export function decide(item: CaptureItem, ctx: CaptureContext): Decision {
+  const text = item.text ?? '';
+  const meaning = taughtMeaning(item, text, ctx) ?? guessedMeaning(item, text, ctx);
+  const { rule, action, name, payeeId } = meaning;
+  if (rule && action === 'ignore') return { kind: 'done', transactionId: null };
+
+  const token = meaning.amountIndex === null ? undefined : findAmounts(text)[meaning.amountIndex];
+  const { minor, reading, currency } = readToken(token, rule);
+  const account = appAccount(item.pkg, currency, ctx);
+  const otherAccount = isMove(action) && rule ? usableAccount(rule.otherAccountId, currency, ctx) : null;
+  const { date, time } = postedDate(item.postedAt);
+  const signedAmount = minor === null || action === null || action === 'ignore' ? null : SIGN[action] * minor;
+  const categoryId = action === 'spent' || action === 'refund' ? guessCategory(payeeId, date, ctx) : null;
+
+  const check = (reason: CheckReason): Decision => ({
+    kind: 'check',
+    reason,
+    prefill: {
+      action,
+      amountIndex: token ? meaning.amountIndex : null,
+      name,
+      reading,
+      accountId: account?.id ?? null,
+      payeeId,
+      otherAccountId: otherAccount?.id ?? null,
+      categoryId,
+    },
+    signedAmount,
+    currency,
+  });
+
+  if (!rule) return check('new_message');
+  if (hasStopWord(text)) return check('stop_word');
+  if (signedAmount === null || currency === null) return check('amount');
+  if (!account || (isMove(action) && (!otherAccount || otherAccount.id === account.id))) return check('no_account');
+
+  const q: Query = { itemId: item.id, pkg: item.pkg, postedAt: item.postedAt, accountId: account.id, currency, signedAmount };
+  if (sameAgain(q, ctx)) return check('same_again');
+
+  const isUnknownName = isNameUnknown(rule, name, payeeId);
+  const leg = otherAccount && !isUnknownName ? enteredLeg(q, otherAccount.id, ctx) : null;
+  if (leg !== null) return { kind: 'done', transactionId: leg };
+
+  const reason = firstReason([
+    ['other_side', otherSide(q, ctx) !== null],
+    ['already_entered', sameRow(q, ctx) !== null],
+    ['scheduled', sameSchedule(q, ctx) !== null],
+    ['money_in', action === 'money_in' || action === 'refund'],
+    ['new_name', isUnknownName],
+  ]);
+  if (reason) return check(reason);
+  return {
+    kind: 'enter',
+    entry: {
+      accountId: account.id,
+      signedAmount,
+      currency,
+      // A transfer has no payee.
+      payeeId: otherAccount ? null : payeeId,
+      categoryId,
+      otherAccountId: otherAccount?.id ?? null,
+      date,
+      time,
+    },
+  };
+}
+
+/**
+ * Whether the message names somebody that the rule does not settle. A move taught with a name in its place would take
+ * money sent to anybody for a move to the owner's other account, so only the exact wording of a move is certain.
+ */
+function isNameUnknown(rule: CaptureRule, name: NameRange | null, payeeId: string | null): boolean {
+  if (isMove(rule.action)) return name !== null;
+  return payeeId === null && (name !== null || rule.payeeId !== null);
+}
