@@ -154,8 +154,8 @@ const categories = [
 ] as unknown as Category[];
 const noop = () => {};
 const splits = [
-  { categoryId: null, text: '' },
-  { categoryId: null, text: '' },
+  { categoryId: null, text: '', note: null },
+  { categoryId: null, text: '', note: null },
 ];
 
 test('the category list shrinks so the search field and the list fit above the keyboard together', async () => {

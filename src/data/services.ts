@@ -37,7 +37,13 @@ export type AddTransactionInput = {
   categorySource?: 'manual' | 'captured';
 };
 
-export type SplitInput = { categoryId: string; amount: number; name?: string | null };
+export type SplitInput = {
+  /** The stored part this one is (replaceSplits only): its row is changed, not replaced. */
+  id?: string;
+  categoryId: string;
+  amount: number;
+  name?: string | null;
+};
 
 export type TransactionPatch = Partial<
   Pick<
@@ -150,16 +156,29 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     if (sum !== amount) throw new Error(`Split amounts (${sum}) must equal the amount (${amount})`);
   }
 
-  async function writeSplits(tx: Repository, t: Transaction, currency: CurrencyCode, splits: SplitInput[]): Promise<void> {
-    const iqds = splitIqd(splits.map((s) => s.amount), currency, t.rateMilli, t.amountIqd);
+  /** `stored`: the parts there are now. The ones given again keep their row, the others are deleted. */
+  async function writeSplits(
+    tx: Repository,
+    t: Transaction,
+    currency: CurrencyCode,
+    splits: SplitInput[],
+    stored: Subtransaction[] = [],
+  ): Promise<void> {
+    const was = splits.map((s) => stored.find((old) => old.id === s.id));
+    for (const old of stored) if (!was.includes(old)) await tx.softDelete('subtransactions', old.id);
+    // The same money keeps its dinar values, also when another device rounded them another way.
+    const isSameMoney =
+      splits.length === stored.length &&
+      splits.every((s, i) => was[i]?.amount === s.amount) &&
+      stored.reduce((sum, old) => sum + old.amountIqd, 0) === t.amountIqd;
+    const iqds = isSameMoney
+      ? was.map((old) => old!.amountIqd)
+      : splitIqd(splits.map((s) => s.amount), currency, t.rateMilli, t.amountIqd);
     for (let i = 0; i < splits.length; i++) {
-      await tx.upsert<Subtransaction>('subtransactions', {
-        transactionId: t.id,
-        categoryId: splits[i].categoryId,
-        amount: splits[i].amount,
-        amountIqd: iqds[i],
-        name: splits[i].name ?? null,
-      });
+      const old = was[i];
+      const next = { categoryId: splits[i].categoryId, amount: splits[i].amount, amountIqd: iqds[i], name: splits[i].name ?? null };
+      if (old && (Object.keys(next) as (keyof typeof next)[]).every((k) => old[k] === next[k])) continue;
+      await tx.upsert<Subtransaction>('subtransactions', { ...(old ? editable(old) : {}), transactionId: t.id, ...next });
     }
   }
 
@@ -344,13 +363,15 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
 
     /**
      * Sets a split's (or a normal row's, which becomes a split) amount, rate and splits in one write:
-     * the old subtransactions are soft-deleted and the new ones inserted. Needs at least two splits.
+     * a part given with its `id` keeps its row, other stored parts are soft-deleted, new ones inserted. Needs at least two.
      */
     async replaceSplits(id: string, input: ReplaceSplitsInput): Promise<Transaction> {
       assertInt(input.amount, 'amount');
       if (input.rateMilli !== undefined) assertRate(input.rateMilli);
       if (input.date !== undefined) assertDate(input.date);
       if (input.splits.length < 2) throw new Error('A split needs at least two parts');
+      const ids = input.splits.flatMap((s) => s.id ?? []);
+      if (new Set(ids).size < ids.length) throw new Error('A part of a split is given twice');
       return repo.transaction(async (tx) => {
         const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
         if (t.kind !== 'split' && t.kind !== 'normal') throw new Error(`Cannot split a ${t.kind} transaction`);
@@ -377,9 +398,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           rateMilli,
           amountIqd: toIqd(input.amount, account.currency, rateMilli),
         });
-        for (const old of await tx.list<Subtransaction>('subtransactions', { transactionId: t.id }))
-          await tx.softDelete('subtransactions', old.id);
-        await writeSplits(tx, parent, account.currency, input.splits);
+        const stored = await tx.list<Subtransaction>('subtransactions', { transactionId: t.id });
+        await writeSplits(tx, parent, account.currency, input.splits, stored);
         return parent;
       });
     },

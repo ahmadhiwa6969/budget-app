@@ -23,6 +23,11 @@ const ContentMaxCtx = createContext<number | undefined>(undefined);
  */
 export const useSheetContentMax = () => useContext(ContentMaxCtx);
 
+const RoomCtx = createContext(0);
+
+/** The height a sheet has for its content before it gets too tall, with or without the keyboard. For a list between fixed parts. */
+export const useSheetRoom = () => useContext(RoomCtx);
+
 export function Sheet({
   visible,
   onClose,
@@ -58,7 +63,7 @@ export function Sheet({
         <View testID="sheet" style={[styles.sheet, { paddingBottom }]}>
           <View style={styles.handle} />
           {Platform.OS === 'web' ? (
-            children
+            <RoomCtx.Provider value={room}>{children}</RoomCtx.Provider>
           ) : (
             // Takes its content's height, so it only scrolls when there is less room than that.
             <ScrollView
@@ -67,7 +72,9 @@ export function Sheet({
               keyboardShouldPersistTaps="handled"
               alwaysBounceVertical={false}
             >
-              <ContentMaxCtx.Provider value={contentMax}>{children}</ContentMaxCtx.Provider>
+              <RoomCtx.Provider value={room}>
+                <ContentMaxCtx.Provider value={contentMax}>{children}</ContentMaxCtx.Provider>
+              </RoomCtx.Provider>
             </ScrollView>
           )}
         </View>

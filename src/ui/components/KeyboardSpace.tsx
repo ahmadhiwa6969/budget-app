@@ -201,7 +201,7 @@ type ViewRef = React.ComponentRef<typeof View>;
 const SCROLL_AGAIN_MS = 350;
 
 type Scroller = {
-  reveal: (block: ViewRef) => void;
+  reveal: (block: ViewRef, end?: 'top' | 'bottom') => void;
   /** The ref of what the number keypad writes to: in view when the keypad comes back. */
   target: React.RefObject<React.RefObject<ViewRef | null> | null>;
 };
@@ -221,13 +221,13 @@ export function KeyboardScrollView(props: Omit<ScrollViewProps, 'onScroll' | 'on
   const target = useRef<React.RefObject<ViewRef | null>>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  /** Calls back with the smallest scroll from `from` that shows the block; its top if it does not fit. */
-  const reach = useCallback((block: ViewRef, done: (from: (y: number) => number) => void) => {
+  /** Calls back with the smallest scroll from `from` that shows the block; only this `end` of it if it does not fit. */
+  const reach = useCallback((block: ViewRef, done: (from: (y: number) => number) => void, end: 'top' | 'bottom' = 'top') => {
     const content = scroll.current?.getInnerViewRef();
     if (!content) return;
     scroll.current?.getNativeScrollRef()?.measure((_x, _y, _w, room) =>
       block.measureLayout(content, (_left, y, _width, height) =>
-        done((from) => (y < from || height > room ? y : Math.max(from, y + height - room))),
+        done((from) => (height > room && end === 'bottom' ? y + height - room : y < from || height > room ? y : Math.max(from, y + height - room))),
       ),
     );
   }, []);
@@ -262,7 +262,7 @@ export function KeyboardScrollView(props: Omit<ScrollViewProps, 'onScroll' | 'on
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const scroller = useMemo<Scroller>(
-    () => ({ target, reveal: (block) => twice(() => reach(block, (from) => go(from(offset.current), true))) }),
+    () => ({ target, reveal: (block, end) => twice(() => reach(block, (from) => go(from(offset.current), true), end)) }),
     [go, reach, twice],
   );
   return (
@@ -282,7 +282,8 @@ export function KeyboardScrollView(props: Omit<ScrollViewProps, 'onScroll' | 'on
 /**
  * For a field with something below it to see while typing (suggestions, an error): while the field has the keyboard, the
  * whole block is kept in view. `block` goes on the View around both, `field` on the TextInput. `show` brings the block
- * into view once, without a keyboard too: for what a tap has just opened, maybe below the edge.
+ * into view once, without a keyboard too: for what a tap has just opened, maybe below the edge. Of a block that does not fit
+ * it shows the top, or the `end` asked for.
  */
 export function useReveal() {
   const scroller = useContext(ScrollerCtx);
@@ -294,9 +295,12 @@ export function useReveal() {
   }, [isTyping, scroller]);
   useEffect(reveal, [reveal]);
   const field = useMemo(() => ({ onFocus: () => setFocused(true), onBlur: () => setFocused(false) }), []);
-  const show = useCallback(() => {
-    if (ref.current) scroller?.reveal(ref.current);
-  }, [scroller]);
+  const show = useCallback(
+    (end?: 'top' | 'bottom') => {
+      if (ref.current) scroller?.reveal(ref.current, end);
+    },
+    [scroller],
+  );
   // onLayout: the suggestions or the error can also come later.
   return { block: { ref, onLayout: reveal }, field, show };
 }

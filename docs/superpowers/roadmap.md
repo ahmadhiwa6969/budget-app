@@ -23,12 +23,13 @@ reviews → APK → merge to main after tests pass.
   More → Favourites to change, order and delete them. Synced via `budget_settings`; no new table.
 - 4e (part): restore a budget from a backup file (**not yet checked on a phone**). More → Backup and export: choose a file, compare it with the
   budget in the app, confirm. A copy of the present budget is kept on the phone first. Android only.
+- 4e (part): splits that are quick to enter (**not yet checked on a phone**). The app's own keypad, Rest, Split evenly and a note per part; the
+  sheet and the form say what is missing. An edit keeps the notes and writes only the parts that changed.
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
 ## Next, in order
-1. **4e Quality** — split transactions UI polish, attachments
-   (receipt photo), Google sign-in.
+1. **4e Quality** — attachments (receipt photo), Google sign-in.
 
 ## Parked minors (from reviews)
 - 4e restore: a backup over 50 MB is refused, so a budget of about 80,000 transactions or more can export a file that it can't restore. Say so at export time.
@@ -109,6 +110,23 @@ reviews → APK → merge to main after tests pass.
   3. Swipe the chips row to Edit, change a favourite, and go back twice with the phone's Back: Add still has what was typed.
   4. More → Favourites: move, change and delete one; the name field and Save stay above the keyboard; an Arabic name reads well.
   5. Two quick taps on Save, and Back during a save: one payment, and one screen closes.
+- 4e splits: Split evenly replaces the amounts that were typed, and has no undo.
+- 4e splits: a part that goes the other way than its payment (only from another device or a file) can be kept or typed anew, not entered.
+- 4e splits: two devices that edit one split offline can mix it (a note from one, amounts from the other), so that the parts don't add up. The split
+  then says so when it is opened, and is put right by hand.
+- 4e splits: with the largest text on a 360x640 phone one or two parts show at a time; the list scrolls.
+- 4e splits: when only the payment of another device's change has arrived, and not yet its parts, saving that payment here takes the split for
+  damaged and writes the old parts again, over the other device's.
+- Web only: a payment's split or new rate is written, but the reply is lost. `Don't split` and Save then leave a split without parts; for a payment
+  without a split, putting the old rate back and saving isn't written. Opening it again shows what is stored.
+- 4e splits need a device check:
+  1. Split 47,250 over two categories: category, amount, category, Rest, Done, Save. No system keyboard opens except to search a category.
+  2. Three parts, the state and the whole keypad are above the navigation bar; with six parts the list scrolls under the finger.
+  3. Note: the keyboard opens by itself, the field and Done stay above it, and the keypad is back in its place at once after Done.
+  4. The phone's Back in the category list and in a note returns to the parts.
+  5. Close an unfinished split: the form shows why Save is grey, and a tap on that row opens the split again.
+  6. Change the note of one part of an old split; the other notes and amounts are the same after a sync.
+  7. The largest font size, and TalkBack: `Part 1, Groceries, 12,250`, and the state is read out when it changes.
 - 4d: every sample text is invented. Needs real samples from FIB, FastPay and SuperQi, then per-app parsers (`APP_PARSERS`);
   the gate's rules and the word lists (declined, scale words, fees, balances) are unverified, above all in Kurdish.
 - 4d: fees beside an amount and repayments to "I owe" accounts are entered by hand.
