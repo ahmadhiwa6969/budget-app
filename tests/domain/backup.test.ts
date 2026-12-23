@@ -152,9 +152,9 @@ describe('the checksum', () => {
 
   test('names with every kind of character pass, also once a file has turned half an emoji into a replacement character', async () => {
     const b = await emptyBudget();
-    const names = ['خبز 🍞 \ufefb', 'a\u0000\u0007\u2028"\\/', 'half \ud83c', '\udf5e half', '\ufffd', '🍞\ud83c🍞'];
+    const names = ['خبز 🍞 \ufefb', 'a\u0000\u0007\u2028"\\/', 'half \ud83c', '\udf5e half', 'a\udf5eb', '\ufffd', '🍞\ud83c🍞'];
     const { payees } = JSON.parse(text);
-    const list = async (t: TableName) => (t === 'payees' ? names.map((name, i) => ({ ...payees[i], name, defaultCategoryId: null })) : b.repo.list(t));
+    const list = async (t: TableName) => (t === 'payees' ? names.map((name, i) => ({ ...payees[0], id: `${payees[0].id.slice(0, -1)}${i}`, name, defaultCategoryId: null })) : b.repo.list(t));
     const file = await exportJson({ ...b.repo, list } as typeof b.repo);
     expect(await messageOf(file)).toBe('accepted');
     // An engine that writes the half as it is, not as an escape: the file then holds a replacement character.
@@ -174,6 +174,9 @@ describe('the checksum', () => {
     // Backups made with it exist: when this fails, the way it is made must go back, not the value here.
     const file = { version: 1, exportedAt: NOW.toISOString(), budget: null, payees: [{ name: 'خبز 🍞', sort: -5, big: 1310500000000, hidden: false, target: { amount: 1.5 }, icon: null }] };
     expect(await checksumOf(file, pacer())).toBe('cd78f212');
+    // The value of the Android and the web build of the first version. What Babel makes of the code must not change it.
+    const halves = { payees: [{ name: 'a\udf5eb' }, { name: 'x\ud83c' }, { name: '\ud83c\ud83c\udf5e\udf5e y\ufffd' }] };
+    expect(await checksumOf(halves, pacer())).toBe('ce390ff0');
   });
 });
 

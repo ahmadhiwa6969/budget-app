@@ -22,18 +22,25 @@ const MOST_SEEN = 10_000;
 // What kind of value follows, or that one ended. No character has a number below 0.
 const [END, NULL, TRUE, FALSE, NUMBER, TEXT, LIST, OBJECT] = [-1, -2, -3, -4, -5, -6, -7, -8];
 
-/**
- * Half an emoji has no form in a file: some engines write an escape, others a replacement character. So neither counts, and
- * the app's own export is never refused for one.
- */
-const HALVES_RE = /[\ud800-\udfff\ufffd]/gu;
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
 
-/** A text as one number. */
-function numberOf(text: string, isClean = false): number {
+/**
+ * A text as one number. Half an emoji has no form in a file: some engines write an escape, others a replacement character.
+ * So neither counts, and the app's own export is never refused for one. Character codes and no regular expression: Babel
+ * rewrites one with the flag `u` for some builds, and then it matches something else.
+ */
+function numberOf(text: string): number {
   let h = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
-    if (c >= 0xd800 && !isClean) return numberOf(text.replace(HALVES_RE, ''), true);
+    if (c >= 0xd800) {
+      if (isHigh(c) && i + 1 < text.length && isLow(text.charCodeAt(i + 1))) {
+        h = step(step(h, c), text.charCodeAt(++i)); // a whole one
+        continue;
+      }
+      if (c <= 0xdfff || c === 0xfffd) continue;
+    }
     h = (h * 1000003 + c) | 0; // `step`, without a call for every character
   }
   return mix(step(h, END));
