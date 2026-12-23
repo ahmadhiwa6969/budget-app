@@ -405,3 +405,20 @@ describe('Edit in the Add form', () => {
     expect(screen.queryByRole('button', { name: 'Edit favourites' })).toBeNull();
   });
 });
+
+test('the widget\'s + while a payment is being edited opens an empty form, not a copy of that payment', async () => {
+  let id = '';
+  await open(
+    () => `/add?id=${id}`,
+    async () => {
+      const row = await world.s.addTransaction({ accountId: world.cash.id, date: '2026-12-01', amount: -9_000, payeeName: 'Rent office' });
+      id = row.id;
+    },
+  );
+  await screen.findByRole('header', { name: 'Edit transaction' });
+  expect(amount()).toHaveTextContent('9,000');
+  await act(async () => require('expo-router').router.setParams({ id: undefined }));
+  await screen.findByRole('header', { name: 'Add' });
+  expect(amount()).toHaveTextContent('0');
+  expect(screen.getByLabelText('Payee').props.value).toBe('');
+});

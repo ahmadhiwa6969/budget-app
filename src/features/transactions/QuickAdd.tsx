@@ -59,6 +59,8 @@ export function QuickAdd({
   if (edit && (edit.kind === 'adjustment' || edit.kind === 'revaluation')) return <ReadOnly tx={edit} data={data} onClose={leave} />;
   return (
     <Editor
+      // A link (the widget's +) can turn this screen from editing one payment to a new one: nothing typed or loaded carries over.
+      key={id ?? 'new'}
       data={data}
       favourites={favourites}
       initialMode={mode ?? 'expense'}
