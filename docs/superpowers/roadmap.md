@@ -29,6 +29,7 @@ reviews → APK → merge to main after tests pass.
    (receipt photo), Google sign-in, backup to file.
 
 ## Parked minors (from reviews)
+- 4e restore: a backup over 50 MB is refused, so a budget of about 80,000 transactions or more can export a file that it can't restore. Say so at export time.
 - Payoff sheet: system keyboard can cover the keypad while the interest field is focused.
 - Reports: ~13 passes over data per change; fine at a few thousand rows — memoize if slow.
 - Uncategorised spending is excluded from Reports/Forecast.

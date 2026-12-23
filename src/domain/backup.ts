@@ -17,6 +17,7 @@ import { FAVOURITE_PREFIX, favouriteValue, parseFavourites } from './favourites'
 import { toIqd } from './money';
 import { pacer, type Pause } from './pacer';
 import { occurrenceAt } from './schedule';
+import { ADJUSTMENT_NAME } from './importPlan';
 import { impliedRate, isLiabilityTransfer } from './transfers';
 import type {
   Account,
@@ -88,6 +89,8 @@ export type Backup = {
   loose: Loose;
   /** False for a file of an older app: nobody can tell then whether something is missing from it. */
   hasChecksum: boolean;
+  /** Settings that can't be restored, since a character that the server refuses would be lost from them. */
+  leftOut: number;
 };
 
 // ---------- Values ----------
@@ -124,11 +127,13 @@ const orNull =
     v === null || check(v);
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-const isMonth: Check = (v) => typeof v === 'string' && v.length === 7 && MONTH_RE.test(v);
+const isAnyMonth: Check = (v) => typeof v === 'string' && v.length === 7 && MONTH_RE.test(v);
+/** Of an assignment or a target: the app counts these from the present month, and can't write one before the year 1000. */
+const isMonth: Check = (v) => isAnyMonth(v) && (v as string) >= '1000';
 const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-/** A day of the calendar. Any year: an import takes the dates it is given. */
+/** A day of the calendar. Any year: an import takes the dates it is given, also `05/01/0026`. */
 const isDate: Check = (v) => {
-  if (typeof v !== 'string' || v.length !== 10 || v[7] !== '-' || !isMonth(v.slice(0, 7)) || !/^\d\d$/.test(v.slice(8))) return false;
+  if (typeof v !== 'string' || v.length !== 10 || v[7] !== '-' || !isAnyMonth(v.slice(0, 7)) || !/^\d\d$/.test(v.slice(8))) return false;
   const [year, month, day] = [Number(v.slice(0, 4)), Number(v.slice(5, 7)), Number(v.slice(8))];
   const isLeap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   return day >= 1 && day <= (month === 2 && isLeap ? 29 : DAYS[month - 1]);
@@ -138,10 +143,11 @@ const isScheduleDate: Check = (v) => isDate(v) && (v as string) >= '1000' && (v 
 const isTime: Check = (v) => typeof v === 'string' && v.length === 5 && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const INSTANT_RE = /T([01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
 /** As Date.toISOString writes it. */
-const isInstant: Check = (v) => typeof v === 'string' && v.length === 24 && INSTANT_RE.test(v) && isDate(v.slice(0, 10));
+const isInstant: Check = (v) => typeof v === 'string' && v.length === 24 && v >= '1000' && INSTANT_RE.test(v) && isDate(v.slice(0, 10));
 
 const isTarget: Check = (v) => {
-  if (!isObject(v) || !isPositive(v.amount)) return false;
+  // 0 as well: "Make it a plan" rounds the payment to dinars.
+  if (!isObject(v) || !isAmount(v.amount) || (v.amount as number) < 0) return false;
   switch (v.type as Target['type']) {
     case 'monthly':
     case 'refill':
@@ -364,15 +370,15 @@ async function readTable<T extends TableName>(name: T, list: unknown, pause: Pau
  * values of the imported rows, each rounded by up to half a dinar, and a 10 MB file holds fewer than half a million rows.
  */
 const IMPORT_ROUNDING = 250_000;
-/** An imported row has a name-based id (version 5), and so has every row that was restored into another budget. */
-const maybeImported = (t: Transaction) => t.id[14] === '5';
+/** Its id is a name-based one (version 5), but so is every id that was restored into another budget: hence the name too. */
+const isImportAdjustment = (t: Transaction) => t.kind === 'adjustment' && t.id[14] === '5' && t.name === ADJUSTMENT_NAME;
 
 /** Whether amount, dinar value and rate belong together, for the currency of the account. */
 function isWorth(t: Transaction, { currency }: Account): boolean {
   if (currency === 'IQD') return t.rateMilli === 1000 && t.amountIqd === t.amount;
   if (t.kind === 'revaluation') return true;
   const iqd = toIqd(t.amount, currency, t.rateMilli);
-  if (t.kind === 'adjustment' && maybeImported(t)) return Math.abs(iqd - t.amountIqd) <= IMPORT_ROUNDING;
+  if (isImportAdjustment(t)) return Math.abs(iqd - t.amountIqd) <= IMPORT_ROUNDING;
   // One side of an exchange has the rate that its two amounts imply, rounded.
   return iqd === t.amountIqd || (t.kind === 'transfer' && impliedRate(t.amount, currency, t.amountIqd) === t.rateMilli);
 }
@@ -506,6 +512,13 @@ async function checkTogether(rows: BackupRows, pause: Pause): Promise<Loose> {
 }
 
 /**
+ * The settings as the server takes them. Half an emoji can be replaced: that breaks no JSON, and the id of a setting is made
+ * from its key as if it had been. Without a character 0 the id would belong to another key, so such a setting is left out.
+ */
+const cleanSettings = (settings: BudgetSetting[]): BudgetSetting[] =>
+  settings.filter((s) => !`${s.key}${s.value}`.includes('\0')).map((s) => ({ ...s, key: cleanText(s.key), value: cleanText(s.value) }));
+
+/**
  * The budget that the app uses, of the rows in `budgets`. There are more when the app was set up, failed to remember the new
  * budget's id and was set up again: each try writes a row. The app goes on with the one whose id it remembered, so all
  * categories belong to that one (there are always some), and nothing reads the others again.
@@ -539,7 +552,9 @@ export async function readBackup(text: string, pause: Pause = pacer()): Promise<
   // Last, when the values are known to be of the right kind. Of the file as it is: the rows above are cleaned.
   const hasChecksum = has(file, 'checksum');
   must(!hasChecksum || file.checksum === (await checksumOf(file, pause)));
-  return { exportedAt: exportedAt as string, budget, rows, loose, hasChecksum };
+  const settings = rows.budget_settings;
+  rows.budget_settings = cleanSettings(settings);
+  return { exportedAt: exportedAt as string, budget, rows, loose, hasChecksum, leftOut: settings.length - rows.budget_settings.length };
 }
 
 // ---------- Summary ----------
@@ -585,11 +600,11 @@ const BILL_KEY_RE = /^((?:week|month|year)\|[A-Z]{3}\|)([pnc]):([\s\S]*)$/;
 
 /**
  * The backup as rows of the budget `budgetId`. The same one when it is from that budget; otherwise every id is a new one,
- * always the same for the same budget and file. `leftOut` counts settings that may hold ids where this version can't find
- * them.
+ * always the same for the same budget and file. `leftOut` counts the settings that `backup` lacks already and
+ * those that may hold ids where this version can't find them.
  */
 export async function remapBackup(backup: Backup, budgetId: string, pause: Pause = pacer()): Promise<{ backup: Backup; leftOut: number }> {
-  if (backup.budget.id === budgetId) return { backup, leftOut: 0 };
+  if (backup.budget.id === budgetId) return { backup, leftOut: backup.leftOut };
   const known = new Map([[backup.budget.id, budgetId]]);
   const newId = (old: string): string => {
     let next = known.get(old);
@@ -632,6 +647,6 @@ export async function remapBackup(backup: Backup, budgetId: string, pause: Pause
   });
   return {
     backup: { ...backup, budget: rows.budgets[0], rows },
-    leftOut: backup.rows.budget_settings.length - rows.budget_settings.length,
+    leftOut: backup.leftOut + backup.rows.budget_settings.length - rows.budget_settings.length,
   };
 }

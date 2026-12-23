@@ -34,16 +34,21 @@ one or losing the present one by accident.
      up, and that fit the server's column; days, months and times that exist; a dinar value that belongs to the amount, the rate and the
      account's currency; the sides and category a row of its kind has; a schedule whose next date follows from its rule and count; one
      assignment per category and month; settings under their own id. A row is written and synced whole, so these always hold.
+     A category's target may be 0: `Make it a plan` rounds a small payment to dinars. Months of assignments and targets begin with the year
+     1000, which no screen goes before; the date of a transaction may be earlier, since an import takes the dates of its file.
+     Only the balance adjustment of an import, known by its name and the kind of its id, may be off by the rounding of the rows it sums up.
    - **Rows that don't fit together are accepted,** because the app itself can hold and export them: rows sync one by one, the last write wins.
      They are counted, by kind, and stay as they are, so the app treats them after the restore as it did before:
      a transaction in a deleted account (in no account, but in the budget's sums) · in a deleted category (`Needs a category`; an
      assignment there is ignored) · without its payee · a category without its group (not in Plan) · a transfer whose other side was deleted
      or says something else (each side counts in its own account) · a split whose parts don't add up (the rest needs a category).
-     Not counted, since one device alone leaves them behind: a deleted account in shortcuts, favourites and schedules, a deleted schedule
-     in the payments it entered, and parts of a deleted split.
+     Not counted, since no sum changes or one device alone leaves them behind: a deleted account in shortcuts, favourites and schedules; a
+     deleted category in favourites, schedules and the default of a payee; a deleted payee in favourites and schedules; a deleted schedule in the
+     payments it entered; and parts of a deleted split.
    - **System categories:** at least one Ready to Assign. Two devices that set up at once give two; the other two may be missing in a
      budget set up only half, and the app adds them at its next start (`repairSystemCategories`).
-   - **Characters the server refuses** in a name or memo (0, half an emoji) are taken out.
+   - **Characters the server refuses** in a name or memo (0, half an emoji) are taken out. In a setting, half an emoji becomes a replacement
+     character, which breaks no JSON and keeps the key's id. A setting with a character 0 is left out and counted (`leftOut`).
    - **Unknown** tables or columns come from a newer app: refuse. **Missing** ones because the file is older: `scheduled_transactions` and
      `budget_settings` are empty; a column that no row has gets the default of the schema (`schedule_id`: none), else refuse. Missing in some
      rows only is damage.

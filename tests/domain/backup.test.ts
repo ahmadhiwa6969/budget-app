@@ -10,6 +10,7 @@ import {
   BACKUP_DAMAGED, BACKUP_SHAPES, BACKUP_TOO_BIG, BACKUP_TOO_NEW, type Backup, BackupError, countLater, MAX_BACKUP_BYTES, NOT_A_BACKUP,
   readBackup, remapBackup, summarise,
 } from '../../src/domain/backup';
+import { iqdValue } from '../../src/domain/balances';
 import { BILL_DISMISSED_PREFIX, budgetSettingId } from '../../src/domain/budgetSettings';
 import { checksumOf } from '../../src/domain/checksum';
 import { suggestMapping } from '../../src/domain/importPlan';
@@ -303,7 +304,8 @@ const damages: [string, (f: Json) => void][] = [
   // Categories
   ['no Ready to Assign', (f) => { f.categories.find((c) => c.systemKey === 'rta')!.systemKey = null; }],
   ['a target without an amount', (f) => { f.categories.find((c) => c.target)!.target = { type: 'monthly' }; }],
-  ['a target of nothing', (f) => { f.categories.find((c) => c.target)!.target.amount = 0; }],
+  ['a target below nothing', (f) => { f.categories.find((c) => c.target)!.target.amount = -1; }],
+  ['a target by a month before the year 1000', (f) => { f.categories.find((c) => c.target?.type === 'by_date')!.target.date = '0027-12'; }],
   ['a target on an eighth weekday', (f) => { f.categories.find((c) => c.target?.type === 'weekly')!.target.weekday = 7; }],
   ['a target by a thirteenth month', (f) => { f.categories.find((c) => c.target?.type === 'by_date')!.target.date = '2027-13'; }],
   ['a monthly target with a weekday', (f) => { f.categories.find((c) => c.target?.type === 'monthly')!.target.weekday = 1; }],
@@ -327,6 +329,14 @@ const damages: [string, (f: Json) => void][] = [
   ['a dollar amount with another rate', (f) => { inAccount(f, 'Dollars', 'normal').rateMilli *= 2; }],
   ['a dollar split with another dinar value', (f) => { inAccount(f, 'Dollars', 'split').amountIqd += 1; }],
   ['a dollar adjustment with quite another dinar value', (f) => { inAccount(f, 'Dollars', 'adjustment').amountIqd *= 10; }],
+  ['a dollar starting balance that is a cent off, in a budget that was restored into another one', (f) => {
+    const t = tx(f, (x) => x.accountId === accountOf(f, 'Dollars') && x.name === 'Starting balance');
+    t.id = t.id.slice(0, 14) + '5' + t.id.slice(15);
+    t.amount += 1;
+  }],
+  ['a dollar adjustment that is a cent off, named like that of an import but without its kind of id', (f) => {
+    Object.assign(tx(f, (x) => x.accountId === accountOf(f, 'Dollars') && x.name === 'Starting balance'), { name: 'Balance adjustment before import', amount: 1 });
+  }],
   ['a dollar starting balance that is a cent off', (f) => { tx(f, (t) => t.accountId === accountOf(f, 'Dollars') && t.name === 'Starting balance').amount += 1; }],
   ['a dollar transfer in the direction that its dinars are not', (f) => { inAccount(f, 'Dollars', 'transfer').amount *= -1; }],
   ['a dollar transfer with another rate', (f) => { inAccount(f, 'Dollars', 'transfer').rateMilli *= 2; }],
@@ -368,6 +378,8 @@ const damages: [string, (f: Json) => void][] = [
   // The rest
   ['two assignments for one category and month', (f) => { f.assignments.push({ ...f.assignments[0], id: MISSING }); }],
   ['a month that does not exist', (f) => { f.assignments[0].month = '2026-00'; }],
+  ['a month before the year 1000', (f) => { f.assignments[0].month = '0026-12'; }],
+  ['a change date before the year 1000', (f) => { f.payees[0].updatedAt = '0026-12-01T10:00:00.000Z'; }],
   ['a shortcut into its own account', (f) => { f.transfer_shortcuts[0].toAccountId = f.transfer_shortcuts[0].fromAccountId; }],
   ['a shortcut of less than nothing', (f) => { f.transfer_shortcuts[0].amount = -5; }],
   ['a rate for dinars', (f) => { f.rates[0].currency = 'IQD'; }],
@@ -564,6 +576,18 @@ describe('budgets that the app allows although rows do not fit together', () => 
     expect(await messageOf(changed((f) => { inAccount(f, 'Cash', 'normal').date = date; }))).toBe('accepted');
   });
 
+  test('a plan to pay off a debt with a payment that is worth less than half a dinar', async () => {
+    const { repo, services, cat } = await emptyBudget();
+    // As PayoffSheet stores it: 0.01 lira are 0.41 dinars.
+    const rate = { id: MISSING, budgetId: BUDGET, updatedAt: NOW.toISOString(), deleted: false, currency: 'TRY', rateMilli: 41_000, source: 'manual', effectiveAt: NOW.toISOString(), cleared: false } as const;
+    const amount = iqdValue(1, 'TRY', [rate])!;
+    expect(amount).toBe(0);
+    const food = await cat('Groceries');
+    await services.updateCategory(food, { target: { type: 'monthly', amount } });
+    const { rows } = await readBackup(await exportJson(repo));
+    expect(rows.categories.find((c) => c.id === food)!.target).toEqual({ type: 'monthly', amount: 0 });
+  });
+
   test('−0 is read as 0', async () => {
     const { rows } = await readBackup(text.replace(/"sort": 0,/, '"sort": -0,'));
     expect(rows.accounts.some((a) => Object.is(a.sort, -0))).toBe(false);
@@ -574,6 +598,49 @@ describe('budgets that the app allows although rows do not fit together', () => 
     const key = 'theme:x';
     const file = changed((f) => { f.budget_settings.push({ ...f.budget_settings[0], id: budgetSettingId(BUDGET, key), key, value: '?' }); });
     expect((await readBackup(file)).rows.budget_settings).toContainEqual(expect.objectContaining({ key, value: '?' }));
+  });
+});
+
+describe('settings with characters that the server refuses', () => {
+  const file = (settings: [key: string, value: string][]) =>
+    changed((f) => { for (const [key, value] of settings) f.budget_settings.push({ ...f.budget_settings[0], id: budgetSettingId(BUDGET, key), key, value }); });
+  const added = async (key: string, value: string) => {
+    const { rows, leftOut } = await readBackup(file([[key, value]]));
+    return { leftOut, row: rows.budget_settings.find((s) => s.id === budgetSettingId(BUDGET, key)) };
+  };
+  const bill = `${BILL_DISMISSED_PREFIX}month|IQD|n:`;
+
+  test('without any, none is left out', async () => {
+    expect((await readBackup(text)).leftOut).toBe(0);
+  });
+
+  test('a key that keeps its id is cleaned', async () => {
+    expect(await added(`${bill}half \ud83c`, '1')).toEqual({ leftOut: 0, row: expect.objectContaining({ key: `${bill}half \ufffd` }) });
+    expect(await added(`${bill}خبز 🍞`, '1')).toEqual({ leftOut: 0, row: expect.objectContaining({ key: `${bill}خبز 🍞` }) });
+  });
+
+  test('a key that its id would no longer belong to is left out, and counted', async () => {
+    expect(await added(`${bill}a\u0000b`, '1')).toEqual({ leftOut: 1, row: undefined });
+    const backup = await readBackup(file([[`${bill}a\u0000b`, '1'], ['theme:x', '?']]));
+    expect((await remapBackup(backup, BUDGET)).leftOut).toBe(1);
+    expect((await remapBackup(backup, OTHER_BUDGET)).leftOut).toBe(2);
+  });
+
+  test('a favourite stays one that can be read', async () => {
+    const { value } = JSON.parse(text).budget_settings.find((s: any) => s.key.startsWith(FAVOURITE_PREFIX));
+    const key = `${FAVOURITE_PREFIX}${MISSING}`;
+    const nameOf = (row: any) => parseFavourites([row])[0].name;
+    // Written as escapes, these are ordinary letters to the server.
+    const escaped = JSON.stringify({ ...JSON.parse(value), name: 'a\u0000b \ud83c' });
+    expect(await added(key, escaped)).toEqual({ leftOut: 0, row: expect.objectContaining({ value: escaped }) });
+    const raw = await added(key, JSON.stringify({ ...JSON.parse(value), name: 'half X' }).replace('X', '\ud83c'));
+    expect(raw.leftOut).toBe(0);
+    expect(nameOf(raw.row)).toBe('half \ufffd');
+  });
+
+  test('a value of an unknown kind is cleaned, or left out where a character would be lost', async () => {
+    expect(await added('theme:x', 'half \ud83c')).toEqual({ leftOut: 0, row: expect.objectContaining({ value: 'half \ufffd' }) });
+    expect(await added('theme:x', 'a\u0000b')).toEqual({ leftOut: 1, row: undefined });
   });
 });
 
