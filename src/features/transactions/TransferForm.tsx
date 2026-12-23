@@ -5,7 +5,7 @@ import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
 import { isLiabilityTransfer } from '../../domain/transfers';
 import type { TransferShortcut } from '../../domain/types';
-import { Chip } from '../../ui/components';
+import { Chip, closeKeyboard, KeyboardScrollView } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { useBudget, useServices } from '../data';
@@ -84,6 +84,11 @@ export function TransferForm({ common }: { common: FormCommon }) {
     received: { digits: fitDigits(received, toCur), set: setReceived, currency: toCur },
   }[field];
 
+  /** The keypad now writes here; it is hidden while the keyboard is open. */
+  const typeInto = (field: Field) => {
+    closeKeyboard();
+    setTarget(field);
+  };
   const applyShortcut = (s: TransferShortcut) => {
     setFromId(s.fromAccountId);
     setToId(s.toAccountId);
@@ -156,9 +161,9 @@ export function TransferForm({ common }: { common: FormCommon }) {
   const shortcuts = edit ? [] : data.shortcuts;
   return (
     <>
-      <ScrollView style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
         {shortcuts.length > 0 ? (
-          <ScrollView testID="shortcuts" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shortcuts}>
+          <ScrollView testID="shortcuts" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shortcuts} keyboardShouldPersistTaps="handled">
             {shortcuts.map((s) => (
               <Chip key={s.id} label={s.name} onPress={() => applyShortcut(s)} />
             ))}
@@ -169,7 +174,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
           currency={fromCur}
           name={common.name}
           onName={common.setName}
-          onPress={() => setTarget('amount')}
+          onPress={() => typeInto('amount')}
           active={field === 'amount'}
         />
         <AccountChips label="From" testID="from-accounts" accounts={accounts} selectedId={fromId} onPick={pickFrom} />
@@ -180,7 +185,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
               label="You received"
               value={receivedMinor > 0 ? formatMoney(receivedMinor, toCur) : 'None'}
               sub={amount > 0 && receivedMinor > 0 ? `Rate ${impliedRateLabel(amount, fromCur, receivedMinor, toCur)}` : undefined}
-              onPress={() => setTarget('received')}
+              onPress={() => typeInto('received')}
               active={field === 'received'}
             />
           ) : null}
@@ -188,7 +193,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
             <FormRow
               label="Fee"
               value={feeMinor > 0 ? formatMoney(feeMinor, fromCur) : 'None'}
-              onPress={() => setTarget('fee')}
+              onPress={() => typeInto('fee')}
               active={field === 'fee'}
             />
           ) : null}
@@ -217,7 +222,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
             />
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardScrollView>
       <SaveBar
         label={edit ? 'Save changes' : 'Save transfer'}
         disabled={!canSave}

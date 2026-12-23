@@ -6,7 +6,7 @@ import { postedDate, readMessage } from '../../domain/capture/decide';
 import { captureTokens, nameText } from '../../domain/capture/text';
 import { type CaptureAction, type CaptureContext, type CaptureItem } from '../../domain/capture/types';
 import { formatMoney } from '../../domain/money';
-import { Button, Chip, useKeyboardLift } from '../../ui/components';
+import { Button, Chip, KeyboardScrollView, KeyboardSpace, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { registerItems } from '../accounts/balances';
 import { ScreenHeader } from '../categories/ScreenHeader';
@@ -121,14 +121,7 @@ function CheckForm({
   const reasons = useMemo(() => checkReasons(withoutSimilar(item), reading, ctx), [item, reading, ctx]);
   // The second tap of a double tap in the list must not answer anything here.
   const isOpened = useSettled('');
-  const lift = useKeyboardLift();
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const payeeTop = useRef(0);
-  // The payee is the only field on the screen itself; the category search is in a sheet of its own.
-  const isTyping = lift > 0 && sheet === null;
-  useEffect(() => {
-    if (isTyping) scroll.current?.scrollTo({ y: payeeTop.current, animated: true });
-  }, [isTyping]);
+  const isTyping = useScreenKeyboard().lift > 0;
 
   const { action, amount } = draft;
   const { accounts, others, currency, currencies, account, other, categoryId, name, notices, form, nextTime } = checked;
@@ -152,9 +145,9 @@ function CheckForm({
     });
 
   return (
-    <View testID="capture-form" style={[screen.root, { paddingBottom: lift }]}>
+    <KeyboardSpace testID="capture-form" style={screen.root}>
       <ScreenHeader title={app} onBack={onBack} />
-      <ScrollView ref={scroll} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <Text style={screen.muted}>{`${dateLabel(posted.date)} ${posted.time}`}</Text>
         {reasons.map((r) => (
           <Text key={r} style={styles.warning}>
@@ -199,30 +192,28 @@ function CheckForm({
         ) : null}
 
         {isPayment ? (
-          <View onLayout={(e) => (payeeTop.current = e.nativeEvent.layout.y)}>
-            <Card>
-              {hasPayee ? (
-                <PayeeField
-                  value={draft.payee}
-                  onChange={(payee) => change({ payee, isPayeeTyped: payee !== '' })}
-                  payees={ctx.payees}
-                  transactions={ctx.transactions}
-                />
-              ) : null}
-              <FormRow label="Account" value={account?.name ?? noAccount} onPress={accounts.length > 0 ? () => setSheet('account') : undefined} />
-              {isMove ? (
-                <FormRow label="Other account" value={other?.name ?? 'Choose'} onPress={others.length > 0 ? () => setSheet('other') : undefined} />
-              ) : (
-                <FormRow label="Category" value={category ? categoryName(category) : 'Needs a category'} onPress={() => setSheet('category')} />
-              )}
-              <DateRow date={draft.date} time={null} onChange={(date) => change({ date })} />
-            </Card>
-          </View>
+          <Card>
+            {hasPayee ? (
+              <PayeeField
+                value={draft.payee}
+                onChange={(payee) => change({ payee, isPayeeTyped: payee !== '' })}
+                payees={ctx.payees}
+                transactions={ctx.transactions}
+              />
+            ) : null}
+            <FormRow label="Account" value={account?.name ?? noAccount} onPress={accounts.length > 0 ? () => setSheet('account') : undefined} />
+            {isMove ? (
+              <FormRow label="Other account" value={other?.name ?? 'Choose'} onPress={others.length > 0 ? () => setSheet('other') : undefined} />
+            ) : (
+              <FormRow label="Category" value={category ? categoryName(category) : 'Needs a category'} onPress={() => setSheet('category')} />
+            )}
+            <DateRow date={draft.date} time={null} onChange={(date) => change({ date })} />
+          </Card>
         ) : null}
 
         {nextTime ? <Text style={screen.muted}>{nextTime}</Text> : null}
         <Button variant="ghost" label="Remove" busy={busy === 'remove'} disabled={busy !== null || !isOpened} onPress={() => onAct('remove', (t) => removeCapture(t, item.id))} />
-      </ScrollView>
+      </KeyboardScrollView>
 
       <View testID="save-bar" style={styles.bar}>
         <View style={styles.barContent}>
@@ -279,7 +270,7 @@ function CheckForm({
           onClose={() => setSheet(null)}
         />
       ) : null}
-    </View>
+    </KeyboardSpace>
   );
 }
 

@@ -5,7 +5,7 @@ import { parseRate } from "../../domain/money";
 import { effectiveRate } from "../../domain/rates";
 import type { RateEntry } from "../../domain/types";
 import { plainRate } from "../../platform/export";
-import { Button } from "../../ui/components";
+import { Button, useReveal } from "../../ui/components";
 import { theme } from "../../ui/theme";
 import { useRateServices } from "../data";
 import { useAction } from "../shared/useAction";
@@ -57,6 +57,7 @@ export function RateCard({
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
   const { run, busy, error } = useAction();
+  const { block, field } = useReveal();
 
   const mine = entries.filter((e) => e.currency === currency);
   const live = newest(mine.filter((e) => e.source === "live"));
@@ -105,35 +106,39 @@ export function RateCard({
       ) : effective !== null ? (
         <Text style={screen.muted}>{`Using ${formatRate(effective)}`}</Text>
       ) : null}
-      <View style={screen.row}>
-        <TextInput
-          accessibilityLabel={`${currency} manual rate`}
-          placeholder="Manual rate (IQD)"
-          placeholderTextColor={theme.color.muted}
-          keyboardType="decimal-pad"
-          value={text}
-          onChangeText={(t) => {
-            setText(t);
-            setInvalid(false);
-          }}
-          style={styles.input}
-        />
-        <Button
-          variant="dark"
-          label={`Save ${currency} rate`}
-          disabled={busy}
-          onPress={save}
-        />
+      <View {...block} style={styles.entry}>
+        <View style={screen.row}>
+          <TextInput
+            accessibilityLabel={`${currency} manual rate`}
+            placeholder="Manual rate (IQD)"
+            placeholderTextColor={theme.color.muted}
+            keyboardType="decimal-pad"
+            value={text}
+            onChangeText={(t) => {
+              setText(t);
+              setInvalid(false);
+            }}
+            style={styles.input}
+            {...field}
+          />
+          <Button
+            variant="dark"
+            label={`Save ${currency} rate`}
+            disabled={busy}
+            onPress={save}
+          />
+        </View>
+        {invalid ? (
+          <Text style={screen.error}>Enter a rate like 1310 or 1310.5</Text>
+        ) : null}
+        {error ? <Text style={screen.error}>{error}</Text> : null}
       </View>
-      {invalid ? (
-        <Text style={screen.error}>Enter a rate like 1310 or 1310.5</Text>
-      ) : null}
-      {error ? <Text style={screen.error}>{error}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  entry: { gap: theme.space(2) },
   input: {
     flex: 1,
     minWidth: 120,

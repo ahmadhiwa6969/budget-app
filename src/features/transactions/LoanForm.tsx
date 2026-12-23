@@ -4,7 +4,7 @@ import { today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney, parseRate } from '../../domain/money';
 import { effectiveRate } from '../../domain/rates';
-import { Chip } from '../../ui/components';
+import { Chip, closeKeyboard, KeyboardScrollView } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useBudget, useRepo, useServices } from '../data';
 import { useAction } from '../shared/useAction';
@@ -113,6 +113,12 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
     setTarget('amount');
   };
 
+  /** The keypad now writes here; it is hidden while the keyboard is open. */
+  const typeInto = (next: typeof target) => {
+    closeKeyboard();
+    setTarget(next);
+  };
+
   const save = () =>
     run(async () => {
       await writeLoan(repo, services, {
@@ -135,14 +141,14 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
       label={borrowed ? 'You received' : 'They received'}
       value={receivedMinor > 0 ? formatMoney(receivedMinor, toCur, { withCode: true }) : 'None'}
       sub={amount > 0 && receivedMinor > 0 ? `Rate ${impliedRateLabel(amount, fromCur, receivedMinor, toCur)}` : undefined}
-      onPress={() => setTarget('received')}
+      onPress={() => typeInto('received')}
       active={field === 'received'}
     />
   ) : null;
 
   return (
     <>
-      <ScrollView testID="loan-form" style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView testID="loan-form" style={styles.scroll} contentContainerStyle={formStyles.section}>
         <View testID="loan-kinds" style={formStyles.chipRow}>
           {LOAN_KINDS.map((k) => (
             <Chip key={k.kind} compact label={k.label} selected={k.kind === kind} onPress={() => pickKind(k.kind)} />
@@ -153,7 +159,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
           currency={fromCur}
           name={common.name}
           onName={common.setName}
-          onPress={cross ? () => setTarget('amount') : undefined}
+          onPress={cross ? () => typeInto('amount') : undefined}
           active={cross && field === 'amount'}
         />
         <View style={styles.people}>
@@ -186,7 +192,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
           ) : null}
           <DateRow date={common.date} time={common.time} onChange={common.setDate} />
         </Card>
-      </ScrollView>
+      </KeyboardScrollView>
       <SaveBar
         label="Save loan"
         disabled={!canSave}

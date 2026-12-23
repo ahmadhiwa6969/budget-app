@@ -35,6 +35,7 @@ export function PlanWithRegister() {
             testID="account-switcher"
             horizontal
             showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             style={styles.switcherScroll}
             contentContainerStyle={styles.switcher}
           >

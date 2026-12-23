@@ -5,7 +5,7 @@ import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-na
 import { ACCOUNT_HAS_TRANSACTIONS, canDeleteAccount, today } from '../../data/serviceUtils';
 import { formatMoney } from '../../domain/money';
 import type { Account, CategoryGroup } from '../../domain/types';
-import { Button, Chip, Sheet } from '../../ui/components';
+import { Button, Chip, KeyboardSpace, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useRateServices, useServices } from '../data';
 import { NameSheet } from '../categories/NameSheet';
@@ -60,7 +60,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
   );
 
   return (
-    <View style={styles.root}>
+    <KeyboardSpace style={styles.root}>
       <Header
         title={account.name}
         onBack={onBack}
@@ -169,7 +169,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
           onClose={() => setSheet(null)}
         />
       ) : null}
-    </View>
+    </KeyboardSpace>
   );
 }
 
