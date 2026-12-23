@@ -57,7 +57,8 @@ async function account(id = ACC) {
   return r.rows[0];
 }
 
-beforeEach(async () => {
+// Starting Postgres and migrating takes seconds, so it is done once and every test gets its own copy.
+beforeAll(async () => {
   db = startPglite();
   await db.exec(AUTH_STUB);
   await db.exec(MIGRATION);
@@ -68,9 +69,16 @@ beforeEach(async () => {
   await db.query('select create_budget($1, $2)', [B_ALICE, 'Alice']);
   await as(BOB);
   await db.query('select create_budget($1, $2)', [B_BOB, 'Bob']);
-});
+  await db.exec('reset role');
+  await db.save();
+}, 60_000);
 
-afterEach(async () => {
+beforeEach(async () => {
+  await db.restore();
+  await as(BOB); // the session the set-up ends in; a copy starts as superuser
+}, 20_000);
+
+afterAll(async () => {
   await db.close();
 });
 

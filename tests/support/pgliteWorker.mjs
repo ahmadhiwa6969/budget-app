@@ -3,10 +3,22 @@
 import { parentPort } from 'node:worker_threads';
 import { PGlite } from '@electric-sql/pglite';
 
-const db = new PGlite();
+let db = new PGlite();
+let saved = null;
 
 parentPort.on('message', async ({ id, method, sql, params }) => {
   try {
+    if (method === 'save') {
+      saved = db;
+      parentPort.postMessage({ id, result: null });
+      return;
+    }
+    if (method === 'restore') {
+      if (db !== saved) await db.close();
+      db = await saved.clone();
+      parentPort.postMessage({ id, result: null });
+      return;
+    }
     const result =
       method === 'exec' ? await db.exec(sql) : await db.query(sql, params ?? []);
     parentPort.postMessage({ id, result: method === 'exec' ? null : { rows: result.rows } });

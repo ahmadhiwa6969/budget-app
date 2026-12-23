@@ -64,7 +64,7 @@ export function WheresMyMoneySheet({ month, onClose }: { month: string; onClose:
               {notice}
             </Text>
           ) : null}
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`In your wallets, ${formatMoney(picture.walletsTotal, 'IQD')}`}

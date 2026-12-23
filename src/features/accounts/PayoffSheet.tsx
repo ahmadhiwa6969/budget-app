@@ -144,6 +144,7 @@ function Planner({
             testID="payoff-scroll"
             style={{ maxHeight: Math.max(height - insets.top - insets.bottom - PINNED_HEIGHT, 160) }}
             keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
           >
             <Text accessibilityRole="header" style={styles.title}>{`Pay off ${name}`}</Text>
             <Text testID="payoff-owed" style={styles.muted}>{`You owe ${moneyLabel(owed, currency)}`}</Text>
