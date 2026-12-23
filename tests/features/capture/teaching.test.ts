@@ -51,6 +51,13 @@ function entersAfter(text: string, minor: number, tap: Tap, next: string): numbe
 describe('a balance is not taught as the payment', () => {
   test.each([
     ['a scale word', 'Paid IQD 25 ألف at Hiwa. Balance IQD 25,000'],
+    ['ID for Iraqi dinar', 'Paid ID ••••• at Hiwa. Purse IQD 25,000'],
+    ['ID, with decimals', 'Paid ID •••••.•• at Hiwa. Purse IQD 25,000'],
+    ['IQ written onto the number', 'Paid IQ••••• at Hiwa. Purse IQD 25,000'],
+    ['a number sign', 'Paid #••••• at Hiwa. Purse IQD 25,000'],
+    ['stars', 'Paid *•••••* at Hiwa. Purse IQD 25,000'],
+    ['an x', 'Paid x••••• at Hiwa. Purse IQD 25,000'],
+    ['Txn before the payment', 'Txn ••••• at Hiwa. Purse IQD 25,000'],
     ['a scale word, before a total', 'Paid IQD 25 ألف at Hiwa. Total IQD 25,000'],
     ['a foreign currency', 'Paid 5 دينار كويتي at Hiwa. Total IQD 25,000'],
     ['a foreign code', 'Paid KWD •• at Hiwa. Total IQD 25,000'],
@@ -263,4 +270,9 @@ test.each<[number]>(SEEDS.map((n: number) => [n]))('no message teaches a place t
   expect(count.wrong.slice(0, 5)).toEqual([]);
   expect(count.singleTaught / count.single).toBeGreaterThan(0.8);
   expect(count.entered).toBeGreaterThan(20);
+});
+
+test('a reference or card that is not as long as the amount does not stop the teaching', () => {
+  for (const text of ['Paid IQD 25,000 at Hiwa. Ref ••••••••', 'Paid IQD 25,000 at Hiwa. ID ••••••••', 'Paid IQD 25,000 at Hiwa. Card ****••••', 'Paid IQD 25,000 at Hiwa #••••'])
+    expect([text, save(text, 25_000, 'prefill')?.rule == null]).toEqual([text, false]);
 });

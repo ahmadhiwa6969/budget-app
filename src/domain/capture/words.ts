@@ -208,11 +208,14 @@ function otherNumbersOf(text: string, tokens: CaptureToken[], amountDigits: numb
   for (const n of otherNumbers(text)) {
     if (n.isDate) continue;
     const written = text.slice(Math.max(0, n.start - 20), n.start);
-    if (STARRED.test(written) || text[n.end] === '%') continue;
+    if (text[n.end] === '%') continue;
+    // `ID 25000`, or a number after `#`, `*` or `x`: as long as the amount, it may be the payment itself, with or without decimals.
+    const couldBeIt = n.digits === amountDigits || n.digits === amountDigits + 2;
+    if (!couldBeIt && STARRED.test(written)) continue;
     const onto = LETTERS_ONTO.exec(written)?.[0];
-    if (onto && n.digits !== amountDigits && !hasWord(captureTokens(onto), OUT, IN, REFUND, PAID, AMOUNT)) continue;
+    if (onto && !couldBeIt && !hasWord(captureTokens(onto), OUT, IN, REFUND, PAID, AMOUNT)) continue;
     const before = lettersBefore(text, n.start);
-    if (NAMED_NUMBER.test(before)) continue;
+    if (!couldBeIt && NAMED_NUMBER.test(before)) continue;
     // `card 5000` can be the end of a card number and an amount: which one, only another amount can tell.
     if (n.isBare && n.digits === 4 && amountDigits !== 4 && CARD_WORD.test(before)) continue;
     const next = tokens.find((t) => t.start >= n.end);

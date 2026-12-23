@@ -61,6 +61,11 @@ reviews → APK → merge to main after tests pass.
 - 4d: two equal moves within an hour, each reported by only one app, count as one; balances then differ until reconciled.
 - 4d: some payment shapes are dropped and only counted (card digits beside an amount, `Dec 22 IQD 5000`).
 - 4d: a real move that repeats a row already in the account offers only Same payment.
+- 4d: a wording is taught only when its amount is certain to be the payment. A message that writes the payment only in words
+  Budget doesn't know, beside an equal amount, can still teach the wrong place (rows stay unapproved). About one in five
+  messages with a balance keep asking.
+- 4d: the name guess can take what follows "at" when that is a time or a branch; a transfer first saved as Spent keeps being
+  entered as spending until it is forgotten in settings; a session that ends on its own erases what was learned, unsaid.
 - 4d: Play Protect did not block apk-7 on the owner's phone (2026-12-23). If it does later, build with `capture` off.
 - 4d: a widget save made while the app is loaded doesn't refresh the screen; `openDeviceDatabase` leaves its connection open
   when a migration fails.
