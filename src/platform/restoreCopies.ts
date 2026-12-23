@@ -1,7 +1,9 @@
 /**
- * The copies of the budget that a restore makes before it replaces it (restore spec, Ruling 7), as files in the app's own
- * documents folder. They hold financial data: sign-out deletes them, and no name or error says more than a date.
+ * The copies of the budget that are made before a restore replaces it, and when a session ends with changes that weren't sent
+ * (restore spec, Ruling 7), as files in the app's own documents folder. They hold financial data: sign-out deletes them, and no name or error says more than a date.
  */
+
+import { loadFileSystem } from './nativeFiles';
 
 /** The few things done with the folder. Names are plain file names. */
 export type CopyFolder = {
@@ -20,14 +22,19 @@ export const COPIES_KEPT = 3;
 /** `date` and `time` (HH:MM) as on the phone when the copy was made. */
 export type RestoreCopy = { name: string; date: string; time: string };
 
-const NAME_RE = /^before-restore-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-(\d{2})(?:-(\d+))?\.json$/;
+/** What a copy was made before; its name begins with it. `sign-out`: the session ended on its own. */
+export type CopyReason = 'restore' | 'sign-out';
+
+const NAME_RE = /^before-(?:restore|sign-out)-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-(\d{2})(?:-(\d+))?\.json$/;
 /** A copy that isn't proven yet. It is never listed, and what a crash leaves is deleted by the next one. */
 const UNPROVEN = '.part';
+export const isCopyName = (name: string): boolean => NAME_RE.test(name);
+export const isSignOutCopy = (name: string): boolean => name.startsWith('before-sign-out-') && isCopyName(name);
 const isUnproven = (name: string) => name.endsWith(UNPROVEN) && NAME_RE.test(name.slice(0, -UNPROVEN.length));
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
-const baseName = (d: Date) =>
-  `before-restore-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`;
+const baseName = (reason: CopyReason, d: Date) =>
+  `before-${reason}-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`;
 
 /** The copies, the newest first by the clock of the phone when they were made. */
 export function listCopies(folder: CopyFolder): RestoreCopy[] {
@@ -52,12 +59,13 @@ function tryDelete(folder: CopyFolder, name: string): boolean {
  * Writes `text` as a new copy and returns its name. It gets that name, and is listed, only after it was read back from the
  * disk and `prove` accepted what was read. No other copy is touched. Throws when any of this fails.
  */
-export async function saveCopy(folder: CopyFolder, text: string, prove: (text: string) => Promise<void>, now: Date): Promise<string> {
+export async function saveCopy(folder: CopyFolder, text: string, prove: (text: string) => Promise<void>, now: Date, reason: CopyReason = 'restore'): Promise<string> {
   const there = new Set(folder.list());
   for (const name of there) if (isUnproven(name)) tryDelete(folder, name);
-  const base = baseName(now);
-  let name = `${base}.json`;
-  for (let n = 2; there.has(name) || there.has(name + UNPROVEN); n++) name = `${base}-${n}.json`;
+  const base = baseName(reason, now);
+  // Of the same second: always a higher number than those that are there, so that the newest is known by its name.
+  const taken = [...there].filter((n) => n.startsWith(base)).map((n) => Number(/-(\d+)\.json/.exec(n.slice(base.length))?.[1] ?? 1));
+  const name = taken.length > 0 ? `${base}-${Math.max(...taken) + 1}.json` : `${base}.json`;
   try {
     await folder.write(name + UNPROVEN, text);
     await prove(await folder.read(name + UNPROVEN));
@@ -72,12 +80,14 @@ export async function saveCopy(folder: CopyFolder, text: string, prove: (text: s
 
 /**
  * Deletes all but the last few copies. `newest` was just made, so it always stays, also when the clock was ahead for the
- * others. Without it nothing is deleted.
+ * others. Without it nothing is deleted. `needed` ones go only when no other is left to go.
  */
-export function pruneCopies(folder: CopyFolder, newest: string): void {
+export function pruneCopies(folder: CopyFolder, newest: string, needed: string[] = []): void {
   const names = listCopies(folder).map((c) => c.name);
   if (!names.includes(newest)) return;
-  for (const name of names.filter((n) => n !== newest).slice(COPIES_KEPT - 1)) tryDelete(folder, name);
+  const others = names.filter((n) => n !== newest);
+  const byWorth = [...others.filter((n) => needed.includes(n)), ...others.filter((n) => !needed.includes(n))];
+  for (const name of byWorth.slice(COPIES_KEPT - 1)) tryDelete(folder, name);
 }
 
 /** For sign-out: unfinished ones too. False when one could not be deleted; the others are deleted all the same. */
@@ -109,4 +119,4 @@ export function copyFolder({ File, Paths }: FileSystem): CopyFolder {
 }
 
 /** The app's documents folder. The native module loads on demand, so Jest and the web bundle never load it. */
-export const documentsFolder = async (): Promise<CopyFolder> => copyFolder(await import('expo-file-system'));
+export const documentsFolder = async (): Promise<CopyFolder> => copyFolder(await loadFileSystem());

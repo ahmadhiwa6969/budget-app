@@ -33,6 +33,18 @@ test('an existing file is never written over, also with the clock set back', asy
   expect(listCopies(f.folder).map((c) => c.name)).toEqual([third, second, NAME]);
 });
 
+test('in the same second a new one always gets a higher number, also when a lower one is free', async () => {
+  const f = memoryFolder({ [NAME.replace('.json', '-2.json')]: 'x' });
+  expect(await saveCopy(f.folder, 'y', good, NOW)).toBe(NAME.replace('.json', '-3.json'));
+  expect(await saveCopy(f.folder, 'y', good, NOW, 'sign-out')).toBe(NAME.replace('restore', 'sign-out'));
+});
+
+test('a needed copy goes only when no other is left to go', () => {
+  const f = memoryFolder(Object.fromEntries([1, 2, 3, 4].map((d) => [older(d), 'x'])));
+  pruneCopies(f.folder, older(4), [older(1)]);
+  expect([...f.files.keys()]).toEqual([older(1), older(3), older(4)]);
+});
+
 test('a failure at any step leaves the copies that were there, and the new one complete or not listed', async () => {
   let sawSuccess = false;
   for (let n = 1; !sawSuccess; n++) {

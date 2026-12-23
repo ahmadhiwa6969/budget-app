@@ -12,7 +12,7 @@ import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
 import { cancelAllReminders } from '../platform/notifications';
 import { clearCapture, stopCapture } from './capture/clear';
-import { DATA_LEFT, dropCopies, KEY_UNSENT_SAVED, saveUnsentBudget } from './restore/sessionCopies';
+import { DATA_LEFT, dropCopies, saveUnsentBudget } from './restore/sessionCopies';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
@@ -192,13 +192,13 @@ export function SessionProvider({
       return dbRef.current;
     }
 
-    /** The copies made before a restore, which belong to the data that goes. */
+    /** The copies of the budget and the files that were shared, which belong to the data that goes. */
     async function deleteCopies(): Promise<void> {
       if (native && !(await dropCopies())) throw new Error(DATA_LEFT);
     }
 
     /**
-     * Destroy and recreate the device DB, and delete the copies made before a restore. Signs the UI out first so nothing reads the old DB, and
+     * Destroy and recreate the device DB, and delete the copies of the budget. Signs the UI out first so nothing reads the old DB, and
      * lets an in-flight sync finish before closing it. Safe to retry after a failure.
      */
     async function wipe(): Promise<void> {
@@ -276,7 +276,6 @@ export function SessionProvider({
           await wipe();
         } else if (!prev && !(await getSetting(d, KEY_BUDGET))) await deleteCopies(); // left behind: nobody knows whose they are
         const cur = dbRef.current!;
-        await setSetting(cur, KEY_UNSENT_SAVED, '0');
         await setSetting(cur, KEY_USER, user.id);
         if (user.email) await setSetting(cur, KEY_EMAIL, user.email);
       }

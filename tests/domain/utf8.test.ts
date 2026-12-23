@@ -1,4 +1,4 @@
-import { decodeUtf8 } from '../../src/domain/utf8';
+import { decodeUtf8, utf8Length, wellFormed } from '../../src/domain/utf8';
 
 /** What the standard says, by the decoder of Node: the text, or null when a byte is wrong. */
 const standard = (bytes: Uint8Array): string | null => {
@@ -61,4 +61,12 @@ test('lets the app draw while it reads', async () => {
   const pause = jest.fn(async () => undefined);
   await decodeUtf8(new Uint8Array(1_000_000).fill(0x41), pause);
   expect(pause.mock.calls.length).toBeGreaterThan(50);
+});
+
+test('the size of a text, and halves of pairs made whole, as the platform does it', () => {
+  for (const text of ['', 'a\0\x7f\x80\u07ff\u0800\uffff', 'بطاقة 🍞', '\ud83c', 'x\udf5e\ud83c\ud83c\udf5e', '\uFEFFa']) {
+    const bytes = new TextEncoder().encode(text);
+    expect(utf8Length(wellFormed(text))).toBe(bytes.length);
+    expect(wellFormed(text)).toBe(Buffer.from(bytes).toString('utf8'));
+  }
 });

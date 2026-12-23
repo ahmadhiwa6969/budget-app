@@ -83,11 +83,8 @@ export function MoreScreen() {
 
   /** What goes besides unsent changes: copies made before a restore, and part of a restored budget. */
   async function lossLines() {
-    if (!native || !db || !session.budgetId) return [];
-    const { copies, isRestoreUnsent } = await signOutLosses(
-      db,
-      session.budgetId,
-    );
+    if (!native || !db) return [];
+    const { copies, isRestoreUnsent } = await signOutLosses(db);
     return [
       ...(isRestoreUnsent ? [RESTORE_UNSENT] : []),
       ...(copies > 0 ? [copiesDeleted(copies)] : []),

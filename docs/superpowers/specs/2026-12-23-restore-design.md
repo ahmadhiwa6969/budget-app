@@ -79,6 +79,7 @@ one or losing the present one by accident.
    date of the export or `Today`, the number of accounts, categories and transactions, the date of the latest transaction, and the total
    money on hand. A warning when the app has transactions later than the file's last one:
    `{n} transactions in the app are newer than this backup. They will be removed.`
+   It goes by the date: a payment entered after the backup with that date or an earlier one brings no warning, only other numbers. Left as it is.
    Another when rows of the file don't fit together (Ruling 5), since a rare kind of damage looks the same:
    `{n} rows in this backup don't fit together. Check the numbers before you replace your budget.`
    Another when the file has no checksum:
@@ -91,19 +92,25 @@ one or losing the present one by accident.
 7. **A copy of the present budget comes first.** Before writing, the present budget is exported to a file in the app's own documents
    folder (`before-restore-<date>-<time>.json`), read back and compared. When that fails, nothing is restored: `Your present budget couldn't be saved
    first, so nothing was changed.` It gets its name only after it was read back, checked with `readBackup` and found equal. No file is ever written
-   over. The last 3 are kept; older ones are deleted only after the restore. A copy is deleted when the owner cancels before the database was asked. They are listed as `Copies on this phone`, each with `Restore` and `Share`.
+   over. The last 3 are kept; older ones are deleted only after the restore, those of a restore that isn't uploaded yet last. A copy is deleted when the owner cancels before the database was asked. They are listed as `Copies on this phone`, each with `Restore` and `Share`.
    `Restore` goes through the same summary and question.
    They hold financial data: deleted on sign-out like the rest of the local data, and said so on the sign-out sheet when any exist:
    `Sign out?` · `The {n} copies of your budget on this phone will be deleted.` When one can't be deleted, `Some data couldn't be deleted from this phone. Try
    again.` stays with `Retry`. While a restored budget isn't uploaded completely, the sheet about changes that haven't synced also says:
    `Your restored budget isn't uploaded completely. If you sign out now, your account keeps a mix of the old and the restored budget.`
    **When the session ends on its own, the copies stay,** since the server may hold half of a restore. The database on the phone, which stays too,
-   keeps whose they are (the user id). If changes wait to be sent then, the present budget is saved as a copy first, once until the next sign-in; it counts
-   among the 3. Nothing shows without a sign-in that copies exist. The same user finds them again; they are deleted when another user takes the phone over
+   keeps whose they are (the user id). If changes wait to be sent then, the present budget is saved as a copy first (`before-sign-out-<date>-<time>.json`),
+   unless the newest copy already holds it. It takes the place of older ones of this kind once it is whole; one with a later time than its own (the clock was
+   set back) is left, and counts like any other. There are never more than 3 copies in all, apart from the moment before a restore. A copy made for a
+   restore that isn't uploaded yet (noted in the phone's settings) never goes for it; when there are 3 such, no other is made. Nothing shows without a sign-in that copies exist. The same user finds them again; they are deleted when another user takes the phone over
    (after `Erase`, if changes wait) or when that user signs out.
+   **Sharing** a copy or an export writes it to the app's cache. The share sheet opens only after the write has ended and the file has the expected size;
+   else `The file couldn't be saved on this phone, so nothing was shared. Free some space and try again.` (for a copy: `This copy couldn't be shared.`)
+   The other app may still read the file, so it stays then. An export deletes those that are older than an hour, a sign-out all of them.
 8. **Confirm:** a sheet, `Replace your budget?` · `Everything in the app now is replaced by the backup, on all your devices. A copy of the present
    budget is kept on this phone.` · `Replace budget` · `Cancel`. The copy is made before the sheet opens. Back, closing the sheet, leaving the screen and
-   the end of the session all cancel. During `Replacing your budget…` nothing can be tapped and Back does nothing. An error returns to the comparison.
+   the end of the session all cancel. `Syncing your budget first…` can still be left with Back. From
+   the moment that the database is asked the screen says `Replacing your budget…`: nothing can be tapped and Back does nothing. An error returns to the comparison.
    After it, `Your budget was replaced.` says which backup the app has, that other devices follow once they have synced, and where the copy is. All other
    open screens are closed and the tabs start again at Plan, so that no form or address holds a row of the old budget.
 9. **Sync:** on a device that syncs, a sync run must end cleanly first (as for import, `syncBeforeImport`), so the copy and the deletions
@@ -112,6 +119,8 @@ one or losing the present one by accident.
    Inside the transaction every live row is compared with what was copied, its time too, so a write by anyone is noticed. The app syncs once more
    just before the transaction. Messages: `Connect to the internet to restore, so this phone has your latest data first.` · `Your budget couldn't be synced
    first, so nothing was changed. Try again in a moment.` · `Your budget couldn't be replaced, so nothing was changed.`
+   The phone sets no time limit when a server stops answering, so the app does: a minute for the first sync, half a minute for each of the two just before
+   the transaction. Then the message about the sync comes and nothing was changed. The run itself isn't stopped; when it ends late nothing follows from it.
    A second row in `budgets` (Ruling 5) was refused by the server at every sync, so none ended cleanly: the sync engine no longer sends it.
    The outbox carries the result; if the app closes after the commit, the next sync sends the rest.
 10. **After it:** schedules that are due are entered as on any app start, not in bulk without notice: when the file has due occurrences the summary says

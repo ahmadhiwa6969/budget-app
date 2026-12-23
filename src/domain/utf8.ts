@@ -45,3 +45,17 @@ export async function decodeUtf8(bytes: Uint8Array, pause: Pause = async () => {
   }
   return { text: pieces.join(''), isValid };
 }
+
+/** The text with a replacement character for each half of a pair that stands alone. */
+export const wellFormed = (text: string): string =>
+  text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (m) => (m.length === 2 ? m : '\uFFFD'));
+
+/** How many bytes a well-formed text has as UTF-8. */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    bytes += c < 0x80 ? 1 : c < 0x800 || (c >= 0xd800 && c <= 0xdfff) ? 2 : 3; // half of a pair: 2 of its 4
+  }
+  return bytes;
+}

@@ -4,11 +4,17 @@ import { act, render, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import { memoryFolder } from '../../support/copyFolder';
 import { BUDGET } from '../../support/fullBudget';
+import { phoneFiles } from '../../support/phoneFiles';
 import { fakeSupabase, testDeviceDb } from '../../support/sessionFakes';
 
 jest.mock('../../../src/platform/widgets', () => ({ widgetsAvailable: false, clearAll: jest.fn(async () => {}) }));
 let mockDisk = memoryFolder();
 let mockIsFolderThere = true;
+let mockPhone = phoneFiles();
+jest.mock('../../../src/platform/nativeFiles', () => ({
+  loadFileSystem: async () => mockPhone.fs,
+  loadSharing: async () => ({}),
+}));
 jest.mock('../../../src/platform/restoreCopies', () => ({
   ...jest.requireActual('../../../src/platform/restoreCopies'),
   documentsFolder: async () => {
@@ -19,9 +25,11 @@ jest.mock('../../../src/platform/restoreCopies', () => ({
 
 import { readBudget, replaceBudget, sameBudget } from '../../../src/data/restore';
 import { createServices } from '../../../src/data/services';
-import { clearOutbox, createSqliteRepository, getSetting, readOutbox } from '../../../src/data/sqliteRepository';
+import { clearOutbox, createSqliteRepository, getSetting, readOutbox, readUpload } from '../../../src/data/sqliteRepository';
 import { readBackup } from '../../../src/domain/backup';
+import { prepareRestore } from '../../../src/features/restore/restore';
 import { isRestoreUnsent } from '../../../src/features/restore/sessionCopies';
+import { exportJson } from '../../../src/platform/export';
 import { SessionProvider, useSession, type Session } from '../../../src/features/session';
 import { listCopies } from '../../../src/platform/restoreCopies';
 
@@ -65,6 +73,7 @@ const ended = async (client: any) => {
 beforeEach(() => {
   mockDisk = memoryFolder({ [NAME]: 'old', 'notes.txt': 'not ours' });
   mockIsFolderThere = true;
+  mockPhone = phoneFiles();
 });
 
 test('signing out by choice deletes them, and nothing else in the folder', async () => {
@@ -127,12 +136,148 @@ test('with unsent changes the present budget is saved first, once for as long as
   await flush();
   expect(copies()).toHaveLength(2);
   await again.close();
-  // Signed in, and out on its own once more.
+  // Signed in, and out on its own once more, with the same budget.
   const third = fakeSupabase({ user: ME });
   await mount(third, driver);
-  expect(copies()).toHaveLength(2);
+  const [first] = copies();
   await ended(third);
-  await waitFor(() => expect(copies()).toHaveLength(3));
+  await flush();
+  expect(copies()).toEqual([first, NAME]);
+});
+
+/** The app opened without a sign-in, then signed in again: what an expired login does offline. */
+async function reopen(driver: any, change?: (db: any) => Promise<unknown>) {
+  await (await mount(fakeSupabase({ user: null }), driver)).close();
+  driver.open.mockResolvedValue(driver.opened[0]); // the same database from now on
+  await flush();
+  await (await mount(fakeSupabase({ user: ME }), driver)).close();
+  await change?.(driver.opened[0]);
+}
+const spend = async (db: any) =>
+  createServices(createSqliteRepository(db, BUDGET), () => 1000).createAccount({ name: 'New', type: 'cash', currency: 'IQD', startingBalance: 0 });
+const accountsIn = async (name: string) => (await readBackup(mockDisk.files.get(name)!)).rows.accounts.length;
+
+test('opened again and again with an expired login: one such copy, always of the present budget', async () => {
+  mockDisk = memoryFolder();
+  const driver = testDeviceDb(mine, budget);
+  for (let i = 0; i < 6; i++) await reopen(driver, i % 2 ? spend : undefined);
+  await reopen(driver);
+  expect(copies()).toHaveLength(1);
+  expect(await accountsIn(copies()[0])).toBe(4);
+});
+
+test('the one before goes only once the new one is whole', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockDisk = memoryFolder();
+  const driver = testDeviceDb(mine, budget);
+  await reopen(driver, spend);
+  const [first] = copies();
+  mockDisk.folder.write = async () => Promise.reject(new Error('full'));
+  await reopen(driver);
+  expect(copies()).toEqual([first]);
+  expect(warn).toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+test('one with a later time than the new one, since the clock was set back, is not replaced; there are never more than three', async () => {
+  const ahead = [1, 2, 3].map((d) => `before-sign-out-2099-01-0${d}-10-00-00.json`);
+  mockDisk = memoryFolder({ [ahead[0]]: 'x' });
+  const driver = testDeviceDb(mine, budget);
+  await reopen(driver, spend);
+  expect(copies()).toHaveLength(2);
+  await reopen(driver, spend); // replaces the one that is older
+  expect(copies()).toHaveLength(2);
+  for (const n of ahead) mockDisk.files.set(n, 'x');
+  await reopen(driver);
+  expect(copies()).toHaveLength(3);
+  expect(await accountsIn(copies()[2])).toBe(3); // the new one, though the oldest by its time
+});
+
+describe('with a restore that is not uploaded yet', () => {
+  const later = [1, 2, 3].map((d) => `before-restore-2099-01-0${d}-10-00-00.json`);
+  /** Restores the budget as it was, and returns the name of the copy made for it. */
+  async function restore(db: any) {
+    const text = await exportJson(createSqliteRepository(db, BUDGET));
+    await spend(db);
+    const there = new Set(copies());
+    const deps = { db, budgetId: BUDGET, sync: { enabled: false, syncNow: async () => undefined }, settle: async () => {}, folder: async () => mockDisk.folder };
+    await (await prepareRestore(deps, text)).replace();
+    return copies().find((n) => !there.has(n))!;
+  }
+
+  test('its copy is never pushed out: another one goes, though it looks newer', async () => {
+    const driver = testDeviceDb(mine, budget);
+    await reopen(driver);
+    mockDisk = memoryFolder();
+    const db = driver.opened[0];
+    const needed = await restore(db);
+    for (const n of later.slice(0, 2)) mockDisk.files.set(n, 'x');
+    await reopen(driver);
+    expect(copies()).toHaveLength(3);
+    expect(copies()).toContain(needed);
+    expect(copies()).toContain(later[1]);
+    expect(copies().some((n) => n.startsWith('before-sign-out-'))).toBe(true);
+    // Once it is uploaded, that copy is like any other.
+    await clearOutbox(db, await readOutbox(db, 1e6));
+    await readUpload(db, 1);
+    await spend(db);
+    mockDisk.files.set(later[0], 'x');
+    await reopen(driver);
+    expect(copies()).toHaveLength(3);
+    expect(copies()).not.toContain(needed);
+  });
+
+  test('three of them: no other copy is made', async () => {
+    const driver = testDeviceDb(mine, budget);
+    await reopen(driver);
+    mockDisk = memoryFolder();
+    const needed = [];
+    for (let i = 0; i < 3; i++) needed.push(await restore(driver.opened[0]));
+    expect(new Set(needed).size).toBe(3);
+    await reopen(driver);
+    expect(copies().sort()).toEqual(needed.sort());
+  });
+
+  test('that is known by the restore itself, not by the times of the rows', async () => {
+    const db = await testDeviceDb({}, budget).open();
+    expect(await isRestoreUnsent(db)).toBe(false); // new, nothing sent yet
+    const rows = await readBudget(db, BUDGET);
+    await replaceBudget(db, BUDGET, rows, rows);
+    expect(await isRestoreUnsent(db)).toBe(true);
+    // The last row that waits has got a time of its own meanwhile, as `outdo` gives a schedule.
+    await clearOutbox(db, await readOutbox(db, 1e6));
+    await spend(db);
+    expect(await isRestoreUnsent(db)).toBe(true);
+    await clearOutbox(db, await readOutbox(db, 1e6));
+    expect(await isRestoreUnsent(db)).toBe(false);
+    await readUpload(db, 1);
+    await spend(db);
+    expect(await isRestoreUnsent(db)).toBe(false);
+  });
+});
+
+test('files that were shared go with the data: by choice and for another user, not when a session ends on its own', async () => {
+  const cached = () => mockPhone.names();
+  const put = () => mockPhone.put('/cache/budget-2026-12-19.json', 'x');
+  put();
+  const client = fakeSupabase({ user: ME });
+  const { out } = await mount(client, testDeviceDb(mine, sent));
+  await ended(client);
+  expect(cached()).toHaveLength(1);
+  client.auth.signInWithPassword.mockResolvedValueOnce({ data: { user: ME, session: { user: ME } }, error: null } as never);
+  await act(() => out.session.signIn('me@example.com', 'x'));
+  mockPhone.state.isDeleteBroken = true;
+  await act(() => out.session.signOut());
+  await flush();
+  expect(out.session.error).toBe("Some data couldn't be deleted from this phone. Try again.");
+  expect(copies()).toEqual([]); // the rest is gone all the same
+  mockPhone.state.isDeleteBroken = false;
+  await act(() => out.session.retrySession());
+  expect([out.session.error, cached()]).toEqual([null, []]);
+  put();
+  const other = await mount(fakeSupabase({ user: OTHER }), testDeviceDb(mine, sent));
+  await waitFor(() => expect(other.out.session.user?.id).toBe('u2'));
+  expect(cached()).toEqual([]);
 });
 
 test('a login that is found expired when the app opens counts as one that ended on its own', async () => {
@@ -144,7 +289,7 @@ test('a copy that cannot be saved does not hold up the end of the session', asyn
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const client = fakeSupabase({ user: ME });
   const { out } = await mount(client, testDeviceDb(mine, budget));
-  mockDisk.failAt(2);
+  mockDisk.failAt(3); // after the list and a look at the newest: the write
   await ended(client);
   mockDisk.failAt(Infinity);
   expect(out.session).toMatchObject({ user: null, error: null });
@@ -204,17 +349,3 @@ test('a phone without the folder still signs out', async () => {
   expect(out.session).toMatchObject({ user: null, error: null });
 });
 
-test('knows a restored budget that is not uploaded completely from other unsent changes', async () => {
-  const db = await testDeviceDb({}, budget).open();
-  expect(await isRestoreUnsent(db, BUDGET)).toBe(false); // new, nothing sent yet
-  const rows = await readBudget(db, BUDGET);
-  await replaceBudget(db, BUDGET, rows, rows);
-  expect(await isRestoreUnsent(db, BUDGET)).toBe(true);
-  const waiting = await readOutbox(db, 1e6);
-  await clearOutbox(db, waiting.slice(0, -1));
-  expect(await isRestoreUnsent(db, BUDGET)).toBe(true);
-  await clearOutbox(db, waiting);
-  expect(await isRestoreUnsent(db, BUDGET)).toBe(false);
-  await createServices(createSqliteRepository(db, BUDGET), () => 1000).createAccount({ name: 'New', type: 'cash', currency: 'IQD', startingBalance: 1 });
-  expect(await isRestoreUnsent(db, BUDGET)).toBe(false);
-});

@@ -117,15 +117,15 @@ export function useRestore() {
   const chooseCopy = (name: string) => void begin(async () => (await latestDeps.current!.folder()).read(name), COPY_UNREADABLE, null);
 
   /** A step after the comparison. When it fails nothing was changed, and the comparison comes back, with new numbers if they changed. */
-  async function go(title: string, locked: boolean, work: (restore: PreparedRestore) => Promise<void>, next: (restore: PreparedRestore) => RestoreStep) {
+  async function go(title: string, work: (restore: PreparedRestore, mine: Attempt) => Promise<void>, next: (restore: PreparedRestore) => RestoreStep) {
     const mine = attempt.current;
     const restore = mine?.restore;
     if (!mine || !restore || step.name !== 'compare') return;
-    setStep({ name: 'busy', title, locked });
+    setStep({ name: 'busy', title });
     await painted();
     if (attempt.current !== mine) return;
     try {
-      await work(restore);
+      await work(restore, mine);
       if (attempt.current === mine) setStep(next(restore));
     } catch (e) {
       if (attempt.current !== mine) return;
@@ -137,13 +137,17 @@ export function useRestore() {
     }
   }
   const save = () =>
-    void go('Saving a copy of your present budget…', false, (r) => r.copy(), (restore) => ({ name: 'compare', restore, isAsking: true, error: null }));
+    void go('Saving a copy of your present budget…', (r) => r.copy(), (restore) => ({ name: 'compare', restore, isAsking: true, error: null }));
   const replace = () =>
     void go(
-      'Replacing your budget…',
-      true,
-      async (r) => {
-        await r.replace();
+      latestDeps.current?.sync.enabled ? 'Syncing your budget first…' : 'Replacing your budget…',
+      async (r, mine) => {
+        // From here on it can't be stopped, so nothing can be tapped and Back doesn't leave.
+        await r.replace(async () => {
+          if (attempt.current !== mine) return;
+          setStep({ name: 'busy', title: 'Replacing your budget…', locked: true });
+          await painted();
+        });
         startAfresh();
       },
       (restore) => ({ name: 'done', restore }),

@@ -107,6 +107,102 @@ test.each([
   expect(await a.repo.list('transactions')).toHaveLength(2);
 });
 
+describe('a sync that never answers', () => {
+  // Everything is real but the clock, which the test moves on.
+  const never = () => new Promise<{ status: string }>(() => {});
+  const passing = async (work: Promise<unknown>, ms: number) => {
+    let end: unknown = 'waits';
+    void work.then(() => (end = 'done'), (e: Error) => (end = e.message));
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    await jest.advanceTimersByTimeAsync(ms);
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    return end;
+  };
+  beforeEach(() => jest.useFakeTimers({ now: NOW, doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick'] }));
+
+  test('at the start: it ends after a minute', async () => {
+    const a = await app();
+    a.deps.sync.syncNow = jest.fn(never);
+    const preparing = prepareRestore(a.deps, a.text);
+    expect(await passing(preparing, 59_000)).toBe('waits');
+    expect(await passing(preparing, 1_500)).toBe(RESTORE_SYNC_FAILED);
+    expect(a.deps.settle).not.toHaveBeenCalled();
+  });
+
+  test.each([1, 2])('just before the replacement, sync %i: nothing was changed, and one that ends late starts nothing', async (nth) => {
+    const a = await app();
+    const before = await a.content();
+    const r = await prepareRestore(a.deps, a.text);
+    await r.copy();
+    const syncNow = a.deps.sync.syncNow as jest.Mock;
+    if (nth === 2) syncNow.mockResolvedValueOnce({ status: 'idle' });
+    let answer!: (v: unknown) => void;
+    syncNow.mockImplementationOnce(() => new Promise((ok) => (answer = ok)));
+    syncNow.mockClear();
+    const asked = jest.fn(async () => {});
+    const replacing = r.replace(asked);
+    expect(await passing(replacing, 29_000)).toBe('waits');
+    expect(await passing(replacing, 1_500)).toBe(RESTORE_SYNC_FAILED);
+    answer({ status: 'idle' });
+    expect(await passing(replacing, 60_000)).toBe(RESTORE_SYNC_FAILED);
+    expect(syncNow).toHaveBeenCalledTimes(nth);
+    expect(asked).not.toHaveBeenCalled();
+    expect(await a.content()).toEqual(before);
+    // The same one can go on, with the same copy; or be given up, which deletes it.
+    expect(copiesOf(a)).toHaveLength(1);
+    await r.replace();
+    expect(await a.repo.list('transactions')).toHaveLength(2);
+    expect(copiesOf(a)).toHaveLength(1);
+  });
+
+  test('given up while it waits: the copy goes, and an answer that comes then starts nothing', async () => {
+    const a = await app();
+    const r = await prepareRestore(a.deps, a.text);
+    let answer!: (v: unknown) => void;
+    const syncNow = a.deps.sync.syncNow as jest.Mock;
+    syncNow.mockClear();
+    syncNow.mockImplementationOnce(() => new Promise((ok) => (answer = ok)));
+    const replacing = r.replace();
+    expect(await passing(replacing, 0)).toBe('waits');
+    await r.cancel();
+    expect(copiesOf(a)).toEqual([]);
+    answer({ status: 'idle' });
+    expect(await passing(replacing, 0)).not.toBe('waits');
+    expect(syncNow).toHaveBeenCalledTimes(1);
+    expect(await a.repo.list('transactions')).toHaveLength(3);
+  });
+});
+
+test('it says when the database is asked: after the syncs; given up at that moment, nothing is replaced', async () => {
+  const a = await app();
+  const first = await prepareRestore(a.deps, a.text);
+  a.log.length = 0;
+  await expect(first.replace(async () => void (a.log.push('asked'), await first.cancel()))).rejects.toThrow();
+  expect(a.log).toEqual(['sync', 'sync', 'asked']);
+  expect(copiesOf(a)).toEqual([]);
+  expect(await a.repo.list('transactions')).toHaveLength(3);
+  const second = await prepareRestore(a.deps, a.text);
+  await second.replace(async () => void a.log.push('asked'));
+  expect(await a.repo.list('transactions')).toHaveLength(2);
+});
+
+test('the copies of restores that are not uploaded yet stay; others go first', async () => {
+  const signOut = 'before-sign-out-2026-12-22-10-00-00.json';
+  const a = await app({ [signOut]: 'x', 'before-restore-2026-12-01-10-00-00.json': 'x' });
+  await (await prepareRestore(a.deps, a.text)).replace();
+  const [first] = copiesOf(a);
+  expect(copiesOf(a)).toHaveLength(3);
+  jest.setSystemTime(new Date(+NOW - 86_400_000 * 40)); // the clock was set back: by its name, the next one is the oldest
+  const second = await prepareRestore(a.deps, a.text);
+  await second.replace();
+  expect(copiesOf(a)).toHaveLength(3);
+  expect(copiesOf(a)).toContain(first);
+  jest.setSystemTime(new Date(+NOW + 86_400_000));
+  await (await prepareRestore(a.deps, a.text)).replace();
+  expect(copiesOf(a)).toHaveLength(3);
+  expect(copiesOf(a).every((n) => n.startsWith('before-restore-') && !n.includes('12-01'))).toBe(true);
+});
+
 test('a sync that throws, too', async () => {
   const a = await app();
   a.deps.sync.syncNow = async () => Promise.reject(new Error('x'));

@@ -6,6 +6,7 @@ import { checksumOf } from "../domain/checksum";
 import { CURRENCIES } from "../domain/currency";
 import { csvField } from "../domain/csv";
 import { pacer } from "../domain/pacer";
+import { shareOnPhone } from "./sharedFiles";
 import type {
   Account,
   Budget,
@@ -183,7 +184,7 @@ export const searchCsvFileName = (now?: Date) =>
   `search-${fileDate(now)}.csv`;
 export const csvFileName = (now?: Date) => `transactions-${fileDate(now)}.csv`;
 
-/** Android: write to the cache dir and open the share sheet. Web: download through an anchor. */
+/** Android: write to the cache dir, then open the share sheet. Web: download through an anchor. */
 export async function shareFile(
   name: string,
   content: string,
@@ -201,10 +202,5 @@ export async function shareFile(
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return;
   }
-  const { File, Paths } = await import("expo-file-system");
-  const Sharing = await import("expo-sharing");
-  const file = new File(Paths.cache, name);
-  file.create({ overwrite: true });
-  file.write(content);
-  await Sharing.shareAsync(file.uri, { mimeType: mime, dialogTitle: name });
+  await shareOnPhone(name, content, mime);
 }

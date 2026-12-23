@@ -63,9 +63,10 @@ jest.mock('../../../src/features/restore/restore', () => {
       const r = await real.prepareRestore(...args);
       const watched = { ...r };
       for (const step of ['copy', 'replace', 'cancel'])
-        watched[step] = jest.fn(async () => {
+        watched[step] = jest.fn(async (onAsk?: () => Promise<void>) => {
           await mockWatch.before[step]?.();
-          await r[step]();
+          // `ask`: the moment just before the database is asked.
+          await r[step](step === 'replace' ? async () => (await onAsk?.(), await mockWatch.before.ask?.()) : undefined);
           await mockWatch.after[step]?.();
         });
       mockWatch.made.push(watched);
@@ -225,7 +226,12 @@ describe('looking and replacing', () => {
   test('shows both sides and what gets lost, asks, replaces, and says what to expect', async () => {
     const seen: Record<string, unknown> = {};
     mockWatch.before.prepare = () => (seen.read = screen.queryByText('Reading the backup…'));
-    mockWatch.before.replace = () => (seen.replace = screen.queryByText('Replacing your budget…'));
+    let synced = 0;
+    mockWatch.before.replace = () => void (synced = Date.now());
+    mockWatch.before.ask = () => {
+      seen.replace = screen.queryByText('Replacing your budget…');
+      seen.wait = Date.now() - synced; // time for the phone to draw it
+    };
     await compare();
     expect(seen.read).not.toBeNull();
     expect(screen.getByRole('header', { name: 'Restore a backup' })).toBeTruthy();
@@ -253,6 +259,7 @@ describe('looking and replacing', () => {
     ).toBeTruthy();
     await replaceNow();
     expect(seen.replace).not.toBeNull();
+    expect(seen.wait).toBeGreaterThanOrEqual(100);
     expect(screen.getByText('Your budget was replaced.')).toBeTruthy();
     expect(screen.getByText('The app now has the backup from 20 Dec 2026, 09:05.')).toBeTruthy();
     expect(screen.getByText(/^A copy of the budget you had before is kept on this phone/)).toBeTruthy();
@@ -327,11 +334,11 @@ describe('looking and replacing', () => {
 
 describe('leaving', () => {
   const atStart = async () => expect(await screen.findByRole('button', { name: 'Choose a file' })).toBeEnabled();
-  const nothingHappened = async (copiesLeft = 0) => {
+  const nothingHappened = async (copiesLeft = 0, isReplaceAsked = false) => {
     await waitFor(() => expect(mockWatch.made[0]?.cancel).toHaveBeenCalled());
     await waitFor(() => expect(copies()).toHaveLength(copiesLeft));
     expect(mockWatch.made).toHaveLength(1);
-    expect(mockWatch.made[0].replace).not.toHaveBeenCalled();
+    expect(mockWatch.made[0].replace).toHaveBeenCalledTimes(isReplaceAsked ? 1 : 0);
     expect(await payees()).toEqual(['Bakery', 'Kiosk']);
   };
 
@@ -419,9 +426,25 @@ describe('leaving', () => {
     await waitFor(() => expect(screen).toHavePathname('/more'));
   });
 
+  test.each(['Back', "Android's Back"])('%s while it syncs before the replacement: nothing was changed, and a late answer changes nothing', async (way) => {
+    let answer: undefined | (() => void);
+    await ask({ cloud: true });
+    mockWatch.before.replace = () => new Promise<void>((r) => (answer = r));
+    await pressReplace();
+    await screen.findByText('Syncing your budget first…');
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(button('Back')).toBeEnabled();
+    if (way === 'Back') await press('Back');
+    else await androidBack();
+    await atStart();
+    await act(async () => answer!());
+    await nothingHappened(0, true);
+    expect(screen.queryByTestId('restore-done')).toBeNull();
+  });
+
   test('not while the budget is being replaced: no button, no Back', async () => {
     let finish: undefined | (() => void);
-    mockWatch.before.replace = () => new Promise<void>((r) => (finish = r));
+    mockWatch.before.ask = () => new Promise<void>((r) => (finish = r));
     await ask();
     await pressReplace();
     await screen.findByText('Replacing your budget…');
@@ -492,6 +515,20 @@ describe('when it fails', () => {
     expect(screen.queryByText(/couldn't be saved/)).toBeNull();
   });
 
+  test('a sync that never answers: after half a minute back on the comparison, and it can be tried again', async () => {
+    await ask({ cloud: true });
+    mockEngine.syncNow.mockReturnValueOnce(new Promise(() => {}));
+    await pressReplace();
+    await screen.findByText('Syncing your budget first…');
+    await act(async () => void (await jest.advanceTimersByTimeAsync(31_000)));
+    expect(await screen.findByText(/^Your budget couldn't be synced first/)).toBeTruthy();
+    expect(screen.getByTestId('restore-compare')).toBeTruthy();
+    expect(await payees()).toEqual(['Bakery', 'Kiosk']);
+    await toQuestion();
+    await replaceNow();
+    expect(await payees()).toEqual(['Bakery']);
+  });
+
   test('offline at the last moment: back on the comparison, and the next try goes through', async () => {
     await ask({ cloud: true });
     mockEngine.syncNow.mockResolvedValueOnce({ status: 'offline' });
@@ -555,7 +592,7 @@ describe('what was open before', () => {
 
   test('a form opened on top while it was running is gone too', async () => {
     let finish: undefined | (() => void);
-    mockWatch.before.replace = () => new Promise<void>((r) => (finish = r));
+    mockWatch.before.ask = () => new Promise<void>((r) => (finish = r));
     await ask();
     await pressReplace();
     await waitFor(() => expect(finish).toBeDefined());
