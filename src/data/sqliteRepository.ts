@@ -33,7 +33,7 @@ function stamp(s: DbState, stored?: string | null): string {
 }
 
 /** Run fn exclusively (serialized with all other transactions/helpers on this db), no BEGIN. */
-function exclusive<R>(db: Db, fn: () => Promise<R>): Promise<R> {
+export function exclusive<R>(db: Db, fn: () => Promise<R>): Promise<R> {
   const s = stateOf(db);
   const next = s.lock.then(fn, fn);
   s.lock = next.catch(() => undefined);
@@ -41,7 +41,7 @@ function exclusive<R>(db: Db, fn: () => Promise<R>): Promise<R> {
 }
 
 /** Exclusive BEGIN..COMMIT; `touched` tables are notified after commit. */
-function runTx<R>(db: Db, fn: (touched: Set<TableName>) => Promise<R>): Promise<R> {
+export function runTx<R>(db: Db, fn: (touched: Set<TableName>) => Promise<R>): Promise<R> {
   const s = stateOf(db);
   const d = db as any;
   return exclusive(db, async () => {
