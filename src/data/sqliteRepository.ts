@@ -1,8 +1,8 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, type Column, eq, getTableColumns, getTableName, inArray, isNull, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import type { Outbox } from '../domain/types';
-import { isoMs, type Repository, type TableName, type UpsertInput } from './repository';
+import { ALL_TABLES, isoMs, type Repository, type TableName, type UpsertInput } from './repository';
 import { outbox, settings, tables } from './schema';
 
 // Driver-agnostic: works with better-sqlite3 (sync) and expo-sqlite (async). Every drizzle
@@ -237,6 +237,84 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
   };
   (repo as any)._touch = (t: TableName) => touched?.add(t);
   return repo;
+}
+
+// ---- replacing the whole budget (restore) ----
+
+export type BudgetRows = Record<TableName, Record<string, any>[]>;
+
+const REPLACE_CHUNK = 500;
+/**
+ * The order in which the rows go out: new ones before deletions, so a push that is cut off leaves too many rows on the server for a
+ * while, and does not empty it first.
+ * Schedules go last: another device must not enter an occurrence before it knows what became of the last one.
+ */
+const SENT_FIRST = ALL_TABLES.filter((t) => t !== 'scheduled_transactions');
+
+/**
+ * Makes the budget's live rows exactly those that `decide` returns, in one transaction, and puts every row in the outbox.
+ * `decide` gets all rows as they are inside the transaction, deleted ones too, and cancels by throwing. All rows, also the
+ * ones that stay deleted, get one new time after every time that is stored, so that they win on the server and on every
+ * device. `detach` names deleted transactions that lose their schedule (see enterOccurrence). `also` runs in the same
+ * transaction, after the rows are written. Any failure leaves everything as it was.
+ */
+export async function replaceBudgetRows(
+  db: Db,
+  budgetId: string,
+  decide: (stored: BudgetRows) => { rows: BudgetRows; detach: string[] },
+  also: () => Promise<void>,
+): Promise<void> {
+  const d = db as any;
+  const s = stateOf(db);
+  const mine = (t: TableName) => (t === 'budgets' ? eq(tables[t].id, budgetId) : eq((tables[t] as any).budgetId, budgetId));
+  try {
+    await runTx(db, async (touched) => {
+      const stored = {} as BudgetRows;
+      let last = 0;
+      for (const t of ALL_TABLES) {
+        stored[t] = await d.select().from(tables[t]).where(mine(t));
+        for (const r of stored[t]) last = Math.max(last, isoMs(r.updatedAt));
+      }
+      const { rows, detach } = decide(stored);
+      const updatedAt = stamp(s, new Date(last).toISOString());
+
+      for (const t of ALL_TABLES) {
+        const table: any = tables[t];
+        // First everything is deleted, so no new row meets an old one in the index of the assignments.
+        await d.update(table).set({ deleted: true, updatedAt }).where(mine(t));
+        // Each statement gets its rows as one JSON value: with a parameter per value, most of the time goes into making the SQL.
+        const columns = Object.entries(getTableColumns(table)) as [string, Column][];
+        const names = columns.map(([, c]) => `"${c.name}"`);
+        const insert = sql.raw(`insert into "${getTableName(table)}" (${names}) select ${names.map((_, i) => `json_extract(value, '$[${i}]')`)} from json_each(`);
+        const update = sql.raw(`) where true on conflict (id) do update set ${names.map((n) => `${n} = excluded.${n}`)}`);
+        for (let i = 0; i < rows[t].length; i += REPLACE_CHUNK) {
+          const values = rows[t].slice(i, i + REPLACE_CHUNK).map((r) => {
+            const row: Record<string, unknown> = { ...r, updatedAt, deleted: false, ...(t !== 'budgets' && { budgetId }) };
+            return columns.map(([key, c]) => (row[key] == null ? null : c.mapToDriverValue(row[key])));
+          });
+          await d.run(sql`${insert}${JSON.stringify(values)}${update}`);
+        }
+        touched.add(t);
+      }
+      for (let i = 0; i < detach.length; i += EXISTING_IDS_CHUNK)
+        await d
+          .update(tables.transactions)
+          .set({ scheduleId: null })
+          .where(and(mine('transactions'), eq(tables.transactions.deleted, true), inArray(tables.transactions.id, detach.slice(i, i + EXISTING_IDS_CHUNK))));
+
+      await d.delete(outbox);
+      const send = (t: TableName, deleted: boolean) =>
+        d.run(sql`insert into ${outbox} (table_name, row_id, updated_at)
+          select ${t}, id, updated_at from ${tables[t]} where ${mine(t)} and deleted = ${deleted ? 1 : 0}`);
+      for (const deleted of [false, true]) for (const t of SENT_FIRST) await send(t, deleted);
+      for (const deleted of [true, false]) await send('scheduled_transactions', deleted);
+      await also();
+    });
+  } catch (e) {
+    // Lists read without the lock, so a view may hold rows that were undone.
+    for (const t of ALL_TABLES) notifyEach(s.listeners, t);
+    throw e;
+  }
 }
 
 // ---- sync write path ----

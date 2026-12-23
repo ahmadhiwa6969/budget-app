@@ -33,7 +33,7 @@ export function allowDeciding(repo: Repository, isAllowed: boolean): void {
 
 // ---------- Context ----------
 
-async function readContext(repo: Repository, store: Omit<CaptureStep['store'], 'attempt' | 'askAgain'>): Promise<CaptureContext> {
+async function readContext(repo: Repository, store: Omit<CaptureStep['store'], 'attempt' | 'askAgain' | 'settleLost'>): Promise<CaptureContext> {
   return {
     apps: await store.apps(),
     // Before the rules: one that is taught again meanwhile must not be missing from both.

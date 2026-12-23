@@ -11,7 +11,15 @@ one or losing the present one by accident.
    count money twice in ways nobody can check.
 2. **Rows keep their ids when the file is from this budget** (`budget.id` is the current one). Every row in the file is written with a
    new `updatedAt`, so it wins on other devices; every live row that isn't in the file is soft-deleted.
-   A row that is equal already is left alone, to keep the sync small.
+   - **All rows of the budget get the same new time**, later than every time that is stored: also rows that are equal already, and rows
+     that were deleted before. A device that was offline may hold an older edit of any of them. It would win on a row left alone and lose on the
+     next, which tears a transfer. The price is one upload of the whole budget.
+   - **An assignment keeps the id of the row that is there now** for its category and month, so a push never deletes one and adds another for the
+     same place, which the server's unique index could refuse. Its id in the file counts only when there is none.
+   - **Order of the upload:** rows, then deletions, then schedules. When it is cut off, the server has rows too many for a while and is not emptied first, and no
+     other device enters an occurrence too early.
+   - **Limits:** a new row that another device made while it was offline arrives after the restore, since nobody could know of it. An edit made there
+     with a clock that runs ahead can win.
 3. **A file from another budget gets new ids**: `uuidv5(currentBudgetId + '|' + oldId)`, in every reference too, since the server refuses
    another budget's ids. Deterministic, so restoring twice gives the same rows. `budget_settings` ids and assignment rows follow
    their own rules (`budgetSettingId`; one live row per category and month). Ids inside values are remapped as well: favourites (`accountId`, `payeeId`,
@@ -66,16 +74,24 @@ one or losing the present one by accident.
    money on hand is the Total of the Accounts screen.
 7. **A copy of the present budget comes first.** Before writing, the present budget is exported to a file in the app's own documents
    folder (`before-restore-<date>-<time>.json`), read back and compared. When that fails, nothing is restored: `Your present budget couldn't be saved
-   first, so nothing was changed.` The last 3 are kept. They are listed as `Copies made before a restore`, each with `Restore` and `Share`.
+   first, so nothing was changed.` It gets its name only after it was read back, checked with `readBackup` and found equal. No file is ever written
+   over. The last 3 are kept; older ones are deleted only after the restore. A copy is deleted when the owner cancels before the database was asked. They are listed as `Copies made before a restore`, each with `Restore` and `Share`.
    They hold financial data: deleted on sign-out like the rest of the local data, and said so on the sign-out sheet when any exist.
 8. **Confirm:** a sheet, `Replace your budget?` · `Everything in the app now is replaced by the backup, on all your devices. A copy of the present
    budget is kept on this phone.` · `Replace budget` · `Cancel`.
 9. **Sync:** on a device that syncs, a sync run must end cleanly first (as for import, `syncBeforeImport`), so the copy and the deletions
    include what other devices wrote. The summary and the copy are made after it. No sync run and no other writer (payment capture, schedules, the widget's
    save, rates) may write between the copy and the commit; a change found then cancels: `Your budget changed meanwhile. Look at it again.`
+   Inside the transaction every live row is compared with what was copied, its time too, so a write by anyone is noticed. The app syncs once more
+   just before the transaction. Messages: `Connect to the internet to restore, so this phone has your latest data first.` · `Your budget couldn't be synced
+   first, so nothing was changed. Try again in a moment.` · `Your budget couldn't be replaced, so nothing was changed.`
+   A second row in `budgets` (Ruling 5) was refused by the server at every sync, so none ended cleanly: the sync engine no longer sends it.
    The outbox carries the result; if the app closes after the commit, the next sync sends the rest.
 10. **After it:** schedules that are due are entered as on any app start, not in bulk without notice: when the file has due occurrences the summary says
-    `{n} scheduled payments since then will be entered for you to approve.` Payment capture keeps running; its chosen accounts
+    `{n} scheduled payments since then will be entered for you to approve.` They are entered in the transaction of the restore, by the same code
+    as on an app start, so that the number is right and closing the app loses none; missing system categories are added there too. They are the only
+    rows that aren't in the file. An occurrence that was entered after the backup, and whose date the file has not passed, comes again
+    on its day: its deleted row loses its `scheduleId`, and such a row no longer keeps the occurrence from being entered. Payment capture keeps running; its chosen accounts
     that no longer exist are handled as for a deleted account; its links to transactions that went away are cleared, and an
     entered payment that the restore removed isn't entered again. Widgets and reminders refresh.
 11. **Where:** `More → Export` becomes `Backup and export`, with a card `Restore a backup` below the export cards, button `Choose a file`. The import
@@ -93,6 +109,6 @@ Encrypted backups, automatic or cloud backups, restoring parts, restore on the w
 
 ## Tasks
 1. **Read and check** (`src/domain/backup.ts`, pure): parse, validate, summary, remap (Rulings 3, 5, 6, 12).
-2. **Write** (`src/data/restore.ts`): the plan of rows to write and delete, the transaction, the copy beforehand, sync and other writers
+2. **Write** (`src/data/restore.ts`, `src/platform/restoreCopies.ts`, `src/features/restore/restore.ts`): the plan of rows to write and delete, the transaction, the copy beforehand, sync and other writers
    (Rulings 1, 2, 4, 7, 9, 10).
 3. **Screens** (Rulings 6, 7, 8, 11), sign-out, roadmap.

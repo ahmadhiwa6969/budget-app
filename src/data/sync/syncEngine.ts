@@ -247,15 +247,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       if (isoMs(e.updatedAt) <= isoMs(row.updatedAt) && e.updatedAt !== row.updatedAt)
         toClear.push(e);
     }
-    const deleted = rows.filter((r) => r.deleted);
-    const live = rows.filter((r) => !r.deleted);
+    // A set-up that failed and was tried again leaves another row in `budgets`, which nothing reads. The server refuses it, and
+    // with it the whole push, so no sync would ever end cleanly.
+    const mine = table === 'budgets' ? rows.filter((r) => r.id === deps.budgetId) : rows;
+    const deleted = mine.filter((r) => r.deleted);
+    const live = mine.filter((r) => !r.deleted);
     for (const part of [deleted, live]) {
       if (!part.length) continue;
       const { rejectedNewer } = await remote.push(table, part);
       if (rejectedNewer.length) await applyRemote(db, table, rejectedNewer, { accept: acceptRemote });
     }
     await clearOutbox(db, toClear);
-    return rows.length;
+    return mine.length;
   }
 
   async function pushOutbox(errors: unknown[]): Promise<number> {

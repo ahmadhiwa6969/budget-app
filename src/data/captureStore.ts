@@ -11,7 +11,7 @@ import type {
   ItemStatus,
   Reading,
 } from '../domain/capture/types';
-import { captureApps, captureItems, captureNames, captureRules } from './schema';
+import { captureApps, captureItems, captureNames, captureRules, transactions } from './schema';
 import { exclusive, notifyEach, runTx, type Db } from './sqliteRepository';
 
 export class TransactionLost extends Error {}
@@ -63,6 +63,11 @@ export type CaptureTx = Reads &
   Writes & {
     /** The app's messages that asked only for their wording or name wait to be decided again. */
     askAgain(pkg: string): Promise<void>;
+    /**
+     * After a restore: messages whose payment is gone are done, so that it isn't entered again. The amount stays, so the
+     * same message once more still asks.
+     */
+    settleLost(): Promise<void>;
     /**
      * When `fn` throws, undoes what it wrote and rethrows; the rest of the transaction stands. Throws TransactionLost
      * when the database has already undone all of it, as on a full disk: then nothing more may be written.
@@ -235,6 +240,16 @@ function createStatements(db: Db) {
         .returning({ id: captureItems.id });
       return asked.length > 0;
     },
+    async settleLost() {
+      const isLost = sql`${captureItems.transactionId} is not null and not exists
+        (select 1 from ${transactions} where ${transactions.id} = ${captureItems.transactionId} and not ${transactions.deleted})`;
+      const settled = await d
+        .update(captureItems)
+        .set({ status: 'done', transactionId: null, text: null, reason: null, detail: null })
+        .where(isLost)
+        .returning({ id: captureItems.id });
+      return settled.length > 0;
+    },
   };
   return { reads, writes };
 }
@@ -352,6 +367,9 @@ function createStore(db: Db): CaptureStore {
       },
       async askAgain(pkg) {
         await noted(writes.askAgain(pkg));
+      },
+      async settleLost() {
+        await noted(writes.settleLost());
       },
       async attempt(fn) {
         await d.run(sql.raw('SAVEPOINT capture_attempt'));

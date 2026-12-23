@@ -72,10 +72,13 @@ async function openAccount(tx: Repository, id: string): Promise<Account> {
   return a;
 }
 
+const wasUndone = (t: Transaction) => t.deleted && t.scheduleId === null;
+
 /**
  * Writes one occurrence, dated `date`, under its deterministic id(s); returns how many were written
  * (0 or 1, a transfer counting once). An occurrence whose row exists, live or soft-deleted, is never
  * rewritten: a deleted or edited entry stays that way. The caller counts the occurrence either way.
+ * The exception is a deleted row without its schedule: a restore went back to before that entry (see replaceBudget).
  */
 async function enterOccurrence(
   tx: Repository,
@@ -86,8 +89,9 @@ async function enterOccurrence(
 ): Promise<number> {
   const id = occurrenceId(s.id, occ.date);
   const peerId = occurrenceId(s.id, occ.date, 'to');
-  if (await tx.getIncludingDeleted<Transaction>('transactions', id)) return 0;
-  if (s.transferAccountId !== null && (await tx.getIncludingDeleted<Transaction>('transactions', peerId))) return 0;
+  const blocks = (t: Transaction | null) => t !== null && !wasUndone(t);
+  if (blocks(await tx.getIncludingDeleted<Transaction>('transactions', id))) return 0;
+  if (s.transferAccountId !== null && blocks(await tx.getIncludingDeleted<Transaction>('transactions', peerId))) return 0;
 
   await openAccount(tx, s.accountId);
   if (s.categoryId !== null && !(await tx.get<Category>('categories', s.categoryId)))
@@ -140,8 +144,10 @@ function saveCounts(tx: Repository, s: ScheduledTransaction, enteredCount: numbe
 export async function enterBill(tx: Repository, writers: ScheduleWriters, scheduleId: string, dueDate: string, date: string): Promise<Transaction> {
   const id = occurrenceId(scheduleId, dueDate);
   const stored = await tx.getIncludingDeleted<Transaction>('transactions', id);
-  if (stored?.deleted) throw new Error('This bill was already entered, and then deleted.');
-  if (stored) return stored;
+  if (stored && !wasUndone(stored)) {
+    if (stored.deleted) throw new Error('This bill was already entered, and then deleted.');
+    return stored;
+  }
   const s = await must<ScheduledTransaction>(tx, 'scheduled_transactions', scheduleId, 'Schedule');
   if (s.nextDate !== dueDate) throw new Error('The next date of this bill has changed.');
   assertDate(date);
@@ -322,9 +328,12 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     /**
      * Enters every due occurrence of every schedule, unapproved; returns how many were written (a
      * transfer counting once). Each schedule runs in its own transaction: one that fails (account
-     * deleted or closed, category deleted) is logged and left due, and the rest still run.
+     * deleted or closed, category deleted) is logged, or passed to `onFailure`, and left due, and the rest still run.
      */
-    async autoEnterDue(today: string = localToday()): Promise<number> {
+    async autoEnterDue(
+      today: string = localToday(),
+      onFailure: (scheduleId: string, e: unknown) => void = (id, e) => console.warn('Could not enter scheduled', id, e),
+    ): Promise<number> {
       assertDate(today);
       const due = (await repo.list<ScheduledTransaction>('scheduled_transactions')).filter(
         (s) => s.nextDate !== null && s.nextDate <= today,
@@ -338,7 +347,7 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
             return (await catchUp(tx, s, today, false)).entered;
           });
         } catch (e) {
-          console.warn('Could not enter scheduled', listed.id, e);
+          onFailure(listed.id, e);
         }
       }
       return total;

@@ -74,12 +74,16 @@ import {
   useDataReady,
   useDataStatus,
   useRepo,
+  useRestoreDeps,
   useServices,
 } from '../../src/features/data';
 import { captureStore } from '../../src/data/captureStore';
 import { createMemoryRepository } from '../../src/data/memoryRepository';
 import type { Repository } from '../../src/data/repository';
 import { drainCaptures } from '../../src/features/capture/drain';
+import { prepareRestore, type RestoreDeps } from '../../src/features/restore/restore';
+import { exportJson } from '../../src/platform/export';
+import { memoryFolder } from '../support/copyFolder';
 import { SessionProvider } from '../../src/features/session';
 import { today } from '../../src/data/serviceUtils';
 import { createServices, type Services } from '../../src/data/services';
@@ -595,8 +599,10 @@ describe('captured payments', () => {
   };
   /** The function that Plan and Captured call when they get focus. */
   let onFocus = () => {};
+  let restoreDeps: RestoreDeps | null = null;
   const Focus = () => {
     onFocus = useCheckCaptures();
+    restoreDeps = useRestoreDeps();
     return null;
   };
   const items = async (device: ReturnType<typeof testDeviceDb>) => (await captureStore(device.opened[0]).items()).map((i) => [i.status, i.reason]);
@@ -768,6 +774,70 @@ describe('captured payments', () => {
     });
   });
 
+  describe('a restore', () => {
+    test('has the rates, the due schedules and the captured payments finished when settle ends', async () => {
+      const device = testDeviceDb({ 'budget.id': 'b1' }, prepare);
+      let repo!: Repository;
+      await mount(null, device, (ctx) => (repo = defaultRepoFactory(ctx)));
+      await screen.findByTestId('rta');
+      await waitFor(async () => expect(await items(device)).toHaveLength(1));
+      await settle();
+      post();
+      let answer = (_: object) => {};
+      jest.mocked(fetchLiveRates).mockImplementationOnce(() => new Promise((r) => (answer = r as never)));
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000);
+      try {
+        let done = false;
+        const settling = restoreDeps!.settle().then(() => (done = true));
+        await settle();
+        expect(done).toBe(false);
+        await act(async () => answer({ USD: 1_310_000 }));
+        await act(async () => void (await settling));
+        const at = await items(device);
+        expect(at).toHaveLength(2);
+        expect(at.every(([status]) => status !== 'waiting')).toBe(true);
+        const before = await repo.list('transactions');
+        await settle();
+        expect(await repo.list('transactions')).toEqual(before);
+      } finally {
+        jest.mocked(Date.now).mockRestore();
+      }
+    });
+
+    test('shows at once in the app', async () => {
+      const device = testDeviceDb({ 'budget.id': '01900000-0000-7000-8000-0000000000a1' }, async (db) => {
+        const services = createServices(createSqliteRepository(db, '01900000-0000-7000-8000-0000000000a1'), () => 1000);
+        await services.seedBudget('Home', []);
+      });
+      let repo!: Repository;
+      await mount(null, device, (ctx) => (repo = defaultRepoFactory(ctx)));
+      await screen.findByTestId('rta');
+      await settle();
+      const text = await exportJson(repo, new Date());
+      const services = createServices(repo, () => 1000);
+      await act(() => services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 9_000 }));
+      await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('9000'));
+      const disk = memoryFolder();
+      await act(async () => {
+        const r = await prepareRestore({ ...restoreDeps!, folder: async () => disk.folder }, text);
+        await r.replace();
+      });
+      await waitFor(() => expect(screen.getByTestId('rta')).toHaveTextContent('0'));
+      expect(await repo.list('accounts')).toEqual([]);
+      expect(disk.files.size).toBe(1);
+    });
+
+    test('must sync on a device that syncs, also while no sync has reported yet', async () => {
+      const device = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, prepare);
+      await mount(fakeSupabase({ user: { id: 'u1', email: 'a@example.com' } }), device);
+      await screen.findByTestId('rta');
+      expect(restoreDeps!.sync.enabled).toBe(true);
+      // Nothing is entered before the first sync run has ended.
+      await act(() => restoreDeps!.settle());
+      expect(await items(device)).toEqual([]);
+    });
+  });
+
   test('are not read on the web, which has no device database', async () => {
     const real = Platform.OS;
     Platform.OS = 'web' as any;
@@ -779,6 +849,7 @@ describe('captured payments', () => {
       await screen.findByTestId('rta');
       await act(async () => onFocus());
       await settle();
+      expect(restoreDeps).toBeNull(); // the web writes row by row, so it can't restore
       expect(mockPhone.reads).toBe(0);
       expect(mockPhone.onStatus).not.toHaveBeenCalled();
     } finally {

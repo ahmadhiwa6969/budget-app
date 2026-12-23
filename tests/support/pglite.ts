@@ -16,10 +16,10 @@ export function startPglite(): TestPg {
   const worker = new Worker(join(__dirname, 'pgliteWorker.mjs'));
   const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   let next = 0;
-  worker.on('message', ({ id, result, error }) => {
+  worker.on('message', ({ id, result, error, code }) => {
     const p = pending.get(id)!;
     pending.delete(id);
-    if (error !== undefined) p.reject(new Error(error));
+    if (error !== undefined) p.reject(Object.assign(new Error(error), code ? { code } : {}));
     else p.resolve(result);
   });
   const call = (method: 'exec' | 'query' | 'save' | 'restore', sql?: string, params?: unknown[]) =>
