@@ -1,12 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
 import { isLiabilityTransfer } from '../../domain/transfers';
 import type { TransferShortcut } from '../../domain/types';
 import { Chip, closeKeyboard, KeyboardScrollView } from '../../ui/components';
-import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { useBudget, useServices } from '../data';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, scheduleOf } from '../schedules/repeatDraft';
@@ -17,7 +16,7 @@ import { CategoryPicker } from './CategoryPicker';
 import { DateRow } from './DatePickerSheet';
 import type { FormCommon } from './EntryForm';
 import { fitDigits, impliedRateLabel, minorToDigits } from './format';
-import { AmountHeader, Card, formStyles, FormRow, SaveBar } from './parts';
+import { AmountHeader, Card, formStyles, FormRow, SaveBar, SwitchRow } from './parts';
 import { categoryName, openAccounts } from './useQuickAddDefaults';
 
 type Field = 'amount' | 'fee' | 'received';
@@ -211,17 +210,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
             <RepeatRows value={common.repeat} onChange={common.setRepeat} mode="transfer" toAccount={to} startDate={common.date} />
           ) : null}
         </Card>
-        {!edit ? (
-          <View style={styles.toggle}>
-            <Text style={styles.toggleLabel}>Save as shortcut</Text>
-            <Switch
-              accessibilityLabel="Save as shortcut"
-              value={asShortcut}
-              onValueChange={setAsShortcut}
-              {...switchColors({ thumb: true, trackOn: true, trackOff: true })}
-            />
-          </View>
-        ) : null}
+        {!edit ? <SwitchRow label="Save as shortcut" value={asShortcut} onChange={setAsShortcut} /> : null}
       </KeyboardScrollView>
       <SaveBar
         label={edit ? 'Save changes' : 'Save transfer'}
@@ -254,6 +243,4 @@ export function TransferForm({ common }: { common: FormCommon }) {
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
   shortcuts: { gap: theme.space(1.5) },
-  toggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  toggleLabel: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
 });

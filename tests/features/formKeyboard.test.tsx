@@ -56,6 +56,7 @@ const hide = () =>
   });
 
 const ids: Record<'account' | 'category' | 'schedule', string> = { account: '', category: '', schedule: '' };
+let hasFavourite = false;
 const seed = async (db: any) => {
   const repo = createSqliteRepository(db, 'b1');
   const s = createServices(repo, () => 1000);
@@ -65,6 +66,8 @@ const seed = async (db: any) => {
   ids.account = cash.id;
   ids.category = (await repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!.id;
   await s.saveShortcut({ name: 'Top up', fromAccountId: cash.id, toAccountId: cash.id, amount: 1000, fee: null });
+  if (hasFavourite)
+    await s.saveFavourite({ name: 'Taxi', mode: 'expense', amount: 3000, accountId: cash.id, payeeId: null, categoryId: null, memo: null });
   const schedule = await s.createSchedule({
     accountId: cash.id,
     categoryId: ids.category,
@@ -130,6 +133,7 @@ const setOS = (os: string) => jest.replaceProperty(Platform, 'OS', os as typeof 
 beforeEach(() => {
   mockDims = { ...mockDims, width: 360, height: 640 };
   setOS('android');
+  hasFavourite = false;
 });
 afterEach(async () => {
   await hide();
@@ -143,6 +147,7 @@ const addTab = (url: string, tab?: string) => async () => {
   await open(() => url);
   if (tab) await fireEvent.press(await screen.findByRole('tab', { name: tab }));
 };
+const saveAsFavourite = async () => fireEvent(await screen.findByLabelText('Save as favourite'), 'valueChange', true);
 const openPlanSearch = async () => {
   await open(() => '/plan');
   await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
@@ -150,6 +155,16 @@ const openPlanSearch = async () => {
 const cases: Case[] = [
   ['Add expense', addTab('/add'), field('Payee'), button('Save expense')],
   ['Add income', addTab('/add', 'Income'), field('Payee'), button('Save income')],
+  [
+    'Add with Save as favourite',
+    async () => {
+      hasFavourite = true;
+      await addTab('/add')();
+      await saveAsFavourite();
+    },
+    field('Name'),
+    button('Save expense'),
+  ],
   ['Transfer', addTab('/add', 'Transfer'), field('Name / note'), button('Save transfer')],
   ['Loan', addTab('/add', 'Loan'), field('Name / note'), button('Save loan')],
   ['Schedule', () => open(() => `/schedule/${ids.schedule}`), field('Payee'), button('Save changes')],
@@ -268,6 +283,32 @@ describe('the number keypad of the Add screen', () => {
     expect(screen.queryByRole('tab', { name: 'Income' })).toBeNull();
     await show(300);
     expect(screen.queryByRole('tab', { name: 'Income' })).toBeNull();
+  });
+
+  test('the favourites make room like the tabs, and are back with the keypad', async () => {
+    hasFavourite = true;
+    await addTab('/add')();
+    const taxi = () => screen.queryByRole('button', { name: 'Taxi, 3,000' });
+    await screen.findByLabelText('Payee');
+    expect(taxi()).toBeTruthy();
+    await show();
+    expect(taxi()).toBeNull();
+    await hide();
+    expect(taxi()).toBeTruthy();
+    mockDims = { ...mockDims, width: 390, height: 844 };
+    await show();
+    expect(taxi()).toBeTruthy();
+  });
+
+  test('tapping a favourite closes the keyboard: the keypad is back with its amount', async () => {
+    hasFavourite = true;
+    mockDims = { ...mockDims, width: 390, height: 844 };
+    await addTab('/add')();
+    await screen.findByLabelText('Payee');
+    await show();
+    await fireEvent.press(screen.getByRole('button', { name: 'Taxi, 3,000' }));
+    expect(screen.getByTestId('keypad')).toBeTruthy();
+    expect(screen.getByTestId('amount')).toHaveTextContent('3,000');
   });
 
   test('a floating keyboard covers nothing: the keypad stays', async () => {
@@ -417,6 +458,27 @@ describe('the scroll position', () => {
     await fireEvent.press(screen.getByRole('button', { name: /^Fee, / }));
     await closeIt();
     expect(offset).toBe(y.fee + 44 - RESTING);
+  });
+
+  test('with favourites above it the amount is back after typing too', async () => {
+    hasFavourite = true;
+    y.amount = 48;
+    try {
+      await openAdd();
+      await openKeyboard('Payee');
+      expect(offset).toBeGreaterThan(0);
+      await closeIt();
+      expect(offset).toBe(0);
+    } finally {
+      y.amount = 0;
+    }
+  });
+
+  test('turning on Save as favourite brings what it opens into view, without a keyboard', async () => {
+    await openAdd();
+    await saveAsFavourite();
+    await settle();
+    expect(offset).toBe(y.payee + 98 - RESTING); // the mock's height for any other block
   });
 
   test('Schedule edit does the same', async () => {

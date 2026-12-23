@@ -4,6 +4,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { BillFreq } from '../../domain/bills';
+import type { Favourite } from '../../domain/favourites';
 import type { Transaction } from '../../domain/types';
 import { Button, Chip, KeyboardSpace, Sheet, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
@@ -17,6 +18,7 @@ import type { LoanKind } from './loan';
 import { LoanForm } from './LoanForm';
 import { type AddMode, ModeTabs } from './parts';
 import { TransferForm } from './TransferForm';
+import { useFavourites } from './useFavourites';
 import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuickAddDefaults';
 
 /**
@@ -39,19 +41,21 @@ export function QuickAdd({
 }) {
   const router = useRouter();
   const data = useQuickAddData();
+  const favourites = useFavourites();
   // Set when a delete starts: the row then vanishes from `data` while the screen closes.
   const deleting = useRef(false);
   const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/(tabs)/plan' as Href);
   }, [router]);
-  if (!data || deleting.current) return <View style={styles.root} />;
+  if (!data || !favourites || deleting.current) return <View style={styles.root} />;
   const edit = id ? data.transactions.find((t) => t.id === id) : undefined;
   if (id && !edit) return <Message title="Transaction" body="This transaction no longer exists." onClose={leave} />;
   if (edit && (edit.kind === 'adjustment' || edit.kind === 'revaluation')) return <ReadOnly tx={edit} data={data} onClose={leave} />;
   return (
     <Editor
       data={data}
+      favourites={favourites}
       initialMode={mode ?? 'expense'}
       initialLoan={loan ?? 'lent'}
       accountId={accountId}
@@ -65,6 +69,7 @@ export function QuickAdd({
 
 function Editor({
   data,
+  favourites,
   initialMode,
   initialLoan,
   accountId,
@@ -74,6 +79,7 @@ function Editor({
   onDone,
 }: {
   data: QuickAddData;
+  favourites: Favourite[];
   initialMode: AddMode;
   initialLoan: LoanKind;
   accountId?: string;
@@ -84,7 +90,7 @@ function Editor({
   onDone: () => void;
 }) {
   const [mode, setMode] = useState<AddMode>(() => (!edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
-  const [digits, setDigits] = useState(() => {
+  const [digits, putDigits] = useState(() => {
     if (!edit) return '';
     const peer = data.transactions.find((t) => t.id === edit.transferPeerId);
     const row = edit.kind === 'transfer' && peer && peer.amount < 0 ? peer : edit;
@@ -98,10 +104,24 @@ function Editor({
   const [repeat, setRepeat] = useState<RepeatDraft>(() =>
     presetFreq ? { ...NO_REPEAT, rule: { freq: presetFreq, every: 1 } } : NO_REPEAT,
   );
+  // Here, not in the form: it has to outlast a look at another tab.
+  const isFavouriteAmount = useRef(false);
+  const setDigits = (d: string) => {
+    isFavouriteAmount.current = false;
+    putDigits(d);
+  };
+  const fillDigits = (d: string | null) => {
+    if (d === null && !isFavouriteAmount.current) return;
+    isFavouriteAmount.current = d !== null;
+    putDigits(d ?? '');
+  };
+  const [isPaid, setPaid] = useState(false);
   const common: FormCommon = {
     data,
+    favourites,
     digits,
     setDigits,
+    fillDigits,
     name,
     setName,
     date,
@@ -112,6 +132,8 @@ function Editor({
     setRepeat,
     repeatPreset: presetFreq !== undefined,
     edit,
+    isPaid,
+    setPaid,
     onDone,
   };
   const allowed: AddMode[] = !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
@@ -121,7 +143,7 @@ function Editor({
     <KeyboardSpace testID="quick-add" style={styles.root}>
       <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
       <View style={hidden}>
-        <ModeTabs mode={mode} allowed={allowed} onChange={setMode} />
+        <ModeTabs mode={mode} allowed={isPaid ? [mode] : allowed} onChange={setMode} />
       </View>
       {edit ? (
         <View style={[styles.flagRow, hidden]}>

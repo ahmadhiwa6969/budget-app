@@ -27,13 +27,18 @@ favourite, then Save.
    shown when editing a plain transaction, so an old one can be made a favourite. Under it, when on: a name field
    `Name` (starts as the payee, else the category, else empty) and a switch `Remember the amount` (on by default).
    The name is required while the switch is on. The payment is saved first; when the favourite then fails:
-   `Saved, but the favourite couldn't be saved. Try again.`, and trying again never adds the payment twice.
-   Not offered with a split, or with Repeat on (that is a bill).
+   `Saved, but the favourite couldn't be saved. Try again.`, and trying again never adds or changes the payment a second time.
+   From then on only the favourite is left to save: the button reads `Save favourite` (`Done` with the switch off, which only
+   closes), the other tabs and the chips are gone, and the favourite is made from the payment as it was saved, with the name and
+   `Remember the amount` as they are now. Later changes to the other fields go nowhere.
+   Not offered with a split, with Repeat on, or for a row that a schedule entered (those are bills).
 7. **Using:** a row of chips `Favourites` at the top of the Expense and the Income form, in `sort` then name order, only those of that
    mode, scrolling sideways; not shown when there are none, nor in edit mode. A chip reads its name, and the amount when it has one
    (`Taxi · 3,000`, a USD amount with its symbol as elsewhere).
-   Tapping one replaces amount, payee, category, account and memo with the favourite's. A favourite without an amount clears nothing the
-   owner typed: the typed amount stays. Date, time and Repeat stay as they are. Tapping another one replaces the first completely.
+   Tapping one replaces amount, payee, category, account and memo with the favourite's. A favourite without an amount leaves an
+   amount the owner typed, and clears one that an earlier favourite filled in. Date, time and Repeat stay as they are, and a typed
+   rate while the currency stays the same; a split gives way to the favourite's category. Tapping another one replaces the first
+   completely. On a small screen the row is hidden while the phone's keyboard is open, like the tabs; a tap closes the keyboard.
    The filled category counts as chosen by the owner, so a payee's default doesn't replace it.
 8. **Managing:** the last chip in the row is `Edit`, and More has a row `Favourites` / `Payments you add often`. Both open a
    screen that lists all favourites by mode with move up, move down, and tap to change: name, amount (empty means ask each time),

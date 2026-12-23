@@ -1,9 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
 import { Button, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
+import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
 
@@ -136,6 +137,21 @@ export function FormRow({
   );
 }
 
+/** A switch with its label, below the details card. */
+export function SwitchRow({ label, value, onChange }: { label: string; value: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <View style={styles.switchRow}>
+      <Text style={styles.switchLabel}>{label}</Text>
+      <Switch
+        accessibilityLabel={label}
+        value={value}
+        onValueChange={onChange}
+        {...switchColors({ thumb: true, trackOn: true, trackOff: true })}
+      />
+    </View>
+  );
+}
+
 /** "· 182,500 left" (IQD available this month), red when overspent. */
 export function LeftText({ available }: { available: number | undefined }) {
   if (available === undefined) return null;
@@ -239,6 +255,8 @@ const styles = StyleSheet.create({
   rowSub: { fontFamily: theme.font.regular, fontSize: 12, color: theme.color.muted, marginTop: 2 },
   rowValue: { flexShrink: 1, fontFamily: theme.font.semibold, fontSize: 14, color: theme.color.ink, textAlign: 'right' },
   left: { fontFamily: theme.font.regular, fontVariant: ['tabular-nums'] },
+  switchRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  switchLabel: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
   activeField: { backgroundColor: theme.color.chip },
   bar: {
     gap: theme.space(2),
