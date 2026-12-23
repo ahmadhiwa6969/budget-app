@@ -1,5 +1,5 @@
 import { digitsOf } from './keypad';
-import type { Account, BudgetSetting, Category, Payee } from './types';
+import type { Account, BudgetSetting, Category, CategoryGroup, Payee } from './types';
 
 /** A favourite is one budget_settings row: key FAVOURITE_PREFIX + uuid, value favouriteValue(). */
 export const FAVOURITE_PREFIX = 'favourite:';
@@ -47,7 +47,7 @@ function parseFavourite(row: BudgetSetting): Favourite | null {
   if (typeof value !== 'object' || value === null) return null;
   const { v, name, mode, amount, accountId, payeeId, categoryId, memo, sort } = value as Record<string, unknown>;
   if (v !== VERSION || !isText(name) || name.trim() === '' || (mode !== 'expense' && mode !== 'income')) return null;
-  if (!isFavouriteAmount(amount) || !isText(accountId) || typeof sort !== 'number' || !Number.isFinite(sort)) return null;
+  if (!isFavouriteAmount(amount) || !isText(accountId) || typeof sort !== 'number' || !Number.isSafeInteger(sort)) return null;
   if (!isTextOrNull(payeeId) || !isTextOrNull(categoryId) || !isTextOrNull(memo)) return null;
   return { id: row.id, name, mode, amount, accountId, payeeId, categoryId, memo, sort };
 }
@@ -82,9 +82,10 @@ export type FavouriteFill = {
  */
 export function fillFrom(
   favourite: Favourite,
-  { accounts, categories, payees, defaultAccountId }: {
+  { accounts, categories, groups, payees, defaultAccountId }: {
     accounts: Account[];
     categories: Category[];
+    groups: CategoryGroup[];
     payees: Payee[];
     defaultAccountId: string | null;
   },
@@ -96,9 +97,12 @@ export function fillFrom(
   const keepsAmount = own && used && !used.closed && used.currency === own.currency;
 
   const category = categories.find((c) => c.id === favourite.categoryId && !c.deleted);
-  // Ready to Assign is always stored as hidden, yet it is what an income normally goes to.
+  const shownGroup = groups.some((g) => g.id === category?.groupId && !g.deleted && !g.hidden);
+  // As the category picker offers them. Ready to Assign is always stored as hidden, yet it is what an income normally goes to.
   const usable =
-    category?.systemKey === 'rta' ? mode === 'income' : category && !category.hidden && category.systemKey !== 'fx_rate_change';
+    category?.systemKey === 'rta'
+      ? mode === 'income'
+      : category && !category.hidden && shownGroup && category.systemKey !== 'fx_rate_change';
 
   return {
     digits: amount !== null && keepsAmount ? digitsOf(amount, own.currency) : null,

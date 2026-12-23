@@ -19,7 +19,8 @@ favourite, then Save.
    Deleting sets `deleted` on the row.
 4. **Values are data from outside:** a row that doesn't parse, has another `v`, a wrong type, or an amount that isn't a positive safe
    integer is skipped, never shown and never overwritten.
-5. **What went away is left out.** Deleted or hidden category: Category stays empty. Deleted payee: Payee stays empty. Closed or
+5. **What went away is left out.** Deleted or hidden category, or one in a deleted or hidden group (the
+   category picker doesn't offer it either): Category stays empty; Ready to Assign stays for income. Deleted payee: Payee stays empty. Closed or
    deleted account: the form keeps its default account, and the amount is filled in only when that account has the same currency.
    The currency comes from the favourite's account row, also when it is closed; when that row is gone, no amount is filled in.
 6. **Creating:** a switch `Save as favourite` in the Expense and Income form, off by default, like `Save as shortcut` in Transfer; also

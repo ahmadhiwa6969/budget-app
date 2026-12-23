@@ -54,7 +54,7 @@ export function createFavouriteServices(repo: Repository) {
         const { favourites } = await readFavourites(tx);
         if (favourites.length >= FAVOURITE_LIMIT) throw new Error(FAVOURITE_LIMIT_REACHED);
         const sort = favourites.reduce((next, f) => (f.mode === input.mode ? Math.max(next, f.sort + 1) : next), 0);
-        const value = favouriteValue(checked({ ...input, sort }));
+        const value = favouriteValue(checked({ ...input, sort: Math.min(sort, Number.MAX_SAFE_INTEGER) }));
         await must<Account>(tx, 'accounts', input.accountId, 'Account');
         const { budgetId } = await systemCategory(tx, 'rta');
         const key = FAVOURITE_PREFIX + uuidv7();
@@ -75,7 +75,8 @@ export function createFavouriteServices(repo: Repository) {
         const next = checked({ ...old, ...changes, id: old.id, mode: old.mode, sort: old.sort });
         if (next.accountId !== old.accountId) {
           const account = await must<Account>(tx, 'accounts', next.accountId, 'Account');
-          const before = await tx.get<Account>('accounts', old.accountId);
+          // From the list: the stored id is outside data, and Postgres refuses to look up one that is not a uuid.
+          const before = (await tx.list<Account>('accounts')).find((a) => a.id === old.accountId);
           if (changes.amount === undefined && before?.currency !== account.currency) next.amount = null;
         }
         return parseFavourites([await tx.upsert<BudgetSetting>('budget_settings', rowOf(next))])[0];

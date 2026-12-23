@@ -73,6 +73,13 @@ describe.each<[string, () => Repository]>([
       expect((await all()).filter((f) => f.name === 'Taxi').map((f) => f.amount)).toEqual([3000, 5000]);
     });
 
+    test('the largest sort in store does not make the new favourite unreadable', async () => {
+      const { svc, input, plantFav, all } = await setup();
+      await plantFav('Bread', Number.MAX_SAFE_INTEGER);
+      const saved = await svc.saveFavourite(input);
+      expect(await all()).toContainEqual(saved);
+    });
+
     test('refuses an empty name, a bad amount and an unknown account', async () => {
       const { svc, input, rows } = await setup();
       await expect(svc.saveFavourite({ ...input, name: '  ' })).rejects.toThrow('Enter a name');
@@ -129,6 +136,24 @@ describe.each<[string, () => Repository]>([
       await repo.softDelete('accounts', cash.id);
       expect(await svc.updateFavourite(f.id, { name: 'Cab' })).toMatchObject({ name: 'Cab', amount: 3000 });
       expect(await svc.updateFavourite(f.id, { accountId: card.id })).toMatchObject({ amount: null });
+    });
+
+    test('a stored account id that is not a uuid can be replaced, also where the database refuses to look it up', async () => {
+      const { repo, plantFav, card } = await setup();
+      // Postgres (the web) rejects a lookup by anything but a uuid.
+      const strict = (r: Repository): Repository => ({
+        ...r,
+        async get<T>(table: Parameters<Repository['get']>[0], id: string): Promise<T | null> {
+          if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw new Error('invalid input syntax for type uuid');
+          return r.get<T>(table, id);
+        },
+        transaction: (fn) => r.transaction((tx) => fn(strict(tx))),
+      });
+      const svc = createServices(strict(repo), () => 1_310_000);
+      for (const accountId of ['old', '']) {
+        const row = await plantFav(`x${accountId}`, 0, { accountId });
+        expect(await svc.updateFavourite(row.id, { accountId: card.id })).toMatchObject({ accountId: card.id, amount: null });
+      }
     });
 
     test('refuses an empty name, a bad amount and an unknown account', async () => {

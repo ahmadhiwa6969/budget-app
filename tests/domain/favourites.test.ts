@@ -8,7 +8,7 @@ import {
   parseFavourites,
 } from '../../src/domain/favourites';
 import { keypadToMinor } from '../../src/domain/keypad';
-import type { Account, BudgetSetting, Category, Payee } from '../../src/domain/types';
+import type { Account, BudgetSetting, Category, CategoryGroup, Payee } from '../../src/domain/types';
 import { minorToDigits } from '../../src/features/transactions/format';
 
 const meta = { budgetId: 'b1', updatedAt: '2026-12-23T10:00:00.000Z', deleted: false };
@@ -52,7 +52,7 @@ describe('parseFavourites', () => {
     ['payeeId', 1], ['payeeId', undefined],
     ['categoryId', false], ['categoryId', undefined],
     ['memo', 1], ['memo', undefined],
-    ['sort', '1'], ['sort', null], ['sort', undefined],
+    ['sort', '1'], ['sort', null], ['sort', 2 ** 53], ['sort', -(2 ** 53)], ['sort', undefined],
   ])('%s = %j is skipped', (field, value) => {
     expect(parseFavourites([row('bad', { [field]: value }), row('good')])).toHaveLength(1);
   });
@@ -77,9 +77,10 @@ describe('fillFrom', () => {
   const category = (id: string, over: Partial<Category> = {}): Category => ({
     ...meta, id, groupId: 'g', name: id, sort: 0, hidden: false, icon: null, color: null, systemKey: null, target: null, ...over,
   });
+  const group: CategoryGroup = { ...meta, id: 'g', name: 'Everyday', sort: 0, hidden: false };
   const payee: Payee = { ...meta, id: 'p1', name: 'Driver', defaultCategoryId: null };
   const accounts = [account('cash', 'IQD'), account('usd', 'USD')];
-  const ctx = { accounts, categories: [category('c1')], payees: [payee], defaultAccountId: 'cash' };
+  const ctx = { accounts, categories: [category('c1')], groups: [group], payees: [payee], defaultAccountId: 'cash' };
   const fav = (over: Partial<Favourite> = {}): Favourite => ({
     id: 'f', name: 'Taxi', mode: 'expense', amount: 3000, accountId: 'cash', payeeId: 'p1', categoryId: 'c1', memo: 'home', sort: 0, ...over,
   });
@@ -116,8 +117,13 @@ describe('fillFrom', () => {
     expect(fillFrom(fav(), { ...ctx, categories: [category('c1', { hidden: true })] }).categoryId).toBeNull();
   });
 
-  test('Ready to Assign, always stored hidden, is kept for income only; Rate change never', () => {
-    const rta = { ...ctx, categories: [category('c1', { hidden: true, systemKey: 'rta' })] };
+  test('a category of a hidden, deleted or missing group is left empty', () => {
+    for (const groups of [[{ ...group, hidden: true }], [{ ...group, deleted: true }], []])
+      expect(fillFrom(fav(), { ...ctx, groups })).toMatchObject({ categoryId: null, digits: '3000' });
+  });
+
+  test('Ready to Assign, always stored hidden in a hidden group, is kept for income only; Rate change never', () => {
+    const rta = { ...ctx, groups: [{ ...group, hidden: true }], categories: [category('c1', { hidden: true, systemKey: 'rta' })] };
     expect(fillFrom(fav({ mode: 'income' }), rta).categoryId).toBe('c1');
     expect(fillFrom(fav(), rta).categoryId).toBeNull();
     const fx = { ...ctx, categories: [category('c1', { systemKey: 'fx_rate_change' })] };
