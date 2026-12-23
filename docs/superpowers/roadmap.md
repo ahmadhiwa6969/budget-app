@@ -115,6 +115,10 @@ reviews → APK → merge to main after tests pass.
 - 4e splits: two devices that edit one split offline can mix it (a note from one, amounts from the other), so that the parts don't add up. The split
   then says so when it is opened, and is put right by hand.
 - 4e splits: with the largest text on a 360x640 phone one or two parts show at a time; the list scrolls.
+- 4e splits: when only the payment of another device's change has arrived, and not yet its parts, saving that payment here takes the split for
+  damaged and writes the old parts again, over the other device's.
+- Web only: a payment's split or new rate is written, but the reply is lost. `Don't split` and Save then leave a split without parts; for a payment
+  without a split, putting the old rate back and saving isn't written. Opening it again shows what is stored.
 - 4e splits need a device check:
   1. Split 47,250 over two categories: category, amount, category, Rest, Done, Save. No system keyboard opens except to search a category.
   2. Three parts, the state and the whole keypad are above the navigation bar; with six parts the list scrolls under the finger.

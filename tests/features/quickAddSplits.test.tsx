@@ -479,6 +479,32 @@ describe('an existing split', () => {
       ]);
     });
 
+    test('after the payment, with the reply lost: putting the rate back is written as well', async () => {
+      const w = await edit();
+      const list = w.repo.list.bind(w.repo);
+      let isStale = false;
+      cutAfter(w, async (id, input) => {
+        const old = await list<Transaction>('transactions');
+        // The screen doesn't hear of the write.
+        isStale = true;
+        jest
+          .spyOn(w.repo, 'list')
+          .mockImplementation(((table: never, where: never) => (isStale && table === 'transactions' && !where ? Promise.resolve(old) : list(table, where))) as never);
+        const { budgetId: _b, updatedAt: _u, deleted: _d, ...t } = (await w.repo.get<Transaction>('transactions', id))!;
+        await w.repo.upsert<Transaction>('transactions', { ...t, rateMilli: input.rateMilli!, amountIqd: -18_550 });
+      });
+      await press(/^Rate, /);
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1400');
+      await press('Save changes');
+      await failed();
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1500');
+      await press('Save changes');
+      await closed();
+      isStale = false;
+      expect((await payments(w.repo))[0]).toMatchObject({ rateMilli: 1_500_000, amountIqd: -19_875 });
+      expect((await partsOf(w.repo)).map((p) => p.amountIqd)).toEqual([-11_250, -8_625]);
+    });
+
     test('after the first part: putting the amounts back is written as well', async () => {
       const w = await edit();
       cutAfter(w, (id, input) => alter(w, id, 0, { amount: input.splits[0].amount, amountIqd: input.splits[0].amount * 15 }));

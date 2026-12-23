@@ -186,7 +186,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         return services.addTransaction(row);
       } else {
         const force = edit.cleared === 'reconciled';
-        const newRate = rate !== undefined && rate !== edit.rateMilli ? rate : undefined;
+        // After a try that failed, the stored rate can be the one of that try.
+        const newRate = rate !== undefined && (isWriteTried || rate !== edit.rateMilli) ? rate : undefined;
         const rest = { date: common.date, name, payeeName: payee, force };
         let changed: Transaction;
         if (parts && !isSplitKept) {
