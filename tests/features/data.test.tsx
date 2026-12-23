@@ -635,6 +635,26 @@ describe('captured payments', () => {
     }
   });
 
+  test('that failed without an exchange rate are decided again when one is set', async () => {
+    mockPhone.queue = [];
+    const device = testDeviceDb({ 'budget.id': 'b1' }, async (db) => {
+      await prepare(db);
+      const store = captureStore(db);
+      const usd = await createServices(createSqliteRepository(db, 'b1'), () => 1_000_000).createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+      await store.saveApps([{ pkg: 'test.pay', label: 'Test Pay', iqdAccountId: null, usdAccountId: usd.id }]);
+      await store.saveRule({
+        id: 'r2', pkg: 'test.pay', shape: 'invented {USD}', action: 'spent', amountIndex: 0, currency: 'USD', reading: 'plain', payeeId: null, otherAccountId: null,
+      });
+    });
+    mockPhone.queue.push({ seq: 1, pkg: 'test.pay', key: 'usd', when: Date.now(), postedAt: Date.now(), text: 'Invented 12.50 USD' });
+    let repo: any;
+    await mount(null, device, (ctx) => (repo = defaultRepoFactory(ctx)));
+    await screen.findByTestId('rta');
+    await waitFor(async () => expect(await items(device)).toEqual([['check', 'failed']]));
+    await act(() => createServices(repo, () => 1000).setManualRate('USD', 1_310_000));
+    await waitFor(async () => expect(await items(device)).toEqual([['entered', null]]));
+  });
+
   test('wait for the first sync run on a synced device; before it, a drain only stores', async () => {
     const device = testDeviceDb({ 'budget.id': 'b1', 'auth.userId': 'u1' }, prepare);
     const targets: any = {};

@@ -282,7 +282,9 @@ describe('similar', () => {
     expect(result({ items: [earlier(9, waiting)] })).toBe('same_again');
     for (const o of [{ signedAmount: -24_000 }, { currency: 'USD' as const }, { pkg: 'fast' }, { id: 'i1' }, { signedAmount: null }])
       expect(result({ items: [earlier(9, { ...waiting, ...o })] })).toBe('enter');
-    expect(result({ items: [earlier(9, { status: 'done', transactionId: null })] })).toBe('enter');
+    // "Not a payment" and "Remove" leave no amount; an update whose payment has no row keeps it.
+    expect(result({ items: [earlier(9, { status: 'done', transactionId: null, signedAmount: null, currency: null })] })).toBe('enter');
+    expect(result({ items: [earlier(9, { status: 'done', transactionId: null })] })).toBe('same_again');
     // Matched to a row, without an amount of its own.
     expect(result({ transactions, items: [earlier(9, { status: 'done', signedAmount: null })] })).toBe('same_again');
   });

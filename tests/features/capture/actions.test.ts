@@ -16,12 +16,12 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
   clearNativeCapture: jest.fn(async () => {}),
 }));
 
-import { clearNativeCapture } from '../../../src/platform/notificationCapture';
+import { clearNativeCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import {
   type CaptureForm, isScheduledBill, keepBoth, removeCapture, removeDuplicate, samePayment, saveCapture, turnOffCapture, wasAMove,
 } from '../../../src/features/capture/actions';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
-import { allowDeciding, drainCaptures, loadContext } from '../../../src/features/capture/drain';
+import { allowDeciding, captureIdle, drainCaptures, loadContext } from '../../../src/features/capture/drain';
 import { safeMessage } from '../../../src/features/capture/transaction';
 
 let s: CaptureSetup;
@@ -44,6 +44,7 @@ const form = (o: Partial<CaptureForm> = {}): CaptureForm => ({
 const moveForm = (o: Partial<CaptureForm> = {}) =>
   form({ action: 'move_out', name: null, payeeName: '', otherAccountId: 'Wallet', categoryId: null, ...o });
 const balances = async () => [await s.balance('Card'), await s.balance('Wallet')];
+const RECONCILED = "This transaction is reconciled, so it can't be changed or deleted here. Your reconciled balance would no longer match.";
 const client = () => (s.db as any).$client;
 const close = async (id: string) => {
   const { budgetId: _b, updatedAt: _u, deleted: _d, ...a } = (await s.repo.get<Account>('accounts', id))!;
@@ -57,7 +58,8 @@ beforeEach(async () => {
   s = await captureSetup();
   allowDeciding(s.repo, true);
 });
-afterEach(() => {
+afterEach(async () => {
+  await captureIdle(s.db);
   expect(warn).not.toHaveBeenCalled();
   jest.restoreAllMocks();
 });
@@ -120,6 +122,7 @@ describe('Save', () => {
     const text = paid('Zagros Test Shop');
     await add(check({ text }), check({ id: 'i2', text, postedAt: POSTED + HOUR }), check({ id: 'other', text: SENT, postedAt: POSTED + 3 * HOUR }));
     await saveCapture(s.target, 'i1', form({ name: nameIn(text, 'Zagros Test Shop'), payeeName: 'Zagros' }));
+    await captureIdle(s.db);
     expect(await s.stored('i2')).toMatchObject({ approved: false, categorySource: 'captured', amount: -25_000, categoryId: s.cat('Groceries') });
     expect(await s.store.item('i2')).toMatchObject({ status: 'entered' });
     expect(await s.store.item('other')).toMatchObject({ status: 'check', reason: 'new_message' });
@@ -133,13 +136,37 @@ describe('Save', () => {
     allowDeciding(s.repo, false);
     await add(check(), check({ id: 'i2', postedAt: POSTED + HOUR }));
     await saveCapture(s.target, 'i1', form());
+    await captureIdle(s.db);
     expect((await s.rows()).map((t) => t.id)).toEqual(['i1']);
     expect(await s.store.item('i2')).toMatchObject({ status: 'waiting' });
+  });
+
+  test('Save is finished when its own row is written: the drain that follows can neither hold it up nor fail it', async () => {
+    const queue = readCaptureQueue as jest.Mock;
+    let fail = (_e: Error) => {};
+    queue.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    await add(check(), check({ id: 'i2', postedAt: POSTED + HOUR }));
+    await saveCapture(s.target, 'i1', form()); // the phone has not answered yet
+    expect(await s.store.item('i1')).toMatchObject({ status: 'saved' });
+    client().exec("create trigger dies before update on capture_items begin select raise(abort, 'You paid'); end");
+    await new Promise((r) => setTimeout(r, 0));
+    fail(new Error('You paid'));
+    await captureIdle(s.db);
+    expect(warn.mock.calls).toEqual([['New captured payments could not be stored.'], ['Captured payments could not be entered.']]);
+    warn.mockClear();
+    expect((await s.rows()).map((t) => t.id)).toEqual(['i1']);
+    expect(await s.store.item('i2')).toMatchObject({ status: 'waiting' });
+  });
+
+  test('an amount that is no whole number is refused in plain words', async () => {
+    await add(check());
+    for (const amount of [0.5, NaN]) await expect(saveCapture(s.target, 'i1', form({ amount }))).rejects.toThrow(new Error('Amount must be more than 0'));
   });
 
   test('Not a payment writes only an exact ignore rule, erases the text and hides the next one', async () => {
     await add(check({ signedAmount: null, currency: null }), check({ id: 'i2', postedAt: POSTED + HOUR }), check({ id: 'i3', text: paid('Zagros Test Shop') }));
     await saveCapture(s.target, 'i1', form({ action: 'ignore' }));
+    await captureIdle(s.db);
     expect(await s.rows()).toEqual([]);
     expect(await s.store.rules()).toEqual([
       rule({ id: expect.any(String) as unknown as string, shape: PAID_SHAPE.replace('{name}', 'hiwa market'), action: 'ignore' }),
@@ -275,7 +302,8 @@ describe('Same payment', () => {
   test('without a row it is an update of another message', async () => {
     await add(check());
     await samePayment(s.target, 'i1', null);
-    expect(await s.store.items()).toEqual([item({ status: 'done', text: null })]);
+    // It keeps its amount, so that the next repeat asks.
+    expect(await s.store.items()).toEqual([item({ status: 'done', text: null, signedAmount: -25_000, currency: 'IQD' })]);
   });
 
   test('refuses a row that was deleted', async () => {
@@ -284,6 +312,70 @@ describe('Same payment', () => {
     await add(check());
     await expect(samePayment(s.target, 'i1', t.id)).rejects.toThrow('Transaction not found');
     expect(await s.store.items()).toEqual([check()]);
+  });
+});
+
+describe('Same payment for a repeated message', () => {
+  const post = async (id: string, minutes: number, o: Partial<CaptureItem> = {}) => {
+    await add(item({ id, postedAt: POSTED + minutes * MINUTE, ...o }));
+    await drainCaptures(s.target);
+    return (await s.store.item(id))!;
+  };
+  const asks = { status: 'check', reason: 'same_again' };
+
+  test('a chain of repeats, each within 10 minutes of the one before, asks every time', async () => {
+    await s.store.saveRule(rule());
+    expect(await post('a', 0)).toMatchObject({ status: 'entered' });
+    expect(await post('b', 9)).toMatchObject(asks);
+    await samePayment(s.target, 'b', null);
+    expect(await s.store.item('b')).toMatchObject({ status: 'done', transactionId: 'a', text: null, reason: null });
+    expect(await post('c', 18)).toMatchObject(asks);
+    await samePayment(s.target, 'c', null);
+    expect(await s.store.item('c')).toMatchObject({ status: 'done', transactionId: 'a' });
+    expect(await post('d', 27)).toMatchObject(asks);
+    expect(await s.balance('Card')).toBe(-25_000);
+    // Past the 10 minutes it is another payment.
+    await removeCapture(s.target, 'd');
+    expect(await post('e', 40)).toMatchObject({ status: 'entered' });
+  });
+
+  test('also when the first one has no row yet, or no longer', async () => {
+    await s.store.saveRule(rule());
+    await add(check({ id: 'a', reason: 'already_entered' }));
+    expect(await post('b', 9)).toMatchObject(asks);
+    await samePayment(s.target, 'b', null);
+    expect(await s.store.item('b')).toEqual(
+      item({ id: 'b', postedAt: POSTED + 9 * MINUTE, status: 'done', text: null, signedAmount: -25_000, currency: 'IQD' }),
+    );
+    expect(await post('c', 18)).toMatchObject(asks);
+
+    expect(await post('x', 100)).toMatchObject({ status: 'entered' });
+    expect(await post('y', 109)).toMatchObject(asks);
+    await s.services.deleteTransaction('x');
+    await samePayment(s.target, 'y', null);
+    expect(await s.store.item('y')).toMatchObject({ status: 'done', transactionId: null, signedAmount: -25_000 });
+    expect(await post('z', 118)).toMatchObject(asks);
+  });
+
+  test('a repeat of a move is linked too, and the other app still finds its side', async () => {
+    await s.store.saveRule(rule({ shape: SENT_SHAPE, action: 'move_out', otherAccountId: 'Wallet' }));
+    await s.store.saveRule(rule({ pkg: 'fast', shape: RECEIVED_SHAPE, action: 'move_in', otherAccountId: 'Card' }));
+    await post('a', 0, { text: SENT });
+    expect(await post('b', 9, { text: SENT })).toMatchObject(asks);
+    await samePayment(s.target, 'b', null);
+    expect(await post('in', 12, { pkg: 'fast', text: RECEIVED })).toMatchObject({ status: 'done' });
+    expect(await post('c', 18, { text: SENT })).toMatchObject(asks);
+    expect(await balances()).toEqual([-25_000, 25_000]);
+  });
+
+  test('a message that is not a payment never counts, not even one that had an amount before', async () => {
+    await s.store.saveRule(rule({ shape: SENT_SHAPE }));
+    // Two wordings with one amount: this one is taught as Not a payment while the second message of it waits.
+    await add(check({ id: 'n1' }), check({ id: 'n2', postedAt: POSTED + MINUTE }));
+    await saveCapture(s.target, 'n1', form({ action: 'ignore' }));
+    await captureIdle(s.db);
+    expect(await s.store.item('n2')).toMatchObject({ status: 'done', transactionId: null, signedAmount: null, currency: null });
+    expect(await post('p', 5, { text: SENT })).toMatchObject({ status: 'entered' });
   });
 });
 
@@ -379,6 +471,31 @@ describe('It was a move', () => {
     expect((await s.store.items()).every((i) => i.status === 'entered' || i.status === 'done')).toBe(true);
   });
 
+  test('keeps the memo, the flag and the cleared state of the row it replaces', async () => {
+    const cleared = async (id: string) =>
+      (await s.rows()).filter((t) => t.accountId === id && t.cleared !== 'uncleared').reduce((n, t) => n + t.amount, 0);
+    // Out of Card, and into Wallet: either leg can be the one that was typed.
+    for (const [accountId, amount, pkg] of [['Card', -25_000, 'fast'], ['Wallet', 7_000, 'fib']] as const) {
+      const typed = await s.services.addTransaction({ accountId, date: DATE, amount, name: 'my memo' });
+      await s.services.updateTransaction(typed.id, { cleared: 'cleared', flag: 'flag' });
+      await add(check({ id: pkg, pkg, reason: 'other_side', signedAmount: -amount }));
+      await wasAMove(s.target, pkg, typed.id);
+      const own = (await s.stored(pkg))!;
+      expect(own).toMatchObject({ cleared: 'uncleared', flag: null, amount: -amount });
+      expect(await s.stored(own.transferPeerId!)).toMatchObject({ accountId, amount, name: 'my memo', flag: 'flag', cleared: 'cleared' });
+    }
+    expect(await balances()).toEqual([-32_000, 32_000]);
+    expect([await cleared('Card'), await cleared('Wallet')]).toEqual([-25_000, 7_000]);
+  });
+
+  test('the memo survives a later edit of the move', async () => {
+    const typed = await s.services.addTransaction({ accountId: 'Wallet', date: DATE, amount: 7_000, name: 'my memo' });
+    await add(check({ reason: 'other_side', signedAmount: -7_000 }));
+    await wasAMove(s.target, 'i1', typed.id);
+    await s.services.updateTransfer('i1', { fromAccountId: 'Card', toAccountId: 'Wallet', amount: 8_000, date: DATE });
+    expect((await s.rows()).map((t) => t.name)).toEqual(['my memo', 'my memo']);
+  });
+
   test('refuses a row that is not the other half, and an app without an account', async () => {
     await halfEntered();
     const other = await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -7_000 });
@@ -387,7 +504,7 @@ describe('It was a move', () => {
     await refused(other.id).toThrow('This payment has another amount, so it is not the other half of the move.');
     await refused(mine.id).toThrow('Cannot transfer to the same account');
     await s.services.updateTransaction('i1', { cleared: 'reconciled' });
-    await refused('i1').toThrow('reconciled');
+    await refused('i1').toThrow(RECONCILED);
     await s.services.updateTransaction('i1', { cleared: 'uncleared', force: true });
     await s.store.saveApps([]);
     await refused('i1').toThrow('No account for IQD');
@@ -418,6 +535,15 @@ describe('Possible duplicates', () => {
     await s.services.deleteTransaction(typed.id);
     await expect(removeDuplicate(s.target, 'i1')).rejects.toThrow('This payment is no longer there twice.');
     expect((await s.rows()).map((t) => t.id)).toEqual(['i1']);
+  });
+
+  test('Remove refuses a reconciled row in plain words', async () => {
+    await save();
+    await s.services.updateTransaction('i1', { cleared: 'reconciled' });
+    await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    await expect(removeDuplicate(s.target, 'i1')).rejects.toThrow(new Error(RECONCILED));
+    expect(RECONCILED).not.toMatch(/force|:/);
+    expect(await s.rows()).toHaveLength(2);
   });
 
   test('Remove refuses a move that is paired with a plain row in one account', async () => {

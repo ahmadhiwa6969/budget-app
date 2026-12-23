@@ -152,7 +152,7 @@ describe('transactions', () => {
     expect(u1.amountIqd).toBe(-26200);
     const u2 = await svc.updateTransaction(t.id, { rateMilli: 1_500_000, cleared: 'reconciled' });
     expect(u2.amountIqd).toBe(-30000);
-    await expect(svc.updateTransaction(t.id, { name: 'x' })).rejects.toThrow(/reconciled/);
+    await expect(svc.updateTransaction(t.id, { name: 'x' })).rejects.toThrow(/This transaction is reconciled, .* no longer match\.$/);
     const u3 = await svc.updateTransaction(t.id, { name: 'x', force: true });
     expect(u3.name).toBe('x');
   });
@@ -1025,6 +1025,16 @@ describe('captured rows', () => {
     expect(rows.map((r) => [r.categorySource, r.approved])).toEqual([['captured', false], ['captured', false]]);
   });
 
+  test('updateTransfer keeps the mark of a captured move', async () => {
+    const { svc, card, wallet } = await accounts();
+    const move = { fromAccountId: card.id, toAccountId: wallet.id, amount: 5_000, date: D };
+    const [from] = await svc.addTransfer({ ...move, categorySource: 'captured', approved: false });
+    const rows = await svc.updateTransfer(from.id, { ...move, date: '2026-12-01' });
+    expect(rows.map((r) => [r.categorySource, r.approved, r.date])).toEqual([['captured', false, '2026-12-01'], ['captured', false, '2026-12-01']]);
+    const [typed] = await svc.addTransfer(move);
+    expect((await svc.updateTransfer(typed.id, move)).map((r) => r.categorySource)).toEqual(['manual', 'manual']);
+  });
+
   test('replaceWithTransfer deletes the row and writes the pair in one change', async () => {
     const { svc, repo, card, wallet } = await accounts();
     const t = await svc.addTransaction({ accountId: card.id, date: D, amount: -5_000 });
@@ -1056,7 +1066,7 @@ describe('captured rows', () => {
       await expect(svc.replaceWithTransfer(id, input)).rejects.toThrow('Only a plain transaction can become a transfer');
     const reconciled = await svc.addTransaction(plain);
     await svc.updateTransaction(reconciled.id, { cleared: 'reconciled' });
-    await expect(svc.replaceWithTransfer(reconciled.id, input)).rejects.toThrow('Transaction is reconciled');
+    await expect(svc.replaceWithTransfer(reconciled.id, input)).rejects.toThrow('This transaction is reconciled');
     const gone = await svc.addTransaction(plain);
     await svc.deleteTransaction(gone.id);
     await expect(svc.replaceWithTransfer(gone.id, input)).rejects.toThrow('Transaction not found');

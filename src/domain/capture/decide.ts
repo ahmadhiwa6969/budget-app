@@ -111,7 +111,7 @@ const isLinked = (i: CaptureItem, t: Transaction) =>
 /** Whether the item itself wrote the row that it names. */
 const isEntered = (i: CaptureItem) => i.transactionId !== null && (i.status === 'entered' || i.status === 'saved');
 
-const liveRow = (id: string | null, ctx: CaptureContext) => ctx.transactions.find((t) => t.id === id && !t.deleted);
+const liveRow = (id: string | null, ctx: Pick<CaptureContext, 'transactions'>) => ctx.transactions.find((t) => t.id === id && !t.deleted);
 
 /** The nearest in time of the things found; the first one of two that are as near. */
 function nearest<T>(found: { postedAt: number; value: T }[], postedAt: number): T | null {
@@ -164,10 +164,13 @@ function otherSide(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar |
   return transactionId === null ? null : { kind: 'other_side', transactionId };
 }
 
+type Repeat = Pick<Query, 'itemId' | 'pkg' | 'postedAt' | 'currency' | 'signedAmount'>;
+
 /** A message of the same app with the same amount: an update of this one, or a second equal payment. */
-function sameAgain(q: Query, ctx: CaptureContext): Similar | null {
+function sameAgain(q: Repeat, ctx: Pick<CaptureContext, 'items' | 'transactions' | 'accounts'>): Similar | null {
   const items = ctx.items.filter((i) => {
-    const isIgnored = i.status === 'done' && i.transactionId === null;
+    // An update of a payment without a row keeps its amount; "Not a payment" and "Remove" leave none.
+    const isIgnored = i.status === 'done' && i.transactionId === null && i.signedAmount === null;
     if (i.id === q.itemId || i.pkg !== q.pkg || isIgnored || Math.abs(i.postedAt - q.postedAt) > REPEAT_WINDOW_MS) return false;
     if (i.signedAmount !== null) return i.signedAmount === q.signedAmount && i.currency === q.currency;
     // An item that was matched to a row may have no amount of its own.
@@ -176,6 +179,15 @@ function sameAgain(q: Query, ctx: CaptureContext): Similar | null {
   });
   const itemId = nearest(items.map((i) => ({ postedAt: i.postedAt, value: i.id })), q.postedAt);
   return itemId === null ? null : { kind: 'item', itemId };
+}
+
+/** The live row of the message that this one repeats, or null. */
+export function repeatedRow(item: CaptureItem, ctx: Pick<CaptureContext, 'items' | 'transactions' | 'accounts'>): Transaction | null {
+  const { id, pkg, postedAt, currency, signedAmount } = item;
+  if (currency === null || signedAmount === null) return null;
+  const same = sameAgain({ itemId: id, pkg, postedAt, currency, signedAmount }, ctx);
+  const repeated = same?.kind === 'item' ? ctx.items.find((i) => i.id === same.itemId) : undefined;
+  return liveRow(repeated?.transactionId ?? null, ctx) ?? null;
 }
 
 /**

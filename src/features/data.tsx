@@ -124,6 +124,11 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       if (alive && loadedServices && (!syncOn || firstSyncEnded.current === repo))
         void enterWaiting({ repo, services: loadedServices, db, budgetId }, () => alive);
     };
+    // A captured payment that failed for want of an exchange rate is decided again once there is one. Until
+    // enterWaiting has allowed deciding, this only stores messages.
+    const retryCaptured = () => {
+      if (alive && loadedServices && db && budgetId) void drainCaptures({ repo, services: loadedServices, db, budgetId });
+    };
     // Back in the foreground. A synced device first lets the sync run the resume starts pull what
     // other devices did meanwhile (bounded, in case no run starts); before the session's first run
     // has ended, that run's own callback does it.
@@ -158,7 +163,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     };
 
     const unsub = repo.onChange((t) => {
-      if (t === 'rates') reloadRates().catch((e) => console.warn('Could not reload rates:', e));
+      if (t === 'rates') reloadRates().then(retryCaptured).catch((e) => console.warn('Could not reload rates:', e));
       if (t === 'categories' && !seeded) refresh();
     });
     const appState = AppState.addEventListener('change', (s) => {

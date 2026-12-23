@@ -10,16 +10,38 @@ import { outbox, settings, tables } from './schema';
 // BEGIN/COMMIT/ROLLBACK because better-sqlite3's db.transaction() cannot take an async callback.
 export type Db = BaseSQLiteDatabase<'sync' | 'async', any, any>;
 
-/** Per-database state: one lock, one listener set, one monotonic clock (shared by all repos on the db). */
+type Lock = { last: Promise<unknown> };
+const pathLocks = new Map<string, Lock>();
+const clientLocks = new WeakMap<object, Lock>();
+
+/**
+ * The lock of the connection under this db. expo-sqlite gives every open of a path a new object over one shared
+ * connection, and a transaction belongs to the connection: the app and the widget's save task, which each open the
+ * database, must take turns.
+ */
+function lockOf(db: Db): Lock {
+  const client = (db as { $client?: { databasePath?: unknown } }).$client;
+  const path = client?.databasePath;
+  if (typeof path === 'string') {
+    let lock = pathLocks.get(path);
+    if (!lock) pathLocks.set(path, (lock = { last: Promise.resolve() }));
+    return lock;
+  }
+  const key = client ?? db;
+  let lock = clientLocks.get(key);
+  if (!lock) clientLocks.set(key, (lock = { last: Promise.resolve() }));
+  return lock;
+}
+
+/** Per-database state: one listener set, one monotonic clock (shared by all repos on the db). */
 type DbState = {
-  lock: Promise<unknown>;
   listeners: Set<(t: TableName) => void>;
   lastStamp: number;
 };
 const states = new WeakMap<object, DbState>();
 function stateOf(db: Db): DbState {
   let s = states.get(db);
-  if (!s) states.set(db, (s = { lock: Promise.resolve(), listeners: new Set(), lastStamp: 0 }));
+  if (!s) states.set(db, (s = { listeners: new Set(), lastStamp: 0 }));
   return s;
 }
 
@@ -32,11 +54,11 @@ function stamp(s: DbState, stored?: string | null): string {
   return new Date(s.lastStamp).toISOString();
 }
 
-/** Run fn exclusively (serialized with all other transactions/helpers on this db), no BEGIN. */
+/** Run fn exclusively (serialized with all other transactions/helpers on this db's connection), no BEGIN. */
 export function exclusive<R>(db: Db, fn: () => Promise<R>): Promise<R> {
-  const s = stateOf(db);
-  const next = s.lock.then(fn, fn);
-  s.lock = next.catch(() => undefined);
+  const lock = lockOf(db);
+  const next = lock.last.then(fn, fn);
+  lock.last = next.catch(() => undefined);
   return next;
 }
 

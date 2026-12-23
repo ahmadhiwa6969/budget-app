@@ -1,5 +1,7 @@
 // Every message in this file is invented. None of them shows how a real payment app writes.
 import { CAPTURE_FAILED } from '../../../src/data/captureStore';
+import { createServices } from '../../../src/data/services';
+import { createSqliteRepository } from '../../../src/data/sqliteRepository';
 import { uuidv5 } from '../../../src/domain/uuid5';
 import type { Payee, Transaction } from '../../../src/domain/types';
 import type { QueuedNotification } from '../../../src/platform/notificationCapture';
@@ -24,7 +26,7 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
 
 import { ackCaptureQueue, clearNativeCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
-import { allowDeciding, drainCaptures, loadContext } from '../../../src/features/capture/drain';
+import { allowDeciding, type CaptureTarget, drainCaptures, loadContext } from '../../../src/features/capture/drain';
 
 let s: CaptureSetup;
 let warn: jest.SpyInstance;
@@ -215,6 +217,67 @@ describe('never twice', () => {
   });
 });
 
+describe('a call for another budget or repository during a run', () => {
+  /** The same database, as another budget sees it. */
+  const other = (budgetId: string): CaptureTarget => {
+    const repo = createSqliteRepository(s.db, budgetId);
+    allowDeciding(repo, true);
+    return { db: s.db, repo, budgetId, services: createServices(repo, () => 1000) };
+  };
+
+  test('the run goes on with the latest one', async () => {
+    await s.store.saveRule(rule());
+    const [id] = post(queued());
+    const run = drain();
+    allowDeciding(s.repo, false); // its provider is gone
+    await Promise.all([run, drainCaptures(other('b1'))]);
+    expect(await s.store.item(id)).toMatchObject({ status: 'entered' });
+    expect(await s.rows()).toHaveLength(1);
+  });
+
+  test('the old run stores nothing more', async () => {
+    let answer = () => {};
+    (readCaptureQueue as jest.Mock).mockImplementationOnce(() => new Promise((r) => (answer = () => r([...mockPhone.queue]))));
+    const q = queued();
+    post(q);
+    const run = drain();
+    const done = drainCaptures(other('b2'));
+    answer();
+    await Promise.all([run, done]);
+    expect((await s.store.items()).map((i) => i.id)).toEqual([uuidv5(`b2|${q.pkg}|${q.key}|${q.when}|${q.text}`, '5d0c7a52-93d4-4c1b-9e0e-7f4b1a6c2d38')]);
+  });
+
+  test('the old run takes back what it was entering', async () => {
+    await s.store.saveRule(rule());
+    await s.store.addItem(item());
+    const real = s.services.inTransaction;
+    let done: Promise<void> | null = null;
+    // The call comes when the row is written, but not yet for good.
+    const add = jest.fn();
+    s.target.services = {
+      ...s.services,
+      inTransaction: (fn) =>
+        real((repo, write) =>
+          fn(repo, {
+            ...write,
+            addTransaction: async (input) => {
+              const row = await write.addTransaction(input);
+              add();
+              done ??= drainCaptures(other('b2'));
+              return row;
+            },
+          }),
+        ),
+    };
+    await drain();
+    await done;
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(await s.rows()).toEqual([]);
+    expect(await s.store.items()).toEqual([item({ status: 'check', reason: 'no_account', signedAmount: -25_000, currency: 'IQD' })]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
 describe('what cannot be saved', () => {
   const dollars = 'You spent USD 12.50 on fuel';
   const dollarRule = rule({ shape: 'you spent {USD} on fuel', currency: 'USD' });
@@ -231,6 +294,38 @@ describe('what cannot be saved', () => {
     );
     // The others are entered all the same.
     expect((await s.rows()).map((t) => t.id)).toEqual([iqd]);
+  });
+
+  test('once a rate exists, the message is decided again; before that it is left alone', async () => {
+    await s.store.saveRule(dollarRule);
+    const [usd] = post(queued({ text: dollars }));
+    await drain();
+    const changed = jest.fn();
+    s.store.onChange(changed);
+    await drain();
+    expect(changed).not.toHaveBeenCalled();
+    s.setRate(1_310_000);
+    await s.services.setManualRate('USD', 1_310_000);
+    await drain();
+    expect(await s.stored(usd)).toMatchObject({ amount: -1250, amountIqd: -16_375, approved: false });
+    expect(await s.store.item(usd)).toMatchObject({ status: 'entered', reason: null, detail: null });
+  });
+
+  test('a message that failed for another reason stays with the owner when a rate comes', async () => {
+    await s.services.setManualRate('USD', 1_310_000);
+    const failed = item({ status: 'check', reason: 'failed', detail: CAPTURE_FAILED, signedAmount: -1250, currency: 'USD' });
+    await s.store.addItem(failed);
+    await drain();
+    expect(await s.store.items()).toEqual([failed]);
+  });
+
+  test('when only the marking of the message fails, its payment is taken back with it', async () => {
+    await s.store.saveRule(rule());
+    const [id] = post(queued());
+    client().exec("create trigger refuses before update on capture_items when new.status = 'entered' begin select raise(abort, 'You paid'); end");
+    await drain();
+    expect(await s.rows()).toEqual([]);
+    expect(await s.store.item(id)).toMatchObject({ status: 'check', reason: 'failed', detail: CAPTURE_FAILED, transactionId: null });
   });
 
   test('a database error leaves a fixed phrase, and nothing of that payment', async () => {
@@ -265,7 +360,7 @@ describe('what cannot be saved', () => {
 
   test('message text is in no table that syncs, whatever became of the message', async () => {
     await s.store.saveRule(rule());
-    post(queued(), queued({ text: paid('Zagros Test Shop') }), queued({ text: paid('Hiwa Market', '7,000'), postedAt: POSTED + HOUR }));
+    post(queued(), queued({ text: paid('Zagros Test Shop'), postedAt: POSTED + 2 * HOUR }), queued({ text: paid('Hiwa Market', '7,000'), postedAt: POSTED + HOUR }));
     await drain();
     expect(await s.rows()).toHaveLength(2);
     for (const { name } of client().prepare("select name from sqlite_master where type = 'table' and name not like 'capture_%'").all())

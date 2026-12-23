@@ -1,7 +1,7 @@
 import { uuidv7 } from 'uuidv7';
 import { must } from '../../data/serviceUtils';
 import type { Db } from '../../data/sqliteRepository';
-import { possibleDuplicates, postedDate } from '../../domain/capture/decide';
+import { possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
 import { captureTokens, findAmounts, nameKey, nameText, readAmount, shapeOf } from '../../domain/capture/text';
 import type { AmountToken, CaptureAction, CaptureCurrency, CaptureItem, NameRange, Reading } from '../../domain/capture/types';
 import type { Account, Transaction } from '../../domain/types';
@@ -77,7 +77,7 @@ function saysAmount(token: AmountToken, f: CaptureForm, currency: CaptureCurrenc
 }
 
 async function writePayment(step: CaptureStep, item: CaptureItem, f: CaptureForm, currency: CaptureCurrency | null): Promise<Transaction> {
-  if (f.amount <= 0) throw new Error('Amount must be more than 0');
+  if (!Number.isSafeInteger(f.amount) || f.amount <= 0) throw new Error('Amount must be more than 0');
   const account = await accountFor(step, f.accountId, currency);
   const posted = postedDate(item.postedAt);
   // Of another day, the time of the message would be wrong.
@@ -108,7 +108,7 @@ async function writePayment(step: CaptureStep, item: CaptureItem, f: CaptureForm
 
 /**
  * Enters the payment as the owner reviewed it, so approved, and teaches its wording. "Not a payment" enters nothing.
- * Then the messages that asked only for this wording or name are decided again.
+ * Then the messages that asked only for this wording or name are decided again; this does not wait for that.
  */
 export async function saveCapture(t: CaptureTarget, itemId: string, f: CaptureForm): Promise<void> {
   const isMove = f.action === 'move_out' || f.action === 'move_in';
@@ -147,7 +147,7 @@ export async function saveCapture(t: CaptureTarget, itemId: string, f: CaptureFo
     }
     await step.store.askAgain(item.pkg);
   });
-  if (isSaved) await drainCaptures(t);
+  if (isSaved) void drainCaptures(t); // never throws
 }
 
 // ---------- The other answers; they teach nothing ----------
@@ -157,10 +157,20 @@ export async function removeCapture(t: CaptureTarget, itemId: string): Promise<v
   await onOpenItem(t, itemId, ({ store }) => store.updateItem(itemId, DROPPED));
 }
 
-/** The payment is there already: as this row, or, without one, as another message of the same app. */
+/**
+ * The payment is there already: as this row, or, without one, as another message of the same app. The item keeps its
+ * amount, so that the next repeat asks too, even when no row can be linked.
+ */
 export async function samePayment(t: CaptureTarget, itemId: string, transactionId: string | null): Promise<void> {
   await onOpenItem(t, itemId, async (step, item) => {
-    if (transactionId === null) return step.store.updateItem(itemId, DROPPED);
+    if (transactionId === null) {
+      const repeated = repeatedRow(item, {
+        items: await step.store.items(),
+        transactions: await step.repo.list<Transaction>('transactions'),
+        accounts: await step.repo.list<Account>('accounts'),
+      });
+      return step.store.updateItem(itemId, { ...SETTLED, status: 'done', transactionId: repeated?.id ?? null });
+    }
     const row = await must<Transaction>(step.repo, 'transactions', transactionId, 'Transaction');
     const own = (await rowOfApp(step, item.pkg, row)) ?? row;
     await step.store.updateItem(itemId, { ...SETTLED, status: 'done', transactionId: own.id });

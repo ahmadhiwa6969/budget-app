@@ -257,7 +257,9 @@ Duplicates (the owner decides; nothing is dropped or doubled silently)
 26. **Re-posted or updated**: the item id is derived from app, notification key, its time and the
     masked text, so the same post read twice is one item. The same amount from the same app within
     **10 minutes** goes to Check these. *Reason*: two equal coffees and one updated notification look
-    alike.
+    alike. A message answered with **Same payment** counts for this too, so in a chain of updates each asks
+    when it comes within 10 minutes of any earlier one. It is linked to the row of the message it repeats; when
+    that has no row, it keeps its amount. A message that is Not a payment, or was removed, never counts.
 27. **Typed by hand, from the widget, or on the web**: a live transaction in the same account with the
     same amount within **1 day** holds the message, offering **Same payment**. Processing waits for the
     session's first sync, so web entries are seen.
@@ -267,7 +269,9 @@ Duplicates (the owner decides; nothing is dropped or doubled silently)
 29. **Moves between own accounts**: when both apps report one move and both wordings are taught as
     moves between those two accounts, the second is marked done against the first, one to one. If the
     first was entered as a plain payment, the second is held, offering **It was a move**, which
-    replaces the row with a transfer in one write. A move writes a row in both accounts, so before one is
+    replaces the row with a transfer in one write. The side in the replaced row's account keeps its flag and
+    cleared state, so that account's cleared balance does not change; the other side starts uncleared. The memo
+    is kept on both sides, as for any transfer. A reconciled row is refused. A move writes a row in both accounts, so before one is
     entered, Rulings 27 and 28 are checked in the other account too, with the opposite sign. A plain payment
     found there holds the message in the same way, whoever entered it: typed by hand, or from the other app
     however late the second message comes.
@@ -279,7 +283,8 @@ Duplicates (the owner decides; nothing is dropped or doubled silently)
 Accounts, payees, categories
 31. **Each app maps to one IQD account and one USD account**, either may be empty. An amount whose
     currency has no open account goes to Check these. Nothing is converted. USD rows use the stored
-    rate, as elsewhere; without a rate the message waits.
+    rate, as elsewhere; without a rate the message waits under Check these, with the reason, and is decided again
+    once a rate is there.
 32. **Moves** use another open, on-budget account in the same currency. Others are typed by hand.
 33. **Names**: the owner taps the words of the message that are the shop or person. The name in the
     message is remembered for the payee chosen, so `CARREFOUR EBL ••` can become `Carrefour`. A name
@@ -293,7 +298,9 @@ Accounts, payees, categories
 
 UI
 36. **Plan card** above Needs a category, hidden when empty, `testID="captured-card"`. **More** gains
-    an Android-only group Payment capture. Registers show a `Captured` tag on unapproved captured rows.
+    an Android-only group Payment capture. Registers show a `Captured` tag on unapproved captured rows. A captured
+    move keeps it when it is edited before approval.
+    **Save** is finished when its own payment is stored; the messages that it lets Budget decide follow after.
 37. Theme tokens only; every control has a role and an accessible name; message text is shown with
     automatic direction so Arabic and Kurdish read correctly.
 

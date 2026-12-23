@@ -1,9 +1,10 @@
 import { captureStore, TransactionLost } from '../../data/captureStore';
 import type { Repository } from '../../data/repository';
-import { readRows } from '../../data/sqliteRepository';
+import { type Db, readRows } from '../../data/sqliteRepository';
 import { decide } from '../../domain/capture/decide';
 import type { CaptureContext, CaptureEntry, CaptureItem } from '../../domain/capture/types';
-import type { Account, Category, Payee, ScheduledTransaction, Transaction } from '../../domain/types';
+import { effectiveRate, noRateMessage } from '../../domain/rates';
+import type { Account, Category, Payee, RateEntry, ScheduledTransaction, Transaction } from '../../domain/types';
 import { uuidv5 } from '../../domain/uuid5';
 import { ackCaptureQueue, captureAvailable, type QueuedNotification, readCaptureQueue } from '../../platform/notificationCapture';
 import { captureGeneration, isClearingCapture } from './clear';
@@ -52,6 +53,10 @@ export const loadContext = (t: CaptureTarget): Promise<CaptureContext> => readCo
 
 // ---------- One run ----------
 
+/** Whether what a run read is still to be used: not after a stop, a clear, or a call for another repository. */
+type Pass = { generation: number; isWanted: () => boolean };
+const isOver = (p: Pass) => captureGeneration() !== p.generation || !p.isWanted();
+
 /** How long a run may keep the app from drawing and hearing touches. */
 const SLICE_MS = 30;
 
@@ -66,10 +71,10 @@ function pacer(): () => Promise<void> {
 }
 
 /** Moves the phone's queue into the database, then removes from the phone what is stored. */
-async function storeQueue(t: CaptureTarget, generation: number): Promise<void> {
+async function storeQueue(t: CaptureTarget, pass: Pass): Promise<void> {
   const queue = await readCaptureQueue();
   if (queue.length === 0) return;
-  const stored = await captureTransaction(t, generation, async ({ store }) => {
+  const stored = await captureTransaction(t, pass.generation, async ({ store }) => {
     // Another app's messages were not left for this budget: a sign-out may have failed to empty the phone.
     const chosen = new Set((await store.apps()).map((a) => a.pkg));
     const mine = queue.filter((q) => chosen.has(q.pkg));
@@ -91,7 +96,7 @@ async function storeQueue(t: CaptureTarget, generation: number): Promise<void> {
       });
     }
     return mine.map((q) => q.seq);
-  });
+  }, pass.isWanted);
   await ackCaptureQueue(stored);
 }
 
@@ -141,18 +146,22 @@ export async function enteredAs({ repo }: CaptureStep, id: string): Promise<Part
 }
 
 /** Decides every waiting message, oldest first, each knowing what the ones before it became. */
-async function decideWaiting(t: CaptureTarget, generation: number): Promise<void> {
-  const isWaiting = (i: CaptureItem) => i.status === 'waiting';
+async function decideWaiting(t: CaptureTarget, pass: Pass): Promise<void> {
+  const failedForRate = (i: CaptureItem) =>
+    i.status === 'check' && i.reason === 'failed' && i.currency !== null && i.detail === noRateMessage(i.currency);
+  const items = await captureStore(t.db).items();
+  const rates = items.some(failedForRate) ? await t.repo.list<RateEntry>('rates') : [];
+  const isWaiting = (i: CaptureItem) => i.status === 'waiting' || (failedForRate(i) && effectiveRate(i.currency!, rates) !== null);
   // Usually nothing waits, and then the ledger is not read.
-  if (!(await captureStore(t.db).items()).some(isWaiting)) return;
-  await captureTransaction(t, generation, async (step) => {
+  if (!items.some(isWaiting)) return;
+  await captureTransaction(t, pass.generation, async (step) => {
     const ctx = await readContext(step.repo, step.store);
     const waiting = ctx.items.filter(isWaiting);
     const written = await step.repo.existingIds('transactions', waiting.map((i) => i.id));
     const pause = pacer();
     for (const item of waiting) {
       await pause();
-      if (captureGeneration() !== generation) throw new CaptureStopped();
+      if (isOver(pass)) throw new CaptureStopped();
       const settle = async (patch: Partial<CaptureItem>) => {
         await step.store.updateItem(item.id, patch);
         Object.assign(item, patch);
@@ -164,67 +173,79 @@ async function decideWaiting(t: CaptureTarget, generation: number): Promise<void
       }
       const decision = decide(item, ctx);
       if (decision.kind === 'done') {
-        await settle({ status: 'done', transactionId: decision.transactionId, text: null, reason: null, detail: null });
+        const { transactionId } = decision;
+        // Not a payment: an amount left from an earlier check would count as one.
+        const amount = transactionId === null ? { signedAmount: null, currency: null } : {};
+        await settle({ status: 'done', transactionId, text: null, reason: null, detail: null, ...amount });
       } else if (decision.kind === 'check') {
         const { reason, signedAmount, currency } = decision;
         await settle({ status: 'check', reason, signedAmount, currency, detail: null });
       } else {
         const { signedAmount, currency } = decision.entry;
         try {
-          const rows = await step.store.attempt(() => enter(step, item.id, decision.entry, ctx));
+          // The row and its mark together: without the mark the owner would be asked about a payment that is there.
+          const entered = { status: 'entered', transactionId: item.id, signedAmount, currency, reason: null, detail: null } as const;
+          const rows = await step.store.attempt(async () => {
+            const written = await enter(step, item.id, decision.entry, ctx);
+            await step.store.updateItem(item.id, entered);
+            return written;
+          });
           ctx.transactions.push(...rows);
-          await settle({ status: 'entered', transactionId: item.id, signedAmount, currency, reason: null, detail: null });
+          Object.assign(item, entered);
         } catch (e) {
           if (e instanceof TransactionLost) throw e;
           await settle({ status: 'check', reason: 'failed', detail: safeMessage(e), signedAmount, currency });
         }
       }
     }
-  });
+  }, pass.isWanted);
 }
 
-async function runOnce(t: CaptureTarget): Promise<void> {
+async function runOnce(t: CaptureTarget, isWanted: () => boolean): Promise<void> {
   if (isClearingCapture()) return;
-  const generation = captureGeneration();
-  const steps: [(t: CaptureTarget, generation: number) => Promise<void>, string][] = [
+  const pass: Pass = { generation: captureGeneration(), isWanted };
+  const steps: [(t: CaptureTarget, pass: Pass) => Promise<void>, string][] = [
     [storeQueue, 'New captured payments could not be stored.'],
     [purge, 'Old captured payments could not be erased.'],
     [decideWaiting, 'Captured payments could not be entered.'],
   ];
   for (const [step, warning] of steps) {
     // After a clear the database may be closed.
-    if (captureGeneration() !== generation) return;
+    if (isOver(pass)) return;
     if (step === decideWaiting && !upToDate.has(t.repo)) return;
     try {
-      await step(t, generation);
+      await step(t, pass);
     } catch (e) {
-      if (e instanceof CaptureStopped || captureGeneration() !== generation) return;
+      if (e instanceof CaptureStopped || isOver(pass)) return;
       console.warn(warning);
     }
   }
 }
 
-type Run = { done: Promise<void>; again: boolean };
+type Run = { done: Promise<void>; again: boolean; target: CaptureTarget };
 const runs = new WeakMap<object, Run>();
 
 /**
  * Stores the messages waiting on the phone and decides each one: an unapproved transaction, or a question. Never
- * throws. Callers share one run per database; a call made during a run repeats it once, so nothing is left behind.
+ * throws. Callers share one run per database; a call made during a run repeats it once with the latest target, so
+ * nothing is left behind. When that target has another repository, the run in progress writes nothing more.
  */
 export function drainCaptures(t: CaptureTarget): Promise<void> {
   if (!captureAvailable) return Promise.resolve();
   const running = runs.get(t.db);
   if (running) {
     running.again = true;
+    running.target = t;
     return running.done;
   }
-  const run: Run = { done: Promise.resolve(), again: false };
+  const run: Run = { done: Promise.resolve(), again: false, target: t };
   runs.set(t.db, run);
   run.done = (async () => {
     try {
       do {
         run.again = false;
-        await runOnce(t);
+        const { target } = run;
+        await runOnce(target, () => run.target.repo === target.repo);
       } while (run.again);
     } finally {
       runs.delete(t.db);
@@ -232,3 +253,6 @@ export function drainCaptures(t: CaptureTarget): Promise<void> {
   })();
   return run.done;
 }
+
+/** Resolves when no run is going on in this database. For tests: nothing in the app waits for a run. */
+export const captureIdle = (db: Db): Promise<void> => runs.get(db)?.done ?? Promise.resolve();

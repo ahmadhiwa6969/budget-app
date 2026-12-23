@@ -6,7 +6,7 @@ import { captureGeneration, isClearingCapture } from './clear';
 
 export type CaptureTarget = { repo: Repository; services: Services; db: Db; budgetId: string };
 
-/** Capture was turned off, or the user signed out, while this was going on. */
+/** Capture was turned off, the user signed out, or another budget took over, while this was going on. */
 export class CaptureStopped extends Error {
   constructor() {
     super('Payment capture was turned off.');
@@ -27,12 +27,18 @@ export function safeMessage(e: unknown): string {
 
 /**
  * Runs `fn` as one transaction over the ledger and the captured messages, so a payment is never written without its
- * message being marked. When capture is cleared or stopped after `generation`, even during `fn`, nothing is written.
+ * message being marked. When capture is cleared or stopped after `generation`, or `isWanted` turns false, even during
+ * `fn`, nothing is written.
  */
-export async function captureTransaction<R>(t: CaptureTarget, generation: number, fn: (step: CaptureStep) => Promise<R>): Promise<R> {
+export async function captureTransaction<R>(
+  t: CaptureTarget,
+  generation: number,
+  fn: (step: CaptureStep) => Promise<R>,
+  isWanted: () => boolean = () => true,
+): Promise<R> {
   const store = captureStore(t.db);
   const assertCurrent = () => {
-    if (isClearingCapture() || captureGeneration() !== generation) throw new CaptureStopped();
+    if (isClearingCapture() || captureGeneration() !== generation || !isWanted()) throw new CaptureStopped();
   };
   try {
     assertCurrent();
