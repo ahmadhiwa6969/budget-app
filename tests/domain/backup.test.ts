@@ -11,10 +11,12 @@ import {
   readBackup, remapBackup, summarise,
 } from '../../src/domain/backup';
 import { BILL_DISMISSED_PREFIX, budgetSettingId } from '../../src/domain/budgetSettings';
+import { checksumOf } from '../../src/domain/checksum';
 import { suggestMapping } from '../../src/domain/importPlan';
 import { parseMoneyLover } from '../../src/domain/moneyLover';
 import { FAVOURITE_PREFIX, parseFavourites } from '../../src/domain/favourites';
-import type { Account, Category, Transaction } from '../../src/domain/types';
+import { pacer } from '../../src/domain/pacer';
+import type { Account, Budget, Category, Transaction } from '../../src/domain/types';
 import { EXPORT_TABLES, exportJson } from '../../src/platform/export';
 import { BUDGET, emptyBudget, type FullBudget, fullBudget, type Json, NOW, OTHER_BUDGET, shown } from '../support/fullBudget';
 
@@ -29,9 +31,10 @@ const NONE = { noAccount: 0, noCategory: 0, noPayee: 0, noGroup: 0, noOtherSide:
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const MISSING = '01900000-0000-7000-8000-00000000dead';
 
-/** The export after `change`. */
+/** The export after `change`, without its checksum, which would hide what the other checks find. */
 const changed = (change: (f: Json) => void) => {
   const f: Json = JSON.parse(text);
+  delete f.checksum;
   change(f);
   return JSON.stringify(f);
 };
@@ -79,6 +82,144 @@ describe('round trip', () => {
 
   test('a byte order mark in front is no damage', async () => {
     expect(await messageOf('\uFEFF' + text)).toBe('accepted');
+  });
+});
+
+describe('the checksum', () => {
+  /** The export after `change`, with the checksum it had. */
+  const altered = (change: (f: Json) => void) => {
+    const f: Json = JSON.parse(text);
+    change(f);
+    return JSON.stringify(f);
+  };
+  /** Every object of `v` with its keys the other way round. */
+  const reversed = (v: any): any =>
+    Array.isArray(v) ? v.map(reversed) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reversed(x)])) : v;
+
+  test('is in the export, and the backup says so', async () => {
+    expect(JSON.parse(text).checksum).toMatch(/^[0-9a-f]{8}$/);
+    expect((await readBackup(text)).hasChecksum).toBe(true);
+  });
+
+  test('a file of an older app has none: it is accepted, and the backup says so', async () => {
+    const { hasChecksum, ...rest } = await readBackup(changed(() => {}));
+    expect(hasChecksum).toBe(false);
+    expect({ ...rest, hasChecksum: true }).toEqual(await readBackup(text));
+  });
+
+  test('an editor may change the white space, the order of the names and how a character is written', async () => {
+    const f = JSON.parse(text);
+    const files = [
+      JSON.stringify(f), JSON.stringify(f, null, '\t'), text.replace(/\n/g, '\r\n') + '\r\n', JSON.stringify(reversed(f)),
+      text.replace(/[^\0-~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`),
+    ];
+    expect(new Set([text, ...files]).size).toBe(files.length + 1);
+    for (const file of files) expect(await readBackup(file)).toEqual(await readBackup(text));
+  });
+
+  // None of these can be seen without it.
+  const silent: [string, (f: Json) => void][] = [
+    ['a payment that is missing', (f) => { f.transactions.splice(f.transactions.indexOf(inAccount(f, 'Cash', 'normal')), 1); }],
+    ['the last row of a table that is missing', (f) => { f.rates.pop(); }],
+    ['a table that lost all rows', (f) => { f.transfer_shortcuts = []; }],
+    ['a table that is missing', (f) => { delete (f as any).scheduled_transactions; }],
+    ['another name', (f) => { f.payees[0].name += ' '; }],
+    ['another date', (f) => { inAccount(f, 'Cash', 'normal').date = '2026-01-01'; }],
+    ['another assigned amount', (f) => { f.assignments[0].amountIqd += 1; }],
+    ['another yes or no', (f) => { inAccount(f, 'Cash', 'normal').approved = !inAccount(f, 'Cash', 'normal').approved; }],
+    ['a memo that says null', (f) => { tx(f, (t) => t.name === null).name = 'null'; }],
+    ['an empty memo for none', (f) => { tx(f, (t) => t.name === null).name = ''; }],
+    ['a value under another name', (f) => { const t = tx(f, (x) => x.name !== null && x.flag === null); t.flag = t.name; t.name = null; }],
+    ['another target', (f) => { f.categories.find((c) => c.target)!.target.amount += 1; }],
+    ['two names swapped', (f) => { const [a, b] = f.payees; [a.name, b.name] = [b.name, a.name]; }],
+    ['two rows swapped', (f) => { f.payees.push(f.payees.shift()!); }],
+    ['another export date', (f) => { f.exportedAt = '2026-12-01T00:00:00.000Z' as any; }],
+    ['another budget name', (f) => { f.budget.name = f.budgets[0].name = 'Work'; }],
+  ];
+  test.each(silent)('notices %s', async (_n, change) => {
+    expect(await messageOf(changed(change))).toBe('accepted');
+    expect(await messageOf(altered(change))).toBe(BACKUP_DAMAGED);
+  });
+
+  test.each([['another', '00000000'], ['none', null], ['a number', 5], ['an empty one', '']])('%s in its place is damage', async (_n, value) => {
+    expect(await messageOf(altered((f) => { (f as any).checksum = value; }))).toBe(BACKUP_DAMAGED);
+  });
+
+  test('a newer file is called that, whatever its checksum', async () => {
+    expect(await messageOf(altered((f) => { f.payees[0].phone = '1'; }))).toBe(BACKUP_TOO_NEW);
+  });
+
+  test('names with every kind of character pass, also once a file has turned half an emoji into a replacement character', async () => {
+    const b = await emptyBudget();
+    const names = ['خبز 🍞 \ufefb', 'a\u0000\u0007\u2028"\\/', 'half \ud83c', '\udf5e half', '\ufffd', '🍞\ud83c🍞'];
+    const { payees } = JSON.parse(text);
+    const list = async (t: TableName) => (t === 'payees' ? names.map((name, i) => ({ ...payees[i], name, defaultCategoryId: null })) : b.repo.list(t));
+    const file = await exportJson({ ...b.repo, list } as typeof b.repo);
+    expect(await messageOf(file)).toBe('accepted');
+    // An engine that writes the half as it is, not as an escape: the file then holds a replacement character.
+    const raw = file.replace(/\\u(d[89a-f][0-9a-f]{2})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+    const saved = Buffer.from(raw, 'utf8').toString('utf8');
+    expect(saved).not.toBe(raw);
+    expect(await messageOf(saved)).toBe('accepted');
+    expect(await messageOf(file.replace('🍞 ', '🍟 '))).toBe(BACKUP_DAMAGED);
+  });
+
+  test('a value that is not there counts for nothing, as in the file', async () => {
+    const file = { payees: [{ name: 'x', icon: undefined }] };
+    expect(await checksumOf(file, pacer())).toBe(await checksumOf(JSON.parse(JSON.stringify(file)), pacer()));
+  });
+
+  test('is the same in every version of the app', async () => {
+    // Backups made with it exist: when this fails, the way it is made must go back, not the value here.
+    const file = { version: 1, exportedAt: NOW.toISOString(), budget: null, payees: [{ name: 'خبز 🍞', sort: -5, big: 1310500000000, hidden: false, target: { amount: 1.5 }, icon: null }] };
+    expect(await checksumOf(file, pacer())).toBe('cd78f212');
+  });
+});
+
+describe('an export with two budgets', () => {
+  // Setting up writes the budget, then remembers its id. When the second step fails and is tried again, there are two rows. The
+  // app goes on with the one it remembered; every other row belongs to that one, and nothing reads the other again.
+  const twice = async () => {
+    const b = await emptyBudget();
+    const stray = { ...(await b.repo.list<Budget>('budgets'))[0], id: OTHER_BUDGET, budgetId: OTHER_BUDGET, name: 'First try' };
+    (b.db as any).insert(tables.budgets).values(stray).run();
+    const list = b.repo.list.bind(b.repo);
+    // The first try comes first, as it does in a phone's database.
+    const repo = { ...b.repo, list: async (t: TableName, w?: any) => (t === 'budgets' ? (await list<Budget>(t, w)).sort((x) => (x.id === stray.id ? -1 : 1)) : list(t, w)) } as typeof b.repo;
+    expect((await repo.list('budgets'))[0]).toEqual(stray);
+    return { repo, stray };
+  };
+
+  test('names the one that the app uses', async () => {
+    const f = JSON.parse(await exportJson((await twice()).repo));
+    expect(f.budget).toMatchObject({ id: BUDGET, name: 'Home' });
+    expect(f.budgets).toHaveLength(2);
+  });
+
+  test('one that was not set up any further still names its only budget', async () => {
+    const { repo } = await emptyBudget();
+    const list = async (t: TableName) => (t === 'budgets' ? repo.list(t) : []);
+    expect(JSON.parse(await exportJson({ ...repo, list } as typeof repo)).budget).toMatchObject({ id: BUDGET, name: 'Home' });
+  });
+
+  test('is read as the budget that the app uses, without the other', async () => {
+    const { repo, stray } = await twice();
+    const file = await exportJson(repo);
+    // An app without a checksum took the first row for the budget.
+    const older = JSON.stringify({ ...JSON.parse(file), budget: stray, checksum: undefined });
+    for (const f of [file, older]) {
+      const { budget, rows, loose } = await readBackup(f);
+      expect(budget).toMatchObject({ id: BUDGET, name: 'Home' });
+      expect(rows.budgets).toEqual([budget]);
+      expect(loose).toEqual(NONE);
+    }
+  });
+
+  test('the summary of the app names the right one too', async () => {
+    const { repo } = await twice();
+    const inApp = Object.fromEntries(await Promise.all(EXPORT_TABLES.map(async (t) => [t, await repo.list(t)])));
+    expect(summarise(inApp as any)).toEqual(summarise((await readBackup(await exportJson(repo))).rows));
+    expect(summarise(inApp as any).name).toBe('Home');
   });
 });
 
@@ -135,7 +276,8 @@ const damages: [string, (f: Json) => void][] = [
   ['a row that is a list', (f) => { (f.payees as any)[1] = []; }],
   ['no budget', (f) => { (f as any).budget = null; }],
   ['a budget that is not the one in its table', (f) => { f.budget.name = 'Work'; }],
-  ['two budgets', (f) => { f.budgets.push({ ...f.budgets[0], id: MISSING, budgetId: MISSING }); }],
+  ['a second budget, with a row of its own', (f) => { f.budgets.push({ ...f.budgets[0], id: MISSING, budgetId: MISSING }); f.payees[0].budgetId = MISSING; }],
+  ['only the row of a second budget', (f) => { Object.assign(f.budgets[0], { id: MISSING, budgetId: MISSING }); f.budget = f.budgets[0]; }],
   ['a second budget row of the same budget', (f) => { f.budgets.push({ ...f.budgets[0], id: MISSING }); }],
   ['a row of another budget', (f) => { f.payees[0].budgetId = OTHER_BUDGET; }],
   ['a deleted row', (f) => { f.payees[0].deleted = true; }],
@@ -243,7 +385,7 @@ const damages: [string, (f: Json) => void][] = [
 describe('damaged files', () => {
   test.each(damages)('%s', async (_n, change) => {
     const file = changed(change);
-    expect(file).not.toBe(JSON.stringify(JSON.parse(text))); // the case found what it damages
+    expect(file).not.toBe(changed(() => {})); // the case found what it damages
     expect(await messageOf(file)).toBe(BACKUP_DAMAGED);
   });
 });
@@ -498,8 +640,8 @@ describe('a file of another budget', () => {
     expect(backup).toEqual(await readBackup(text)); // the one read is not changed
 
     // The same budget: the file it would be exported as is a good one, with the same summary.
-    const file = JSON.stringify({ version: 1, exportedAt: moved.exportedAt, budget: moved.budget, ...moved.rows });
-    expect(await readBackup(file)).toEqual(moved);
+    const file = { version: 1, exportedAt: moved.exportedAt, budget: moved.budget, ...moved.rows };
+    expect(await readBackup(JSON.stringify({ ...file, checksum: await checksumOf(file, pacer()) }))).toEqual(moved);
     expect(summarise(moved.rows)).toEqual(summarise(backup.rows));
     const names = (b: Backup) => parseFavourites(b.rows.budget_settings).map((f) => [f.name, b.rows.payees.find((p) => p.id === f.payeeId)?.name, b.rows.categories.find((c) => c.id === f.categoryId)?.name, b.rows.accounts.find((a) => a.id === f.accountId)?.name]);
     expect(names(moved)).toEqual(names(backup));
@@ -565,9 +707,13 @@ describe('a large file', () => {
 
   test('is read and remapped in slices, in time that grows with its size', async () => {
     const run = async (n: number) => {
-      const file = large(n);
+      const f = JSON.parse(large(n));
       let pauses = 0;
       const pause = async () => void pauses++;
+      const checksum = await checksumOf(f, pause);
+      expect(pauses).toBeGreaterThan(n / 64);
+      const file = JSON.stringify({ ...f, checksum });
+      pauses = 0;
       const start = performance.now();
       const backup = await readBackup(file, pause);
       await remapBackup(backup, OTHER_BUDGET, pause);

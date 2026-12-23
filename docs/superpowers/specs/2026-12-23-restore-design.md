@@ -16,13 +16,20 @@ one or losing the present one by accident.
    another budget's ids. Deterministic, so restoring twice gives the same rows. `budget_settings` ids and assignment rows follow
    their own rules (`budgetSettingId`; one live row per category and month). Ids inside values are remapped as well: favourites (`accountId`, `payeeId`,
    `categoryId`). Dismissed bills whose key contains an id: remap it when the format is known, else leave the setting out.
+   **Limit:** ids that the app derives from other ids no longer match afterwards. Importing the same Money Lover file again would add its rows
+   twice, and moving a schedule's start back could enter an occurrence again.
 4. **All or nothing on the phone:** one SQLite transaction. An error leaves the budget as it was.
    **Android only in this version.** The web writes straight to the server, row by row, and can't undo: there the card says
    `Restore works in the Android app.`
 5. **The file is outside data and is checked completely before anything is written.** The app's own export of a real budget is never
    refused; what the app can't have written is.
-   - **The file:** version 1; every table a list; known columns only, each with the right type; allowed enum values; exactly one budget, the same
-     as `budget`, and every row in it; live rows only; at most 50 MB.
+   - **The file:** version 1; every table a list; known columns only, each with the right type; allowed enum values; every row in one budget, which
+     is in the file; `budget` equal to a row of `budgets`; live rows only; at most 50 MB.
+   - **The checksum** (Ruling 12) matches, else the file is damaged. A file without one comes from an older app: it is accepted, and the
+     screen says so (Ruling 6).
+   - **More than one row in `budgets`:** setting up writes the budget, then remembers its id; when that fails and is tried again, a second row
+     stays. The app uses the one it remembered, which all its other rows belong to, and never reads the other again. So the present budget is the one
+     that the categories belong to, and the other rows are left out. Older exports may name the wrong one in `budget`.
    - **One row:** ids are uuids in small letters (as every client writes them) and unique in their table; whole numbers that are safe, also added
      up, and that fit the server's column; days, months and times that exist; a dinar value that belongs to the amount, the rate and the
      account's currency; the sides and category a row of its kind has; a schedule whose next date follows from its rule and count; one
@@ -48,6 +55,8 @@ one or losing the present one by accident.
    `{n} transactions in the app are newer than this backup. They will be removed.`
    Another when rows of the file don't fit together (Ruling 5), since a rare kind of damage looks the same:
    `{n} rows in this backup don't fit together. Check the numbers before you replace your budget.`
+   Another when the file has no checksum:
+   `This backup was made by an older version, so Budget can't tell whether something is missing from it.`
    Transactions are counted as in a register (no revaluations, both sides of a transfer), categories without Ready to Assign and Rate change;
    money on hand is the Total of the Accounts screen.
 7. **A copy of the present budget comes first.** Before writing, the present budget is exported to a file in the app's own documents
@@ -68,6 +77,11 @@ one or losing the present one by accident.
     screen isn't changed.
 12. **The export states what it holds.** `exportJson` stays version 1 and readable by the versions that made it; a test restores
     a file made by the present export of a budget that uses every table, and gets equal rows.
+    It has a `checksum` (`src/domain/checksum.ts`) over all rows and over `version`, `exportedAt` and `budget`, so that a missing row or a changed
+    value is noticed: 32 bits, 8 hexadecimal digits, against accidents and not against tampering. It is made from the content, not the text: white
+    space, line ends, the order of the names in an object and the way a character is escaped don't count; the order of the rows does. An
+    editor may save the file again. Half an emoji and the replacement character don't count either, since engines write them differently.
+    How it is made must never change, or existing backups would be refused; a test holds a fixed value.
 
 ## Out of scope
 Encrypted backups, automatic or cloud backups, restoring parts, restore on the web.

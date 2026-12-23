@@ -11,6 +11,7 @@
 import type { TableName } from '../data/repository';
 import { accountTotals, type MoneyOnHand, moneyOnHand } from './balances';
 import { BILL_DISMISSED_PREFIX, budgetSettingId } from './budgetSettings';
+import { checksumOf } from './checksum';
 import { CURRENCIES, type CurrencyCode } from './currency';
 import { FAVOURITE_PREFIX, favouriteValue, parseFavourites } from './favourites';
 import { toIqd } from './money';
@@ -80,7 +81,14 @@ export type Loose = {
   wrongSplit: number;
 };
 
-export type Backup = { exportedAt: string; budget: Budget; rows: BackupRows; loose: Loose };
+export type Backup = {
+  exportedAt: string;
+  budget: Budget;
+  rows: BackupRows;
+  loose: Loose;
+  /** False for a file of an older app: nobody can tell then whether something is missing from it. */
+  hasChecksum: boolean;
+};
 
 // ---------- Values ----------
 
@@ -309,7 +317,7 @@ async function refuseUnknown(file: Json, pause: Pause): Promise<void> {
   const check = (names: string[], known: Set<string>) => {
     for (const n of names) if (!known.has(n)) throw new BackupError(BACKUP_TOO_NEW);
   };
-  check(Object.keys(file), new Set(['version', 'exportedAt', 'budget', ...TABLES]));
+  check(Object.keys(file), new Set(['version', 'exportedAt', 'checksum', 'budget', ...TABLES]));
   for (const t of TABLES) {
     const known = new Set(COLUMNS[t].map(([name]) => name));
     const nested = COLUMNS[t].filter(([, c]) => c.keys);
@@ -498,6 +506,14 @@ async function checkTogether(rows: BackupRows, pause: Pause): Promise<Loose> {
 }
 
 /**
+ * The budget that the app uses, of the rows in `budgets`. There are more when the app was set up, failed to remember the new
+ * budget's id and was set up again: each try writes a row. The app goes on with the one whose id it remembered, so all
+ * categories belong to that one (there are always some), and nothing reads the others again.
+ */
+export const presentBudget = (budgets: Budget[], categories: Pick<Category, 'budgetId'>[]): Budget | undefined =>
+  categories.length === 0 ? budgets[0] : budgets.find((b) => b.id === categories[0].budgetId);
+
+/**
  * The backup in `text`, checked completely. Throws a BackupError when it is not one, or not a good one. `text` must come
  * from a strict UTF-8 decoder: a lenient one hides damaged bytes in names.
  */
@@ -511,11 +527,19 @@ export async function readBackup(text: string, pause: Pause = pacer()): Promise<
   for (const t of TABLES) tables[t] = await readTable(t, has(file, t) || !ADDED_LATER.has(t) ? file[t] : [], pause);
   const rows = tables as BackupRows;
 
-  const [budget, second] = rows.budgets;
+  must(rows.budgets.every((b) => b.budgetId === b.id));
+  // Older exports took the first of two rows for the budget, so `budget` may be any of them.
   const [stated] = await readTable('budgets', [file.budget], pause);
-  must(budget !== undefined && second === undefined && COLUMNS.budgets.every(([c]) => budget[c as keyof Budget] === stated[c as keyof Budget]));
+  must(rows.budgets.some((b) => COLUMNS.budgets.every(([c]) => b[c as keyof Budget] === stated[c as keyof Budget])));
+  const budget = presentBudget(rows.budgets, rows.categories);
+  must(budget !== undefined);
+  rows.budgets = [budget];
   for (const t of TABLES) await eachRow<{ budgetId: string }>(rows[t], pause, (r) => must(r.budgetId === budget.id));
-  return { exportedAt: exportedAt as string, budget, rows, loose: await checkTogether(rows, pause) };
+  const loose = await checkTogether(rows, pause);
+  // Last, when the values are known to be of the right kind. Of the file as it is: the rows above are cleaned.
+  const hasChecksum = has(file, 'checksum');
+  must(!hasChecksum || file.checksum === (await checksumOf(file, pause)));
+  return { exportedAt: exportedAt as string, budget, rows, loose, hasChecksum };
 }
 
 // ---------- Summary ----------
@@ -541,7 +565,7 @@ export function summarise(rows: Pick<BackupRows, 'budgets' | 'accounts' | 'categ
     if (latestDate === null || t.date > latestDate) latestDate = t.date;
   }
   return {
-    name: rows.budgets[0]?.name ?? '',
+    name: presentBudget(rows.budgets, rows.categories)?.name ?? '',
     accounts: rows.accounts.length,
     categories: rows.categories.filter((c) => c.systemKey !== 'rta' && c.systemKey !== 'fx_rate_change').length,
     transactions,

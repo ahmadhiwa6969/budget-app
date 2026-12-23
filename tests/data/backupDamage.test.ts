@@ -13,9 +13,12 @@ import { fullBudget, type Json, NOW, OTHER_BUDGET } from '../support/fullBudget'
 import { startPglite, type TestPg } from '../support/pglite';
 
 let text: string;
+/** The same without the checksum, to see what the other checks find. */
+let bare: string;
 let db: TestPg;
 beforeAll(async () => {
   text = await exportJson((await fullBudget()).repo, NOW);
+  bare = JSON.stringify({ ...JSON.parse(text), checksum: undefined }, null, 2);
   db = startPglite();
   await db.exec(`create schema auth; create table auth.users (id uuid primary key);
     create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
@@ -96,16 +99,12 @@ function expectWrittenByTheApp({ rows }: Backup) {
   for (const n of [view.readyToAssign, view.needsCategory, ...Object.values(view.rows).map((r) => r.available)]) expect(Number.isSafeInteger(n)).toBe(true);
 }
 
-test('random damage: refused, or still a budget that the app can have written', async () => {
-  const original = await readBackup(text);
+/** `text` with some damage to it, or to its rows. */
+function damager(text: string) {
   const random = randomFrom(Number(process.env.SEED ?? 20261223));
   const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)];
   const places = [...text.matchAll(VALUES)];
-  const outcome = { refused: 0, loose: 0, silent: 0, same: 0 };
-  const silentColumns = new Set<string>();
-
-  /** Damage to the text, or to its rows. */
-  const damage = (): string => {
+  return (): string => {
     const f: Json = JSON.parse(text);
     const table = pick(EXPORT_TABLES.filter((t) => t !== 'budgets'));
     const row = pick(f[table]);
@@ -143,7 +142,14 @@ test('random damage: refused, or still a budget that the app can have written', 
     }
     return JSON.stringify(f);
   };
+}
 
+test('random damage: refused, or still a budget that the app can have written', async () => {
+  const original = await readBackup(bare);
+  const outcome = { refused: 0, loose: 0, silent: 0, same: 0 };
+  const silentColumns = new Set<string>();
+
+  const damage = damager(bare);
   for (let i = 0; i < 3_000; i++) {
     const file = damage();
     let backup: Backup;
@@ -173,7 +179,7 @@ test('random damage: refused, or still a budget that the app can have written', 
         for (const [c, v] of Object.entries(r)) {
           if (JSON.stringify(v) === JSON.stringify(was[c])) continue;
           // Another id is only possible for a row that nothing else in the file names.
-          if (c === 'id' && text.split(was.id as string).length === 2) continue;
+          if (c === 'id' && bare.split(was.id as string).length === 2) continue;
           // Nothing else in a file repeats these: how much a rate moved, and the sum of what an import rounded.
           const isImported = was.kind === 'adjustment' && (was.id as string)[14] === '5';
           if (t === 'transactions' && (was.kind === 'revaluation' ? c === 'amountIqd' : isImported && /^amount/.test(c))) continue;
@@ -189,4 +195,23 @@ test('random damage: refused, or still a budget that the app can have written', 
   expect(outcome.loose).toBeGreaterThan(50);
   expect(outcome.silent).toBeGreaterThan(50);
   if (process.env.SHOW_OUTCOME) process.stdout.write(`${JSON.stringify(outcome)} ${[...silentColumns].sort().join(' ')}\n`);
+}, 180_000);
+
+test('random damage to a file with a checksum: refused, unless it changed nothing', async () => {
+  const original = await readBackup(text);
+  const damage = damager(text);
+  const outcome = { refused: 0, same: 0 };
+  for (let i = 0; i < 3_000; i++) {
+    const file = damage();
+    try {
+      expect(await readBackup(file)).toEqual(original);
+      outcome.same++;
+    } catch (e) {
+      if (!(e instanceof BackupError)) throw e;
+      outcome.refused++;
+    }
+  }
+  // White space, and a value replaced by the same one.
+  expect(outcome.same).toBeGreaterThan(50);
+  expect(outcome.refused).toBeGreaterThan(2_000);
 }, 180_000);

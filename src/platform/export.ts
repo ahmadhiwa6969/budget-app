@@ -1,8 +1,11 @@
 import { Platform } from "react-native";
 import type { Repository, TableName } from "../data/repository";
+import { presentBudget } from "../domain/backup";
 import { categoryName } from "../domain/budget";
+import { checksumOf } from "../domain/checksum";
 import { CURRENCIES } from "../domain/currency";
 import { csvField } from "../domain/csv";
+import { pacer } from "../domain/pacer";
 import type {
   Account,
   Budget,
@@ -28,19 +31,27 @@ export const EXPORT_TABLES: TableName[] = [
   "budget_settings",
 ];
 
-/** Every table (live rows only) plus `{version, exportedAt, budget}`, as pretty JSON. */
+/** Every table (live rows only) plus `{version, exportedAt, checksum, budget}`, as pretty JSON. `readBackup` reads it. */
 export async function exportJson(
   repo: Repository,
   now: Date = new Date(),
 ): Promise<string> {
   const tables: Record<string, unknown[]> = {};
   for (const t of EXPORT_TABLES) tables[t] = await repo.list(t);
-  const budget = (tables.budgets[0] as Budget | undefined) ?? null;
-  return JSON.stringify(
-    { version: 1, exportedAt: now.toISOString(), budget, ...tables },
-    null,
-    2,
-  );
+  const budget =
+    presentBudget(
+      tables.budgets as Budget[],
+      tables.categories as Category[],
+    ) ?? null;
+  const file = {
+    version: 1,
+    exportedAt: now.toISOString(),
+    checksum: "",
+    budget,
+    ...tables,
+  };
+  file.checksum = await checksumOf(file, pacer());
+  return JSON.stringify(file, null, 2);
 }
 
 export const CSV_HEADER =
