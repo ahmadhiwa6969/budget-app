@@ -119,9 +119,9 @@ test('an unmounted sheet stops listening', async () => {
   removed.forEach((r) => expect(r).toHaveBeenCalledTimes(1));
 });
 
-test('a lifted sheet is capped below the status bar and scrolls; at rest nothing is capped', async () => {
+test('a lifted sheet is capped below the status bar and scrolls; at rest it is capped to the whole screen', async () => {
   await render(sheet());
-  expect(scrollMax()).toBeUndefined();
+  expect(scrollMax()).toBe(HEIGHT - TOP - 8 - 26 - 24 - BOTTOM);
   await show(252);
   const content = scrollMax();
   const { paddingBottom } = style(screen.getByTestId('sheet'));

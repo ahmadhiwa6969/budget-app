@@ -53,10 +53,9 @@ export function Sheet({
   // The Modal's real height once laid out: older Androids leave the system bars out of the window dimensions.
   const [rootHeight, setRootHeight] = useState<number | null>(null);
   const paddingBottom = theme.space(6) + insets.bottom;
-  const contentMax =
-    lift > 0
-      ? Math.max((rootHeight ?? windowHeight) - lift - insets.top - theme.space(2) - HANDLE_SPACE - paddingBottom, 0)
-      : undefined;
+  // Also without a keyboard: a sheet taller than a small screen scrolls instead of losing its top.
+  const room = Math.max((rootHeight ?? windowHeight) - lift - insets.top - theme.space(2) - HANDLE_SPACE - paddingBottom, 0);
+  const contentMax = lift > 0 ? room : undefined;
   return (
     <Modal transparent animationType="slide" visible={visible && !hidden} onRequestClose={onClose}>
       <View
@@ -70,10 +69,10 @@ export function Sheet({
           {Platform.OS === 'web' ? (
             children
           ) : (
-            // Takes its content's height, so it only scrolls while the keyboard leaves less room than that.
+            // Takes its content's height, so it only scrolls when there is less room than that.
             <ScrollView
               testID="sheet-scroll"
-              style={{ maxHeight: contentMax }}
+              style={{ maxHeight: room }}
               keyboardShouldPersistTaps="handled"
               alwaysBounceVertical={false}
             >
