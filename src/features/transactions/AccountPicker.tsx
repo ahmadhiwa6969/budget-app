@@ -6,10 +6,12 @@ import { theme } from '../../ui/theme';
 
 /** Sheet listing accounts to choose from (expense / income). */
 export function AccountPicker({
+  title = 'Account',
   accounts,
   onPick,
   onClose,
 }: {
+  title?: string;
   accounts: Account[];
   onPick: (id: string) => void;
   onClose: () => void;
@@ -17,7 +19,7 @@ export function AccountPicker({
   return (
     <Sheet visible onClose={onClose}>
       <View testID="account-picker">
-        <Text style={styles.title}>Account</Text>
+        <Text style={styles.title}>{title}</Text>
         <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           {accounts.map((a) => (
             <ListRow key={a.id} title={a.name} subtitle={a.currency} onPress={() => onPick(a.id)} />

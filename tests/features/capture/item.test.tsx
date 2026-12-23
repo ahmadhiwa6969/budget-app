@@ -1,0 +1,396 @@
+// Every app, account, name and message wording in this file is invented. None of them shows how a real payment app writes.
+import React from 'react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { Keyboard } from 'react-native';
+import type { CaptureItem } from '../../../src/domain/capture/types';
+import type { Transaction } from '../../../src/domain/types';
+import { DATE, item, MINUTE, paid, POSTED, rule, SENT, SENT_SHAPE } from '../../support/capture';
+import { check, mountCapture, pause, type Seeded, stopClock } from '../../support/captureScreens';
+
+jest.mock('../../../src/platform/notificationCapture', () => ({
+  captureAvailable: true,
+  readCaptureQueue: async () => [],
+  ackCaptureQueue: async () => {},
+}));
+jest.mock('../../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
+const mockBack = jest.fn();
+const mockReplace = jest.fn();
+let mockCanGoBack = true;
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: jest.fn(), back: mockBack, canGoBack: () => mockCanGoBack, replace: mockReplace }),
+}));
+
+import * as actions from '../../../src/features/capture/actions';
+import { CaptureItemScreen } from '../../../src/features/capture/CaptureItemScreen';
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockCanGoBack = true;
+  stopClock();
+});
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+const form = async (o: Partial<CaptureItem> = {}, seed?: (s: Seeded) => Promise<unknown>) => {
+  const s = await mountCapture(() => <CaptureItemScreen id="i1" />, async (x) => {
+    await x.store.addItem(check(o));
+    await seed?.(x);
+  });
+  await screen.findByRole('header', { name: 'FIB' });
+  pause();
+  return s;
+};
+const press = async (name: string | RegExp) => {
+  await fireEvent.press(await screen.findByRole('button', { name }));
+  pause();
+};
+const word = async (w: string) => {
+  await fireEvent.press(screen.getByRole('link', { name: w }));
+  pause();
+};
+const save = () => screen.getByRole('button', { name: 'Save' });
+const isOff = () => save().props.accessibilityState.disabled;
+const isChosen = (name: string) => screen.getByRole('button', { name }).props.accessibilityState.selected;
+const summary = () => screen.queryByTestId('summary')?.props.children ?? null;
+
+describe('Save', () => {
+  test('all is filled in: one tap enters it, teaches the wording and goes back', async () => {
+    const s = await form();
+    expect(screen.getByText('Today 14:05')).toBeTruthy();
+    expect(screen.getByText('New kind of message')).toBeTruthy();
+    expect(isChosen('Spent')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Amount, IQD 25,000' })).toBeTruthy();
+    expect(screen.getByLabelText('Payee').props.value).toBe('Hiwa Market');
+    expect(screen.getByRole('button', { name: 'Account, Card' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Category, Groceries' })).toBeTruthy();
+    expect(screen.getByText('Next time, Budget will enter messages like this for you to approve.')).toBeTruthy();
+    expect(summary()).toBe('Spent · IQD −25,000 · Card');
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await s.rows()).toEqual([
+      expect.objectContaining({ id: 'i1', amount: -25_000, accountId: 'Card', payeeId: 'p-hiwa', categoryId: s.cat('Groceries'), approved: true, date: DATE, name: null }),
+    ]);
+    expect(await s.store.rules()).toHaveLength(1);
+    expect(screen.queryByText('This message is no longer here.')).toBeNull();
+  });
+
+  test('a double tap saves once and leaves once; Save shows that it is working', async () => {
+    const s = await form();
+    let finish = () => {};
+    const spy = jest.spyOn(actions, 'saveCapture').mockImplementation(() => new Promise((r) => (finish = r)));
+    const button = save();
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+    pause();
+    await fireEvent.press(button);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(save().props.accessibilityState).toEqual({ disabled: true, busy: true });
+    await act(async () => finish());
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(await s.rows()).toEqual([]);
+  });
+
+  test('leaving while it saves goes back once', async () => {
+    await form();
+    let finish = () => {};
+    jest.spyOn(actions, 'saveCapture').mockImplementation(() => new Promise((r) => (finish = r)));
+    await press('Save');
+    await press('Back');
+    await act(async () => finish());
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  test('a refused Save says why and stays', async () => {
+    await form();
+    jest.spyOn(actions, 'saveCapture').mockRejectedValue(new Error('Card is closed.'));
+    await press('Save');
+    expect(await screen.findByText('Card is closed.')).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(isOff()).toBe(false);
+  });
+
+  test('waits for an action, an amount, an account and, for a move, the other account', async () => {
+    await form({ text: 'IQD 25.000 Hiwa Market', signedAmount: null }, (x) =>
+      x.store.saveApps([{ pkg: 'fib', label: 'FIB', iqdAccountId: null, usdAccountId: null }]),
+    );
+    expect(isOff()).toBe(true);
+    expect(summary()).toBeNull();
+    await press('Moved to another account');
+    expect(isOff()).toBe(true);
+    await press('IQD 25,000');
+    expect(isOff()).toBe(true);
+    await press(/^Account, /);
+    await press(/^Card/);
+    expect(isOff()).toBe(true);
+    await press(/^Other account, /);
+    const list = within(screen.getByTestId('account-picker'));
+    expect(list.getByText('Other account')).toBeTruthy();
+    expect(list.queryByText('Card')).toBeNull();
+    await press(/^Wallet/);
+    expect(isOff()).toBe(false);
+    expect(summary()).toBe('IQD 25,000 from Card to Wallet');
+    await press('Moved in from another account');
+    expect(summary()).toBe('IQD 25,000 from Wallet to Card');
+    expect(screen.queryByLabelText('Payee')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Category/ })).toBeNull();
+  });
+
+  test('Not a payment needs nothing else and enters nothing', async () => {
+    const s = await form({ text: 'Offer: win IQD 5.000 today', signedAmount: null });
+    await press('Not a payment');
+    expect(screen.getByText('Budget will ignore messages like this from now on.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Account/ })).toBeNull();
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await s.rows()).toEqual([]);
+    expect(await s.store.item('i1')).toMatchObject({ status: 'done', text: null });
+  });
+
+  test('Remove drops the message and teaches nothing', async () => {
+    const s = await form();
+    await press('Remove');
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await s.store.item('i1')).toMatchObject({ status: 'done', text: null });
+    expect(await s.store.rules()).toEqual([]);
+  });
+
+  test('opened from a link, it leaves to the list', async () => {
+    mockCanGoBack = false;
+    await form();
+    await press('Remove');
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/captured'));
+  });
+});
+
+describe('the amount', () => {
+  test('IQD 25.000 can be two amounts: neither is chosen, and Save waits', async () => {
+    const s = await form({ text: paid('Hiwa Market', '25.000'), signedAmount: null, reason: 'amount' });
+    expect(isChosen('IQD 25,000')).toBe(false);
+    expect(isChosen('IQD 25')).toBe(false);
+    expect(isOff()).toBe(true);
+    await press('IQD 25');
+    expect(isChosen('IQD 25')).toBe(true);
+    expect(summary()).toBe('Spent · IQD −25 · Card');
+    await press('IQD 25,000');
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await s.rows()).toEqual([expect.objectContaining({ amount: -25_000 })]);
+  });
+
+  test('a single certain amount shows no choices; a balance beside it is one', async () => {
+    await form();
+    expect(screen.queryByRole('button', { name: 'IQD 25,000' })).toBeNull();
+    await screen.unmount();
+    await form({ text: 'You paid IQD 25,000 at Hiwa Market. Balance IQD 90,000' });
+    expect(isChosen('IQD 25,000')).toBe(true);
+    expect(isChosen('IQD 90,000')).toBe(false);
+  });
+
+  test('another amount can be typed', async () => {
+    await form();
+    await press('Amount, IQD 25,000');
+    const sheet = within(screen.getByTestId('amount-sheet'));
+    await fireEvent.press(sheet.getByRole('button', { name: 'Delete digit' }));
+    await fireEvent.press(sheet.getByRole('button', { name: 'Done' }));
+    expect(screen.getByRole('button', { name: 'Amount, IQD 2,500' })).toBeTruthy();
+    expect(screen.queryByText(/^Next time/)).toBeNull(); // what was typed is not in the message, so nothing is learned
+    expect(isOff()).toBe(false);
+  });
+});
+
+describe('the name', () => {
+  test('two taps select the words between them; Clear the name empties it', async () => {
+    await form({ text: 'You paid IQD 25,000 at Blue River Tea House' });
+    await press('Clear the name');
+    expect(screen.queryByTestId('chosen-name')).toBeNull();
+    await word('House');
+    expect(screen.getByTestId('chosen-name')).toHaveTextContent('House');
+    await word('River');
+    expect(screen.getByTestId('chosen-name')).toHaveTextContent('River Tea House');
+    expect(screen.getByLabelText('Payee').props.value).toBe('River Tea House');
+  });
+
+  test('a double tap on a word is one tap', async () => {
+    await form();
+    await press('Clear the name');
+    const w = screen.getByRole('link', { name: 'Hiwa' });
+    await fireEvent.press(w);
+    await fireEvent.press(w);
+    expect(screen.getByTestId('chosen-name')).toHaveTextContent('Hiwa');
+  });
+
+  test.each([
+    ['Arabic', 'تم دفع 25,000 د.ع إلى متجر النور Center 24 في بغداد', 'متجر', '24', 'متجر النور Center 24'],
+    ['Kurdish', 'IQD 25,000 درا بە بازاڕی هیوا Mall لە هەولێر', 'بازاڕی', 'Mall', 'بازاڕی هیوا Mall'],
+  ])('%s: right to left, with Latin words and numbers', async (_, text, from, to, name) => {
+    await form({ text, signedAmount: null });
+    if (screen.queryByTestId('chosen-name')) await press('Clear the name');
+    await word(from);
+    const last = screen.queryByRole('link', { name: to });
+    if (last) await word(to);
+    else throw new Error(`${to} cannot be tapped`);
+    expect(screen.getByLabelText('Payee').props.value).toBe(name);
+    expect(screen.getByTestId('message-line-0')).toHaveStyle({ writingDirection: 'auto', textAlign: _ === 'Arabic' ? 'right' : 'left' });
+  });
+
+  test('amounts, arrows and guillemets cannot be tapped; the message is not selectable', async () => {
+    await form({ text: 'Paid IQD 25,000 » Hiwa' });
+    expect(screen.getAllByRole('link').map((l) => l.props.children)).toEqual(['Paid', 'Hiwa']);
+    expect(screen.getByTestId('message-line-0').props.selectable).toBe(false);
+  });
+
+  test('a payee typed by hand is kept, and the name teaches it', async () => {
+    const s = await form({ text: paid('HW MKT') });
+    await fireEvent.changeText(screen.getByLabelText('Payee'), 'Hiwa Market');
+    await word('MKT');
+    await word('HW');
+    expect(screen.getByLabelText('Payee').props.value).toBe('Hiwa Market');
+    await press('Save');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(await s.store.names()).toEqual([{ key: 'hw mkt', payeeId: 'p-hiwa' }]);
+  });
+});
+
+test('Money in starts without a category and can go to Ready to Assign; Spent never can', async () => {
+  await form();
+  await press('Money in');
+  expect(screen.getByText('Next time, Budget will fill this in and ask you.')).toBeTruthy();
+  await press(/^Category, Needs a category/);
+  await press('Ready to Assign');
+  expect(screen.getByRole('button', { name: 'Category, Ready to Assign' })).toBeTruthy();
+  await press('Spent');
+  await press('Category, Groceries'); // the category of the payee again
+  expect(screen.queryByRole('button', { name: 'Ready to Assign' })).toBeNull();
+});
+
+describe('what may already stand for it', () => {
+  const ANSWERS = ['Same payment', "It's this bill", 'It was a move'];
+  const offered = () => ANSWERS.filter((a) => screen.queryByRole('button', { name: a }));
+  const typed = (x: Seeded, o: object = {}) => x.services.addTransaction({ id: 'typed', accountId: 'Card', date: DATE, amount: -25_000, payeeName: 'By hand', ...o });
+
+  test('Same payment, for a payment that is there; it follows the form', async () => {
+    const s = await form({}, typed);
+    expect(screen.getByText('You may have entered this already')).toBeTruthy();
+    expect(screen.getByText('Also entered: By hand, today')).toBeTruthy();
+    expect(offered()).toEqual(['Same payment']);
+    await press('Refund');
+    expect(offered()).toEqual([]);
+    expect(screen.queryByText('You may have entered this already')).toBeNull();
+    await press('Spent');
+    await press('Same payment');
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await s.rows()).toHaveLength(1);
+    expect(await s.store.item('i1')).toMatchObject({ status: 'done', transactionId: 'typed' });
+  });
+
+  test("It's this bill", async () => {
+    const s = await form({}, (x) =>
+      x.services.createSchedule({ accountId: 'Card', amount: -25_000, payeeName: 'Gym', categoryId: x.cat('Rent'), rule: { freq: 'month', every: 1 }, startDate: '2026-12-23', remind: false }),
+    );
+    expect(screen.getByText('This looks like Gym, due 23 Dec 2026')).toBeTruthy();
+    expect(offered()).toEqual(["It's this bill"]);
+    await press("It's this bill");
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(await s.rows()).toEqual([expect.objectContaining({ amount: -25_000, date: DATE })]);
+  });
+
+  const theirs = async (x: Seeded, o: Partial<Transaction> = {}) => {
+    await x.services.addTransaction({ id: 'f1', accountId: 'Wallet', date: DATE, amount: 25_000, categoryId: null, approved: false, categorySource: 'captured' });
+    if (o.cleared) await x.repo.upsert<Transaction>('transactions', { ...(await x.repo.get<Transaction>('transactions', 'f1'))!, ...o });
+    await x.store.addItem(item({ id: 'f1', pkg: 'fast', postedAt: POSTED - MINUTE, status: 'entered', transactionId: 'f1', signedAmount: 25_000, currency: 'IQD' }));
+  };
+
+  test('It was a move', async () => {
+    const s = await form({}, theirs);
+    expect(screen.getByText('This may be the other side of a move')).toBeTruthy();
+    expect(offered()).toEqual(['It was a move']);
+    await press('It was a move');
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect((await s.rows()).map((t) => [t.kind, t.accountId, t.amount]).sort()).toEqual([
+      ['transfer', 'Card', -25_000],
+      ['transfer', 'Wallet', 25_000],
+    ]);
+  });
+
+  test('a reconciled payment is named, but not offered as a move', async () => {
+    await form({}, (x) => theirs(x, { cleared: 'reconciled' }));
+    expect(screen.getByText('This may be the other side of a move')).toBeTruthy();
+    expect(offered()).toEqual([]);
+  });
+
+  test('a refused answer says why', async () => {
+    await form({}, typed);
+    jest.spyOn(actions, 'samePayment').mockRejectedValue(new Error('Transaction not found'));
+    await press('Same payment');
+    expect(await screen.findByText('Transaction not found')).toBeTruthy();
+    expect(offered()).toEqual(['Same payment']);
+  });
+});
+
+describe('a message that goes away', () => {
+  const GONE = 'This message is no longer here.';
+
+  test('while its form is open: a calm way back, and no Save', async () => {
+    const s = await form();
+    await act(async () => void (await s.store.clear()));
+    expect(await screen.findByText(GONE)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(mockBack).not.toHaveBeenCalled();
+    await press('Back to the list');
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  test('only its text, once it is too old to keep', async () => {
+    const s = await form();
+    await act(async () => void (await s.store.updateItem('i1', { text: null })));
+    await waitFor(() => expect(screen.queryByTestId('chosen-name')).toBeNull());
+    expect(isOff()).toBe(true);
+  });
+
+  test('that was entered meanwhile', async () => {
+    const s = await form();
+    await act(async () => void (await s.store.updateItem('i1', { status: 'entered', transactionId: 'i1' })));
+    expect(await screen.findByText(GONE)).toBeTruthy();
+  });
+
+  test('between the tap on Save and the write', async () => {
+    const s = await form();
+    jest.spyOn(actions, 'saveCapture').mockImplementation(async () => {
+      await s.store.clear();
+      throw new Error(GONE);
+    });
+    await press('Save');
+    expect(await screen.findByText(GONE)).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  test('never was: an old link', async () => {
+    await mountCapture(() => <CaptureItemScreen id="x" />);
+    expect(await screen.findByText(GONE)).toBeTruthy();
+  });
+});
+
+test('a taught move brings both accounts', async () => {
+  await form({ text: SENT }, (x) => x.store.saveRule(rule({ shape: SENT_SHAPE, action: 'move_out', otherAccountId: 'Wallet' })));
+  expect(summary()).toBe('IQD 25,000 from Card to Wallet');
+  expect(screen.queryByRole('link')).toBeNull(); // a move has no payee
+});
+
+test('the keyboard lifts the form and Save above it', async () => {
+  const listeners: Record<string, () => void> = {};
+  jest.spyOn(Keyboard, 'addListener').mockImplementation(((name: string, cb: () => void) => {
+    listeners[name] = cb;
+    return { remove: () => {} };
+  }) as any);
+  let height = 0;
+  jest.spyOn(Keyboard, 'isVisible').mockImplementation(() => height > 0);
+  jest.spyOn(Keyboard, 'metrics').mockImplementation(() => ({ height }) as any);
+  await form();
+  height = 300;
+  await act(async () => listeners.keyboardDidShow());
+  expect(screen.getByTestId('capture-form')).toHaveStyle({ paddingBottom: 300 });
+  expect(within(screen.getByTestId('save-bar')).getByRole('button', { name: 'Save' })).toBeTruthy();
+});

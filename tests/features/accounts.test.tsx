@@ -293,6 +293,30 @@ describe('register', () => {
     expect(within(screen.getByTestId(`tx-${ids.plain}`)).queryByTestId('scheduled-tag')).toBeNull();
   });
 
+  test('an unapproved captured row shows the Captured tag; an approved one and a scheduled one do not', async () => {
+    const ids: Record<string, string> = {};
+    await mount(
+      async (s) => {
+        const cash = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+        ids.cash = cash.id;
+        const sch = await s.createSchedule({
+          accountId: cash.id, amount: -7_000, name: 'Gym', rule: { freq: 'week', every: 1 }, startDate: today(), remind: false,
+        });
+        const row = { accountId: cash.id, date: today(), categorySource: 'captured' } as const;
+        ids.pending = (await s.addTransaction({ ...row, amount: -9_000, name: 'Kiosk', approved: false })).id;
+        ids.approved = (await s.addTransaction({ ...row, amount: -1_000, name: 'Tea', approved: true })).id;
+        ids.scheduled = (await s.addTransaction({ ...row, amount: -2_000, name: 'Rent', approved: false, scheduleId: sch.id })).id;
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    await screen.findByRole('header', { name: 'Cash' });
+    expect(within(screen.getByTestId(`tx-${ids.pending}`)).getByTestId('captured-tag')).toHaveTextContent('Captured');
+    expect(screen.getByRole('button', { name: /^Kiosk, .*, Captured$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Tea, −1,000, balance [\d,]+$/ })).toBeTruthy();
+    expect(within(screen.getByTestId(`tx-${ids.scheduled}`)).getByTestId('scheduled-tag')).toHaveTextContent('Scheduled');
+    expect(screen.getAllByTestId('captured-tag')).toHaveLength(1);
+  });
+
   test('cleared indicator toggles uncleared ↔ cleared; reconciled rows do not toggle', async () => {
     const { repo, services, ids } = await cashRegister();
     expect(screen.getByText('Cleared 100,000')).toBeTruthy();

@@ -1,8 +1,9 @@
 import { uuidv7 } from 'uuidv7';
 import { captureStore } from '../../data/captureStore';
+import { RECONCILED } from '../../data/services';
 import { must } from '../../data/serviceUtils';
 import type { Db } from '../../data/sqliteRepository';
-import { possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
+import { type PossibleDuplicate, possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
 import { captureTokens, findAmounts, nameKey, nameText, readAmount, shapeOf } from '../../domain/capture/text';
 import type { AmountToken, CaptureAction, CaptureApp, CaptureCurrency, CaptureItem, NameRange, Reading } from '../../domain/capture/types';
 import type { Account, Transaction } from '../../domain/types';
@@ -28,7 +29,7 @@ export type CaptureForm = {
   date: string;
 };
 
-const GONE = 'This message is no longer here.';
+export const GONE = 'This message is no longer here.';
 
 /** A message that needs nothing more. Its text has no use left. */
 const SETTLED = { text: null, reason: null, detail: null } as const;
@@ -76,6 +77,12 @@ function saysAmount(token: AmountToken, f: CaptureForm, currency: CaptureCurrenc
   const { options } = token.currency === null ? readAmount(token.number, currency) : token;
   // An amount that asks every time is never read by a rule, which then only fills in the form.
   return token.alwaysAsk || options.some((o) => o.reading === f.reading && o.minor === f.amount);
+}
+
+/** Whether Save teaches this wording. `currency` is the one of the account. */
+export function teachesWording(text: string, f: CaptureForm, currency: CaptureCurrency): boolean {
+  const token = findAmounts(text)[f.amountIndex] as AmountToken | undefined;
+  return captureTokens(text).length > 0 && (f.action === 'ignore' || (token !== undefined && saysAmount(token, f, currency)));
 }
 
 async function writePayment(step: CaptureStep, item: CaptureItem, f: CaptureForm, currency: CaptureCurrency | null): Promise<Transaction> {
@@ -134,7 +141,7 @@ export async function saveCapture(t: CaptureTarget, itemId: string, f: CaptureFo
 
     const key = name && row?.payeeId ? nameKey(nameText(text, tokens, name)) : '';
     if (key !== '') await step.store.saveName({ key, payeeId: row!.payeeId! });
-    if (tokens.length > 0 && (isIgnored || (token && saysAmount(token, f, currency)))) {
+    if (teachesWording(text, f, currency)) {
       await step.store.saveRule({
         id: uuidv7(),
         pkg: item.pkg,
@@ -232,6 +239,15 @@ export async function wasAMove(t: CaptureTarget, itemId: string, transactionId: 
   });
 }
 
+/** Why the captured one of a pair can't be removed; null when it can. */
+export function whyNotRemoved({ captured, other }: PossibleDuplicate, transactions: Transaction[]): string | null {
+  const isMove = captured.transferPeerId !== null;
+  if (isMove && (other.transferPeerId === null || other.transferAccountId !== captured.transferAccountId))
+    return 'This was entered as a move between two accounts, and the other payment is only one side of it. Delete the other payment instead.';
+  const peer = isMove ? transactions.find((t) => t.id === captured.transferPeerId) : undefined;
+  return captured.cleared === 'reconciled' || peer?.cleared === 'reconciled' ? RECONCILED : null;
+}
+
 /** Deletes the captured one of a pair of possible duplicates. `now` as for possibleDuplicates. */
 export async function removeDuplicate(t: CaptureTarget, itemId: string, now: number = Date.now()): Promise<void> {
   await captureTransaction(t, captureGeneration(), async ({ repo, write, store }) => {
@@ -243,16 +259,12 @@ export async function removeDuplicate(t: CaptureTarget, itemId: string, now: num
     const pair = possibleDuplicates(items, rows, now).find((p) => p.itemId === itemId);
     if (!pair) throw new Error('This payment is no longer there twice.');
     const { captured, other } = pair;
-    const isMove = captured.transferPeerId !== null;
-    if (isMove && (other.transferPeerId === null || other.transferAccountId !== captured.transferAccountId)) {
-      throw new Error(
-        'This was entered as a move between two accounts, and the other payment is only one side of it. Delete the other payment instead.',
-      );
-    }
+    const refusal = whyNotRemoved(pair, rows);
+    if (refusal !== null) throw new Error(refusal);
     await write.deleteTransaction(captured.id);
     // The payment that stays now stands for these messages, so a later message is not taken for it.
     const stays = new Map([[captured.id, other.id]]);
-    if (isMove) stays.set(captured.transferPeerId!, other.transferPeerId!);
+    if (captured.transferPeerId !== null) stays.set(captured.transferPeerId, other.transferPeerId!);
     for (const i of items) {
       const transactionId = i.transactionId === null ? undefined : stays.get(i.transactionId);
       if (transactionId !== undefined) await store.updateItem(i.id, { ...SETTLED, status: 'done', transactionId });

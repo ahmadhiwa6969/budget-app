@@ -346,12 +346,19 @@ UI
   - failed: `Payment capture could not be turned off completely. Try again.` · `Payment capture is not turned off completely` · `This phone may still read and keep messages from the apps that were chosen before.` or `Nothing is read any more, but some of what Budget kept is still on this phone.`
 - State not readable: `Budget could not find out whether payment capture is on.` · buttons `Try again`, `Turn off`
 - Unsupported: web `Payment capture works in the Android app.` · build without it `This version of Budget was built without payment capture.` · phone `This phone's Android version doesn't support payment capture.` · in each case `Turn off` when it was on
-- Plan card: `From your payment apps` · `{n} to approve`, `{n} to check`, `{n} possible duplicates`, joined by ` · `
+- Plan card: `From your payment apps` · `{n} to approve`, `{n} to check`, `{n} possible duplicates` (`1 possible duplicate`), joined by ` · `
 - Captured: `CHECK THESE` · `READY TO APPROVE` · `POSSIBLE DUPLICATES` · `Nothing to review.` · `Approve` · `Also entered: {title}, {date}` · `Remove the captured one` · `Keep both`
+  - title `Captured` · a payment without a category: `Needs a category`
+  - when the captured one can't be removed, why, in place of its button: `This was entered as a move between two accounts, and the other payment is only one side of it. Delete the other payment instead.`
+  - not readable: `Captured payments could not be read or saved on this phone.`
 - Reasons: `New kind of message` · `First time from {name}` · `May not have gone through` · `Check the amount` · `Money coming in` · `No account for {currency}` · `Same amount a few minutes earlier` · `You may have entered this already` · `This looks like {schedule}, due {date}` · `This may be the other side of a move` · `Couldn't be saved: {message}`
+  - not decided yet: `Budget has not looked at this yet` · no name in the message: `First time from this shop or person` · a move without its other account: `Choose the other account`
 - Form: `What was this?` · `Spent` · `Money in` · `Refund` · `Moved to another account` · `Moved in from another account` · `Not a payment` · `Amount` · `Tap the shop or person in the message` · `Payee` · `Account` · `Other account` · `Category` · `Date` · `Save` · `Remove`
   - `Next time, Budget will enter messages like this for you to approve.` (Spent and Moved) · `Next time, Budget will fill this in and ask you.` (Money in, Refund) · `Budget will ignore messages like this from now on.` (Not a payment)
-  - `Same payment` · `It's this bill` · `It was a move`
+  - `Same payment` · `It's this bill` · `It was a move` · `Also entered: {title}, {date}`
+  - above Save, what it enters: `{action} · {amount} · {account}` or `{amount} from {account} to {account}`
+  - `Clear the name` (the ✕ beside the chosen name) · no value yet: `Check the amount`, `Choose`, `Needs a category`, `No account for {currency}` · typing an amount: `Done`
+  - gone while open: `This message is no longer here.` · button `Back to the list`
 
 ## Out of scope
 

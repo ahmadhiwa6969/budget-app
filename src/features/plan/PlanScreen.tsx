@@ -24,6 +24,7 @@ import { useShowCurrentMonth } from './planMonth';
 import { useFoldedGroups } from './useFoldedGroups';
 import { RtaBanner } from './RtaBanner';
 import { targetLabel } from './targetLabel';
+import { CapturedCard } from '../capture/CapturedCard';
 import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
 import { ReviewCard } from '../review/ReviewCard';
 import { useRows } from '../shared/useRows';
@@ -180,6 +181,7 @@ export function PlanScreen() {
         ListHeaderComponent={
           <View>
             <ReviewCard />
+            <CapturedCard transactions={transactions} />
             {view && view.needsCategory !== 0 ? (
               <Pressable
                 accessibilityRole="button"

@@ -14,6 +14,7 @@ import type {
   Decision,
   Guess,
   NameRange,
+  Prefill,
   Reading,
   Similar,
 } from './types';
@@ -61,7 +62,7 @@ function appAccount(pkg: string, currency: CaptureCurrency | null, ctx: CaptureC
 const livePayeeId = (id: string | null, ctx: CaptureContext) => ctx.payees.find((p) => p.id === id && !p.deleted)?.id ?? null;
 
 /** The payee a name was taught for, else the payee with that very name. */
-function payeeForName(name: string, ctx: CaptureContext): string | null {
+export function payeeForName(name: string, ctx: CaptureContext): string | null {
   const key = nameKey(name);
   if (key === '') return null;
   const taught = livePayeeId(ctx.names.find((n) => n.key === key)?.payeeId ?? null, ctx);
@@ -93,7 +94,7 @@ export function guessCategory(payeeId: string | null, date: string, ctx: Capture
 
 // ---------- The same payment, seen another way ----------
 
-type Query = {
+export type Query = {
   itemId: string;
   pkg: string;
   postedAt: number;
@@ -103,6 +104,12 @@ type Query = {
   /** For a move. It writes a row in this account too, so that account is checked as well. */
   otherAccountId?: string | null;
 };
+
+/** The question whether a message, read like this, was entered already. */
+export const queryFor = (
+  { id, pkg, postedAt }: CaptureItem,
+  read: Pick<Query, 'accountId' | 'currency' | 'signedAmount' | 'otherAccountId'>,
+): Query => ({ itemId: id, pkg, postedAt, ...read });
 
 /** Whether an item stands for this row: it wrote the row or the other leg of its transfer, or was matched to it. */
 const isLinked = (i: CaptureItem, t: Transaction) =>
@@ -341,9 +348,11 @@ function guessedMeaning(item: CaptureItem, text: string, ctx: CaptureContext): M
   return { ...guess, rule: null, payeeId };
 }
 
-const isMove = (action: CaptureAction | null) => action === 'move_out' || action === 'move_in';
+export const isMove = (action: CaptureAction | null) => action === 'move_out' || action === 'move_in';
 
-const SIGN: Record<Exclude<CaptureAction, 'ignore'>, 1 | -1> = { spent: -1, move_out: -1, money_in: 1, refund: 1, move_in: 1 };
+/** The amount as the ledger has it: money that leaves the account is negative. */
+export const signedFor = (action: Exclude<CaptureAction, 'ignore'>, amount: number): number =>
+  action === 'spent' || action === 'move_out' ? -amount : amount;
 
 /** The amount in minor units when it is certain, else null, and the reading to show in the form. */
 function readToken(token: AmountToken | undefined, rule: CaptureRule | null): { minor: number | null; reading: Reading; currency: CaptureCurrency | null } {
@@ -361,54 +370,58 @@ function readToken(token: AmountToken | undefined, rule: CaptureRule | null): { 
 /** The first of these reasons in the order of `CheckReason`. */
 const firstReason = (reasons: [CheckReason, boolean][]) => reasons.find(([, applies]) => applies)?.[0] ?? null;
 
+/** What the owner's teaching and the text say, for the form. `signedAmount` is null when the amount or its direction is not certain. */
+export type MessageReading = { rule: CaptureRule | null; prefill: Prefill; signedAmount: number | null; currency: CaptureCurrency | null };
+
+/** What a message says, whatever is to be done with it. */
+export function readMessage(item: CaptureItem, ctx: CaptureContext): MessageReading {
+  const text = item.text ?? '';
+  const { rule, action, name, payeeId, amountIndex } = taughtMeaning(item, text, ctx) ?? guessedMeaning(item, text, ctx);
+  const token = amountIndex === null ? undefined : findAmounts(text)[amountIndex];
+  const { minor, reading, currency } = readToken(token, rule);
+  const otherAccount = isMove(action) && rule ? usableAccount(rule.otherAccountId, currency, ctx) : null;
+  const { date } = postedDate(item.postedAt);
+  return {
+    rule,
+    prefill: {
+      action,
+      amountIndex: token ? amountIndex : null,
+      name,
+      reading,
+      accountId: appAccount(item.pkg, currency, ctx)?.id ?? null,
+      payeeId,
+      otherAccountId: otherAccount?.id ?? null,
+      categoryId: action === 'spent' || action === 'refund' ? guessCategory(payeeId, date, ctx) : null,
+    },
+    signedAmount: minor === null || action === null || action === 'ignore' ? null : signedFor(action, minor),
+    currency,
+  };
+}
+
 /**
  * What to do with a message. Only wording that the owner taught is entered or marked done; everything else is checked.
  * Nothing here approves a transaction.
  */
 export function decide(item: CaptureItem, ctx: CaptureContext): Decision {
   const text = item.text ?? '';
-  const meaning = taughtMeaning(item, text, ctx) ?? guessedMeaning(item, text, ctx);
-  const { rule, action, name, payeeId } = meaning;
+  const { rule, prefill, signedAmount, currency } = readMessage(item, ctx);
+  const { action, name, payeeId, accountId, otherAccountId, categoryId } = prefill;
   if (rule && action === 'ignore') return { kind: 'done', transactionId: null };
-
-  const token = meaning.amountIndex === null ? undefined : findAmounts(text)[meaning.amountIndex];
-  const { minor, reading, currency } = readToken(token, rule);
-  const account = appAccount(item.pkg, currency, ctx);
-  const otherAccount = isMove(action) && rule ? usableAccount(rule.otherAccountId, currency, ctx) : null;
-  const { date, time } = postedDate(item.postedAt);
-  const signedAmount = minor === null || action === null || action === 'ignore' ? null : SIGN[action] * minor;
-  const categoryId = action === 'spent' || action === 'refund' ? guessCategory(payeeId, date, ctx) : null;
-
-  const check = (reason: CheckReason): Decision => ({
-    kind: 'check',
-    reason,
-    prefill: {
-      action,
-      amountIndex: token ? meaning.amountIndex : null,
-      name,
-      reading,
-      accountId: account?.id ?? null,
-      payeeId,
-      otherAccountId: otherAccount?.id ?? null,
-      categoryId,
-    },
-    signedAmount,
-    currency,
-  });
+  const check = (reason: CheckReason): Decision => ({ kind: 'check', reason, prefill, signedAmount, currency });
 
   if (!rule) return check('new_message');
   if (hasStopWord(text)) return check('stop_word');
   if (signedAmount === null || currency === null) return check('amount');
-  if (!account || (isMove(action) && (!otherAccount || otherAccount.id === account.id))) return check('no_account');
+  if (accountId === null || (isMove(action) && (otherAccountId === null || otherAccountId === accountId))) return check('no_account');
 
-  const q: Query = { itemId: item.id, pkg: item.pkg, postedAt: item.postedAt, accountId: account.id, currency, signedAmount, otherAccountId: otherAccount?.id };
+  const q = queryFor(item, { accountId, currency, signedAmount, otherAccountId });
   const rows = rowsOfOtherApps(q, ctx);
   const similar = similarTo(q, rows, ctx);
   const has = (kind: Similar['kind']) => similar.some((f) => f.kind === kind);
   if (has('item')) return check('same_again');
 
   const isUnknownName = isNameUnknown(rule, name, payeeId);
-  const leg = otherAccount && !isUnknownName ? enteredLeg(q, rows, ctx) : null;
+  const leg = otherAccountId !== null && !isUnknownName ? enteredLeg(q, rows, ctx) : null;
   if (leg !== null) return { kind: 'done', transactionId: leg };
 
   const reason = firstReason([
@@ -422,15 +435,14 @@ export function decide(item: CaptureItem, ctx: CaptureContext): Decision {
   return {
     kind: 'enter',
     entry: {
-      accountId: account.id,
+      accountId,
       signedAmount,
       currency,
       // A transfer has no payee.
-      payeeId: otherAccount ? null : payeeId,
+      payeeId: otherAccountId === null ? payeeId : null,
       categoryId,
-      otherAccountId: otherAccount?.id ?? null,
-      date,
-      time,
+      otherAccountId,
+      ...postedDate(item.postedAt),
     },
   };
 }

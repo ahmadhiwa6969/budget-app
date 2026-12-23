@@ -514,7 +514,7 @@ const HAS_LETTER = /\p{L}/u;
 const HAS_LETTER_OR_NUMBER = /[\p{L}#]/u;
 
 /** A symbol at the edge of a name, or an arrow anywhere, is part of the wording: `❌ Hiwa` is not a shop. */
-function canBeName(words: CaptureToken[]): boolean {
+export function canBeName(words: CaptureToken[]): boolean {
   return (
     words.length >= 1 &&
     words.length <= MAX_NAME_WORDS &&

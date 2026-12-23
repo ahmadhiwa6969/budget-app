@@ -101,7 +101,7 @@ export type TransactionWriters = {
 /** Fields that would desync a transfer pair if edited on one side only. */
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
 
-const RECONCILED = "This transaction is reconciled, so it can't be changed or deleted here. Your reconciled balance would no longer match.";
+export const RECONCILED = "This transaction is reconciled, so it can't be changed or deleted here. Your reconciled balance would no longer match.";
 
 const norm = (s: string) => s.trim().toLowerCase();
 

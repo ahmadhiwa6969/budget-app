@@ -1,12 +1,13 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { captureStore } from '../../data/captureStore';
+import { type CaptureStore, captureStore } from '../../data/captureStore';
 import type { Db } from '../../data/sqliteRepository';
-import type { CaptureApp, CaptureItem, CaptureRule } from '../../domain/capture/types';
+import type { CaptureApp, CaptureContext, CaptureItem, CaptureRule } from '../../domain/capture/types';
 import { type CaptureStatus, captureStatus, type LauncherApp } from '../../platform/notificationCapture';
 import { useRepo, useServices } from '../data';
 import { useSession, useSessionInternals } from '../session';
+import { type QuickAddData, useQuickAddData } from '../transactions/useQuickAddDefaults';
 import type { CaptureTarget } from './transaction';
 
 export type { CaptureTarget } from './transaction';
@@ -20,10 +21,13 @@ export function useCaptureTarget(): CaptureTarget | null {
   return useMemo(() => (db && budgetId ? { repo, services, db, budgetId } : null), [repo, services, db, budgetId]);
 }
 
-/** The captured messages, oldest first; [] without a device database. */
-export function useCaptureItems(): CaptureItem[] {
+/**
+ * Something that capture keeps on this phone, read again after each change. `data` is null until it is known and `empty`
+ * without a device database. When a read fails, `data` stays what it was, or `empty`. `read` and `empty` must not change.
+ */
+function useStored<T>(read: (store: CaptureStore) => Promise<T>, empty: T): { data: T | null; isFailed: boolean } {
   const { db } = useSessionInternals();
-  const [loaded, setLoaded] = useState<{ db: Db; items: CaptureItem[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ db: Db; data: T; isFailed: boolean } | null>(null);
   useEffect(() => {
     if (!db) return;
     const store = captureStore(db);
@@ -31,9 +35,12 @@ export function useCaptureItems(): CaptureItem[] {
     let seq = 0;
     const load = () => {
       const mine = ++seq;
-      store.items().then(
-        (items) => isAlive && mine === seq && setLoaded({ db, items }),
-        () => console.warn('Captured payments could not be read.'),
+      read(store).then(
+        (data) => isAlive && mine === seq && setLoaded({ db, data, isFailed: false }),
+        () => {
+          console.warn('Captured payments could not be read.');
+          if (isAlive && mine === seq) setLoaded((was) => ({ db, data: was?.db === db ? was.data : empty, isFailed: true }));
+        },
       );
     };
     const unsubscribe = store.onChange(load);
@@ -42,8 +49,36 @@ export function useCaptureItems(): CaptureItem[] {
       isAlive = false;
       unsubscribe();
     };
-  }, [db]);
-  return useMemo(() => (loaded && loaded.db === db ? loaded.items : []), [loaded, db]);
+  }, [db, read, empty]);
+  if (!db) return { data: empty, isFailed: false };
+  return loaded?.db === db ? loaded : { data: null, isFailed: false };
+}
+
+const NO_ITEMS: CaptureItem[] = [];
+const readItems = (store: CaptureStore) => store.items();
+
+/** The captured messages, oldest first; [] without a device database and until they are read. */
+export const useCaptureItems = (): CaptureItem[] => useStored(readItems, NO_ITEMS).data ?? NO_ITEMS;
+
+type CaptureStored = Pick<CaptureContext, 'apps' | 'rules' | 'damagedRules' | 'names' | 'items'>;
+const NOTHING_STORED: CaptureStored = { apps: [], rules: [], damagedRules: [], names: [], items: NO_ITEMS };
+const readAll = async (store: CaptureStore): Promise<CaptureStored> => ({
+  apps: await store.apps(),
+  rules: await store.rules(),
+  damagedRules: await store.damagedRules(),
+  names: await store.names(),
+  items: await store.items(),
+});
+
+/**
+ * Everything that a message is judged by, with the rows that the screens show; null until loaded. `isFailed` = the
+ * messages could not be read, so what is missing here may still be on the phone.
+ */
+export function useCaptureContext(): { ctx: (QuickAddData & CaptureContext) | null; isFailed: boolean } {
+  const budget = useQuickAddData();
+  const { data: stored, isFailed } = useStored(readAll, NOTHING_STORED);
+  const ctx = useMemo(() => (budget && stored ? { ...budget, ...stored } : null), [budget, stored]);
+  return { ctx, isFailed };
 }
 
 /** What the phone and the budget say about capture, read together. */

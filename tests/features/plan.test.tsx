@@ -499,3 +499,16 @@ describe('plan screen', () => {
     });
   });
 });
+
+test('payments from the payment apps show as a card, only while one waits', async () => {
+  const { services, repo } = await mount();
+  await screen.findByText('Groceries');
+  expect(screen.queryByTestId('captured-card')).toBeNull();
+  const [cash] = await repo.list<Account>('accounts');
+  await act(async () => {
+    await services.addTransaction({ id: 'c1', accountId: cash.id, date: today(), amount: -4_000, approved: false, categorySource: 'captured' });
+  });
+  expect(within(await screen.findByTestId('captured-card')).getByText('1 to approve')).toBeTruthy();
+  await act(async () => services.approveTransaction('c1'));
+  await waitFor(() => expect(screen.queryByTestId('captured-card')).toBeNull());
+});
