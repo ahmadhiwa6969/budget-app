@@ -343,6 +343,8 @@ describe('supabaseRepository', () => {
     }
     expect(await repo.existingIds('transactions', [])).toEqual(new Set());
     expect(calls).toHaveLength(3);
+    await repo.existingIds('transactions', ['id1'], { butUndone: true });
+    expect(op(calls[3], 'or')).toEqual(['or', 'deleted.eq.false,flag.is.null,flag.neq.undone']);
   });
 
   test('upsertMany of 500 caller-chosen ids looks up stamps in chunks of 200, then writes once', async () => {

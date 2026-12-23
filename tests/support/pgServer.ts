@@ -35,12 +35,20 @@ export async function pgServer() {
     refused: [] as string[],
     /** The connection is lost when this many more pushes went through. */
     pushesLeft: Infinity,
+    /** The same for requests that read. */
+    pullsLeft: Infinity,
+    pulls: [] as string[],
+    /** A push that this returns a message for is refused, as by a server in trouble. */
+    refuse: (_table: string, _rows: Row[]): string | null => null,
     /** Called before each push. */
     onPush: async () => {},
     reset() {
       net.pushes = [];
       net.refused = [];
       net.pushesLeft = Infinity;
+      net.pullsLeft = Infinity;
+      net.pulls = [];
+      net.refuse = () => null;
       net.onPush = async () => {};
     },
   };
@@ -61,6 +69,8 @@ export async function pgServer() {
           await net.onPush();
           if (net.pushesLeft <= 0) return OFFLINE;
           net.pushesLeft--;
+          const refusal = net.refuse(table, rows);
+          if (refusal) return { data: null, error: { message: refusal, code: '57014' }, status: 500 };
           net.pushes.push({ table, rows });
           const cols = Object.keys(rows[0]);
           const res = await run(
@@ -77,14 +87,26 @@ export async function pgServer() {
         const q: any = {
           eq: (c: string, v: string) => (conds.push(`${c} = '${v}'`), q),
           gt: (c: string, v: string) => (conds.push(`${c} > '${v}'`), q),
+          in: (c: string, ids: string[]) => (conds.push(`${c} in (${ids.map((i) => `'${i}'`)})`), q),
+          // Without a limit: as the web asks.
+          then: (done: (r: unknown) => void) => void run(`select coalesce(json_agg(t), '[]') as j from (select * from ${table} where ${conds.join(' and ')}) t`).then(done),
           or: (s: string) => {
+            if (!s.startsWith('server_updated_at')) {
+              const parts = s.split(',').map((x) => x.split('.'));
+              conds.push(`(${parts.map(([c, op, v]) => (op === 'is' ? `${c} is ${v}` : `${c} ${op === 'eq' ? '=' : '<>'} '${v}'`)).join(' or ')})`);
+              return q;
+            }
             const [, ts, id] = /^server_updated_at\.gt\."([^"]+)",.*id\.gt\.([0-9a-f-]+)\)$/.exec(s)!;
             conds.push(`(server_updated_at, id) > ('${ts}', '${id}')`);
             return q;
           },
           order: () => q,
-          limit: (n: number) =>
-            run(`select coalesce(json_agg(t), '[]') as j from (select * from ${table} where ${conds.join(' and ')} order by server_updated_at, id limit ${n}) t`),
+          limit: async (n: number) => {
+            if (net.pullsLeft <= 0) return OFFLINE;
+            net.pullsLeft--;
+            net.pulls.push(table);
+            return run(`select coalesce(json_agg(t), '[]') as j from (select * from ${table} where ${conds.join(' and ')} order by server_updated_at, id limit ${n}) t`);
+          },
         };
         return q;
       },

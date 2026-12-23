@@ -16,10 +16,20 @@ one or losing the present one by accident.
      next, which tears a transfer. The price is one upload of the whole budget.
    - **An assignment keeps the id of the row that is there now** for its category and month, so a push never deletes one and adds another for the
      same place, which the server's unique index could refuse. Its id in the file counts only when there is none.
-   - **Order of the upload:** rows, then deletions, then schedules. When it is cut off, the server has rows too many for a while and is not emptied first, and no
-     other device enters an occurrence too early.
+   - **Order of the upload:** over the whole restore, all rows, then all deletions, then the schedules. A stage goes out only when the server took all of
+     the one before. Cut off anywhere, the server has rows too many for a while; it is not emptied, and no other device gets a schedule before it can know
+     what became of the payments. What the owner does before the upload is complete goes with it in the same order. A deleted assignment goes with
+     the row that takes its place.
+   - **Download:** on every sync, schedules are asked for first and stored last, so a device never has a schedule without the payments it
+     counts, also when the download is cut off.
+   - **Schedules that another device moved on** before the upload was complete lose against the restored ones: they count from the old state. The payments
+     it entered stay.
    - **Limits:** a new row that another device made while it was offline arrives after the restore, since nobody could know of it. An edit made there
-     with a clock that runs ahead can win.
+     after the restore, or with a clock that runs ahead, wins; when it is a schedule that entered what was due, an occurrence that the restore still
+     had to bring can be missing.
+   - **Older app versions on other devices:** they don't know the mark of undone payments (Ruling 10). On the day of an occurrence that was
+     entered early and then undone, the first device that is opened decides: an older version counts it as entered and syncs that, so it is missing on all
+     devices. They also say that the rows of an undone import are already imported. Update the app on all devices before a restore.
 3. **A file from another budget gets new ids**: `uuidv5(currentBudgetId + '|' + oldId)`, in every reference too, since the server refuses
    another budget's ids. Deterministic, so restoring twice gives the same rows. `budget_settings` ids and assignment rows follow
    their own rules (`budgetSettingId`; one live row per category and month). Ids inside values are remapped as well: favourites (`accountId`, `payeeId`,
@@ -107,8 +117,12 @@ one or losing the present one by accident.
 10. **After it:** schedules that are due are entered as on any app start, not in bulk without notice: when the file has due occurrences the summary says
     `{n} scheduled payments since then will be entered for you to approve.` They are entered in the transaction of the restore, by the same code
     as on an app start, so that the number is right and closing the app loses none; missing system categories are added there too. They are the only
-    rows that aren't in the file. An occurrence that was entered after the backup, and whose date the file has not passed, comes again
-    on its day: its deleted row loses its `scheduleId`, and such a row no longer keeps the occurrence from being entered. Payment capture keeps running; its chosen accounts
+    rows that aren't in the file.
+    **Undone, not deleted:** a transaction that was live and isn't in the file is deleted with the `flag` `undone`. To an import and a schedule it counts as
+    never entered: importing the same file again works, and an occurrence comes again on its day. One that the owner deleted by hand has no such
+    mark and stays deleted, except when its turn in the file's schedule is still to come: then it was deleted after the backup, which is undone too. The mark
+    is on the deleted row, so all devices and the web agree, and no live row differs from the file. The widget and payment capture don't
+    enter an undone payment again. Settling before a restore waits at most 8 seconds for new rates. Payment capture keeps running; its chosen accounts
     that no longer exist are handled as for a deleted account; its links to transactions that went away are cleared, and an
     entered payment that the restore removed isn't entered again. Widgets and reminders refresh.
 11. **Where:** `More → Export` becomes `Backup and export`, with a card `Restore a backup` below the export cards, button `Choose a file`. On the web the card says

@@ -3,10 +3,17 @@
  */
 import { ALL_TABLES } from '../../src/data/repository';
 import { createSyncEngine, supabaseRemote } from '../../src/data/sync/syncEngine';
+import { parseMoneyLover } from '../../src/domain/moneyLover';
+import { rowId, suggestMapping } from '../../src/domain/importPlan';
+import { decodeText } from '../../src/domain/textDecode';
+import { createSupabaseRepository } from '../../src/data/supabaseRepository';
+import { readFileSync } from 'fs';
+import { readBudget, replaceBudget } from '../../src/data/restore';
 import { readOutbox } from '../../src/data/sqliteRepository';
 import { type BackupRows, readBackup } from '../../src/domain/backup';
 import type { Account, Assignment, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
 import { prepareRestore } from '../../src/features/restore/restore';
+import { occurrenceId } from '../../src/domain/schedule';
 import { exportJson } from '../../src/platform/export';
 import { memoryFolder } from '../support/copyFolder';
 import { BUDGET } from '../support/fullBudget';
@@ -14,6 +21,7 @@ import { contentOf, type Phone, type PgServer, pgServer, phone } from '../suppor
 
 type Row = Record<string, any>;
 const DAY = '2026-12-23';
+jest.setTimeout(30_000);
 let server: PgServer;
 beforeAll(async () => void (server = await pgServer()), 60_000);
 beforeEach(() => server.restart(), 20_000);
@@ -200,6 +208,238 @@ test('a budget that was restored before it ever synced is uploaded whole', async
   const engine = createSyncEngine({ db: p.db, repo: p.repo, remote: supabaseRemote(server.client, BUDGET), budgetId: BUDGET });
   expect(await engine.syncNow()).toMatchObject({ status: 'idle' });
   expect(await onServer()).toEqual(await inFile((await readBackup(text)).rows));
+});
+
+/** A row as sent: L(ive), D(eleted), or S(chedule). */
+const kinds = () =>
+  server.net.pushes.flatMap((p) => p.rows.map((r) => (p.table === 'scheduled_transactions' ? 'S' : r.deleted ? 'D' : 'L'))).join('');
+
+/** January's rent was entered early, after the backup. With `many`, more rows than one batch, before the backup and after it. */
+async function rentedEarly(many = false) {
+  const a = await phone(server, BUDGET);
+  const s = a.services;
+  await s.seedBudget('Home', ['Rent']);
+  const cash = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+  const rent = await s.createSchedule({ accountId: cash.id, amount: -500, rule: { freq: 'month', every: 1 }, startDate: '2026-12-01', remind: false }, '2026-12-05');
+  const row = { accountId: cash.id, amount: -1, amountIqd: -1, rateMilli: 1000, time: null, payeeId: null, categoryId: null, name: null, kind: 'normal',
+    transferPeerId: null, transferAccountId: null, cleared: 'cleared', approved: true, categorySource: 'manual', flag: null, scheduleId: null } as const;
+  const old = await a.repo.upsertMany<Transaction>('transactions', Array.from({ length: many ? 230 : 4 }, () => ({ ...row, date: '2026-12-10' })));
+  const text = await exportJson(a.repo, new Date());
+  await s.enterNow(rent.id, '2026-12-22');
+  await a.repo.transaction(async (tx) => {
+    for (const t of old.slice(0, old.length / 2)) await tx.softDelete('transactions', t.id);
+  });
+  await a.repo.upsertMany<Transaction>('transactions', Array.from({ length: many ? 210 : 3 }, () => ({ ...row, date: '2026-12-11' })));
+  await clean(a);
+  const b = await phone(server, BUDGET);
+  await clean(b);
+  const january = occurrenceId(rent.id, '2027-01-01');
+  /** Both phones agree, and January is there after its day has come. */
+  const expectJanuary = async (day = '2027-01-03') => {
+    await clean(a, b, a);
+    await b.services.autoEnterDue(day);
+    await clean(b, a);
+    await a.services.autoEnterDue(day);
+    await clean(a, b);
+    for (const p of [a, b]) expect(await p.repo.get<Transaction>('transactions', january)).toMatchObject({ approved: false, amount: -500 });
+    expect(await onPhone(a)).toEqual(await onPhone(b));
+    expect(await onServer()).toEqual(await onPhone(a));
+  };
+  return { a, b, cash, rent, text, january, expectJanuary };
+}
+
+test('on the wire: all rows of the file, then all deletions, then the schedules', async () => {
+  const { a, text } = await rentedEarly(true);
+  await restore(a, text);
+  server.net.reset();
+  await clean(a);
+  expect(kinds()).toMatch(/^L{230,}D{200,}S+$/);
+  expect(server.net.refused).toEqual([]);
+  // Afterwards everyday syncing is as before: one request per table.
+  server.net.reset();
+  await a.services.addTransaction({ accountId: (await only<Account>(a, 'accounts')).id, date: DAY, amount: -3 });
+  await clean(a);
+  expect(server.net.pushes.map((p) => p.table)).toEqual(['transactions']);
+});
+
+test('what the owner does while the upload is not finished goes with it, in the same order', async () => {
+  const { a, b, cash, rent, text } = await rentedEarly(true);
+  await restore(a, text);
+  server.net.reset();
+  server.net.pushesLeft = 4;
+  expect(await a.sync()).toMatchObject({ status: 'offline' });
+  const [first] = await a.repo.list<Transaction>('transactions');
+  await a.services.deleteTransaction(first.id, { force: true });
+  await a.services.updateSchedule(rent.id, { amount: -600 }, DAY);
+  await a.services.addTransaction({ accountId: cash.id, date: DAY, amount: -3 });
+  server.net.pushesLeft = Infinity;
+  await clean(a, b);
+  expect(kinds()).toMatch(/^L+D+S+$/);
+  expect(await onPhone(b)).toEqual(await onPhone(a));
+});
+
+test('an assignment made again before the upload is finished does not block it', async () => {
+  const t = await twoPhones();
+  await t.a.services.assign(t.fuel, '2026-12', 2); // not in the file
+  await clean(t.a, t.b);
+  await restore(t.a, t.text);
+  await t.a.services.assign(t.fuel, '2026-12', 3); // the server still has the other one, and its deletion waits
+  await clean(t.a, t.b, t.a);
+  for (const p of [t.a, t.b]) expect((await p.repo.list<Assignment>('assignments', { categoryId: t.fuel })).map((x) => x.amountIqd)).toEqual([3]);
+  expect(await onServer()).toEqual(await onPhone(t.a));
+});
+
+test('while the server refuses a batch of rows, nothing is deleted there and no schedule is sent', async () => {
+  const { a, text, expectJanuary } = await rentedEarly(true);
+  await restore(a, text);
+  server.net.reset();
+  let refusals = 0;
+  server.net.refuse = (table) => (table === 'transactions' && refusals++ === 0 ? 'canceling statement due to statement timeout' : null);
+  expect(await a.sync()).toMatchObject({ status: 'error' });
+  expect(kinds()).toMatch(/^L+$/);
+  server.net.reset();
+  let isDeletionRefused = false;
+  server.net.refuse = (table, rows) => (!isDeletionRefused && table === 'transactions' && rows[0].deleted ? ((isDeletionRefused = true), 'timeout') : null);
+  expect(await a.sync()).toMatchObject({ status: 'error' });
+  expect(kinds()).not.toContain('S');
+  await expectJanuary();
+});
+
+test('a schedule that another phone moved on meanwhile does not come in while the upload is not finished', async () => {
+  const { a, b, text, expectJanuary } = await rentedEarly();
+  await restore(a, text);
+  await b.services.autoEnterDue('2027-02-02'); // from the old schedule: February, since January is entered
+  await clean(b);
+  server.net.refuse = (table, rows) => (table === 'transactions' && rows[0].deleted ? 'timeout' : null);
+  expect(await a.sync()).toMatchObject({ status: 'error' });
+  server.net.reset();
+  await expectJanuary('2027-02-02');
+});
+
+test('a restore in the middle of a sync: nothing of it goes out in the order of that sync', async () => {
+  const { a, cash, rent, text, expectJanuary } = await rentedEarly();
+  await a.repo.upsert<Account>('accounts', { ...(await only<Account>(a, 'accounts', { id: cash.id })), name: 'Other' });
+  await a.services.updateSchedule(rent.id, { remind: true }, DAY);
+  server.net.reset();
+  let isIn = false;
+  server.net.onPush = async () => {
+    if (isIn) return;
+    isIn = true;
+    await replaceBudget(a.db, BUDGET, await readBudget(a.db, BUDGET), (await readBackup(text)).rows);
+  };
+  await clean(a);
+  expect(kinds()).toMatch(/^L+D+S+$/);
+  await expectJanuary();
+});
+
+test('an upload cut off at any point, and the other phone alone on the day: January is not lost', async () => {
+  let isDone = false;
+  for (let n = 0; !isDone; n++) {
+    await server.restart();
+    const { a, b, text, expectJanuary } = await rentedEarly();
+    const inText = new Set((await readBackup(text)).rows.transactions.map((r) => r.id));
+    const kept = (await b.repo.list<Transaction>('transactions')).map((r) => r.id).filter((id) => inText.has(id));
+    await restore(a, text);
+    server.net.reset();
+    server.net.pushesLeft = n;
+    isDone = (await a.sync())!.status === 'idle';
+    server.net.reset();
+    await clean(b);
+    // Never emptied: what was there before and is in the file.
+    const there = new Set((await b.repo.list<Transaction>('transactions')).map((r) => r.id));
+    expect(kept.filter((id) => !there.has(id))).toEqual([]);
+    // January, and in half of the rounds February too, which the old schedule enters.
+    const day = n % 2 ? '2027-01-02' : '2027-02-02';
+    await b.services.autoEnterDue(day);
+    await clean(b);
+    await expectJanuary(day);
+    expect(n).toBeLessThan(40);
+  }
+}, 120_000);
+
+test('a download cut off at any point, and the phone alone on the day: January is not lost', async () => {
+  let isDone = false;
+  for (let n = 0; !isDone; n++) {
+    await server.restart();
+    const { a, b, rent, text, expectJanuary } = await rentedEarly();
+    // An older edit of its own, which the server answers with the newer row.
+    await b.repo.upsert<ScheduledTransaction>('scheduled_transactions', { ...(await only<ScheduledTransaction>(b, 'scheduled_transactions', { id: rent.id })), remind: true });
+    await restore(a, text);
+    await clean(a);
+    server.net.reset();
+    server.net.pullsLeft = n;
+    isDone = (await b.sync())!.status === 'idle';
+    server.net.pullsLeft = Infinity;
+    await b.services.autoEnterDue('2027-01-02');
+    await expectJanuary('2027-01-02');
+    expect(n).toBeLessThan(40);
+  }
+}, 120_000);
+
+test('a download while the upload goes on: a schedule never comes before what became of its payments', async () => {
+  const { a, b, text, january } = await rentedEarly();
+  await restore(a, text);
+  server.net.reset();
+  server.net.pushesLeft = 5; // some rows, no deletion of January yet
+  await a.sync();
+  server.net.pushesLeft = Infinity;
+  // The rest arrives while the other phone is between two of its requests.
+  const from = server.client.from.bind(server.client) as any;
+  let isIn = false;
+  const spy = jest.spyOn(server.client as any, 'from').mockImplementation(((table: any) => {
+    const q = from(table);
+    if (isIn || table !== 'subtransactions') return q;
+    return { ...q, select: (...args: any[]) => {
+      const x = q.select(...args);
+      const limit = x.limit;
+      x.limit = async (n: number) => {
+        if (!isIn) {
+          isIn = true;
+          await clean(a);
+        }
+        return limit(n);
+      };
+      return x;
+    } };
+  }) as any);
+  await clean(b);
+  spy.mockRestore();
+  const schedule = await only<ScheduledTransaction>(b, 'scheduled_transactions');
+  const isRewound = schedule.nextDate === '2027-01-01';
+  if (isRewound) expect(await b.repo.get('transactions', january)).toBeNull();
+  expect(isIn).toBe(true);
+});
+
+test('a file that was imported after the backup can be imported again, on every device, without what was deleted by hand', async () => {
+  const t = await twoPhones();
+  const file = parseMoneyLover(decodeText(new Uint8Array(readFileSync('tests/fixtures/moneylover/semicolon-dmy.csv'))));
+  const runImport = async (p: Phone) => p.services.runImport(file, suggestMapping(file, await p.repo.list('accounts'), await p.repo.list('categories')));
+  const first = await runImport(t.a);
+  expect(first.imported).toBeGreaterThan(3);
+  const imported = (await t.a.repo.list<Transaction>('transactions')).filter((r) => file.rows.some((x) => rowId(BUDGET, x.key) === r.id));
+  const byHand = imported.find((r) => r.kind === 'normal')!;
+  await t.a.services.deleteTransaction(byHand.id, { force: true });
+  await clean(t.a, t.b);
+  await restore(t.a, t.text);
+  await clean(t.a, t.b);
+  // The other phone and the web know it as well.
+  const web = createSupabaseRepository(server.client, BUDGET);
+  const ids = imported.map((r) => r.id);
+  for (const repo of [t.a.repo, t.b.repo, web]) {
+    expect(await repo.existingIds('transactions', ids, { butUndone: true })).toEqual(new Set([byHand.id]));
+    expect((await repo.existingIds('transactions', ids)).size).toBe(ids.length);
+  }
+  expect(await runImport(t.b)).toMatchObject({ imported: first.imported - 1, alreadyImported: first.alreadyImported + 1 });
+  await clean(t.b, t.a);
+  expect(await runImport(t.a)).toMatchObject({ imported: 0 });
+  const back = await t.a.repo.list<Transaction>('transactions');
+  expect(ids.filter((id) => back.some((r) => r.id === id)).sort()).toEqual(ids.filter((id) => id !== byHand.id).sort());
+  expect(back.every((r) => r.flag === null)).toBe(true);
+  // Deleted by hand now, it stays deleted.
+  const again = back.find((r) => ids.includes(r.id) && r.kind === 'normal')!;
+  await t.a.services.deleteTransaction(again.id, { force: true });
+  expect(await runImport(t.a)).toMatchObject({ imported: 0 });
+  expect(await onPhone(t.b)).toEqual(await onServer());
 });
 
 function randomFrom(seed: number) {

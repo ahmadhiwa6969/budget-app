@@ -804,6 +804,34 @@ describe('captured payments', () => {
       }
     });
 
+    test('goes on without the rates when their server does not answer', async () => {
+      const device = testDeviceDb({ 'budget.id': 'b1' }, prepare);
+      await mount(null, device);
+      await screen.findByTestId('rta');
+      await waitFor(async () => expect(await items(device)).toHaveLength(1));
+      await settle();
+      post();
+      jest.mocked(fetchLiveRates).mockImplementationOnce(() => new Promise(() => {}));
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000);
+      const realSetTimeout = global.setTimeout;
+      let isBounded = false;
+      global.setTimeout = ((fn: () => void, ms?: number, ...rest: any[]) => {
+        if (ms !== 8_000) return realSetTimeout(fn, ms, ...rest);
+        isBounded = true;
+        return realSetTimeout(fn, 20);
+      }) as any;
+      try {
+        let done = false;
+        void restoreDeps!.settle().then(() => (done = true));
+        await act(async () => new Promise((r) => realSetTimeout(r, 200)));
+        expect([isBounded, done]).toEqual([true, true]);
+        expect(await items(device)).toHaveLength(2);
+      } finally {
+        global.setTimeout = realSetTimeout;
+        jest.mocked(Date.now).mockRestore();
+      }
+    });
+
     test('shows at once in the app', async () => {
       const device = testDeviceDb({ 'budget.id': '01900000-0000-7000-8000-0000000000a1' }, async (db) => {
         const services = createServices(createSqliteRepository(db, '01900000-0000-7000-8000-0000000000a1'), () => 1000);

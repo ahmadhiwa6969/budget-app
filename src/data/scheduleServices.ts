@@ -1,7 +1,7 @@
 import { assertRule, occurrenceAt, occurrenceId, planCatchUp, scheduleIdFrom, type Occurrence } from '../domain/schedule';
 import { assertDate, assertInt, isLiabilityTransfer } from '../domain/transfers';
 import type { Account, Category, Payee, ScheduleRule, ScheduledTransaction, Transaction } from '../domain/types';
-import type { Repository, UpsertInput } from './repository';
+import { type Repository, UNDONE_FLAG, type UpsertInput } from './repository';
 import { editable, must, today as localToday } from './serviceUtils';
 import type { AddTransactionInput, AddTransferInput } from './services';
 
@@ -72,13 +72,13 @@ async function openAccount(tx: Repository, id: string): Promise<Account> {
   return a;
 }
 
-const wasUndone = (t: Transaction) => t.deleted && t.scheduleId === null;
+const wasUndone = (t: Transaction) => t.deleted && t.flag === UNDONE_FLAG;
 
 /**
  * Writes one occurrence, dated `date`, under its deterministic id(s); returns how many were written
  * (0 or 1, a transfer counting once). An occurrence whose row exists, live or soft-deleted, is never
  * rewritten: a deleted or edited entry stays that way. The caller counts the occurrence either way.
- * The exception is a deleted row without its schedule: a restore went back to before that entry (see replaceBudget).
+ * The exception is a row that a restore undid (see UNDONE_FLAG).
  */
 async function enterOccurrence(
   tx: Repository,

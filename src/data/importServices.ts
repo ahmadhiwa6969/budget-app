@@ -130,7 +130,7 @@ export function createImportServices(repo: Repository, deps: ImportDeps) {
         ...[...new Set(Object.values(accountIdByWallet))].map((a) => adjustmentId(budgetId, a, file.digest)),
         ...file.rows.map((r) => rowId(budgetId, r.key)),
       ];
-      const existing = await repo.existingIds('transactions', ids);
+      const existing = await repo.existingIds('transactions', ids, { butUndone: true });
       const plan = buildImportPlan({
         budgetId,
         file,
@@ -165,7 +165,7 @@ export function createImportServices(repo: Repository, deps: ImportDeps) {
           // rollback, the finished chunks on the web.
           let done = written;
           try {
-            done = (await repo.existingIds('transactions', plan.rows.slice(0, attempted).map((r) => r.id))).size;
+            done = (await repo.existingIds('transactions', plan.rows.slice(0, attempted).map((r) => r.id), { butUndone: true })).size;
           } catch {
             /* keep the chunk count */
           }

@@ -42,6 +42,8 @@ const RATE_REFRESH_MS = 3_600_000;
 const WEB_REFETCH_MS = 60_000;
 /** Synced device, back in the foreground: auto-enter runs anyway if no sync run starts within this. */
 const RESUME_SYNC_WAIT_MS = 10_000;
+/** A restore waits this long for new rates, which it can do without: requests have no time limit of their own on Android. */
+const SETTLE_RATES_MS = 8_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
@@ -190,7 +192,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       repo,
       async run() {
         refresh();
-        await running;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([running, new Promise<void>((done) => (timer = setTimeout(done, SETTLE_RATES_MS)))]);
+        clearTimeout(timer);
         if (!alive || !loadedServices || (syncOn && firstSyncEnded.current !== repo)) return;
         await enterWaiting({ repo, services: loadedServices, db, budgetId }, () => alive).catch(() => undefined);
       },

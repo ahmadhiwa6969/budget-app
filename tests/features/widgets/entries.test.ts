@@ -28,6 +28,16 @@ const entry = (over: Partial<WidgetEntry>): WidgetEntry => ({
 });
 
 describe('applyWidgetEntry', () => {
+  test('an entry whose payment was deleted, by the owner or by a restore, is not written again', async () => {
+    const s = await setup();
+    const cash = await s.account('Cash');
+    const e = entry({ accountId: cash.id, categoryId: s.cat('Groceries') });
+    await applyWidgetEntry(s.deps, e);
+    await s.repo.softDelete('transactions', e.clientId);
+    expect(await applyWidgetEntry(s.deps, e)).toMatchObject({ clientId: e.clientId, ok: true });
+    expect(await s.repo.get('transactions', e.clientId)).toBeNull();
+  });
+
   test('each of the 7 kinds writes the rows in the mapping table', async () => {
     const s = await setup();
     const cash = await s.account('Cash');

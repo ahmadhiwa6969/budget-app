@@ -5,8 +5,12 @@ import {
   applyRemote,
   clearOutbox,
   getSetting,
+  isRestoreWaiting,
+  outdo,
   readOutbox,
   readRows,
+  readRowsToPush,
+  readUpload,
   setSetting,
 } from '../sqliteRepository';
 import { fromDb, toDb } from '../supabaseRepository';
@@ -39,16 +43,19 @@ export interface RemoteStore {
   ensureBudget?(name: string): Promise<void>;
 }
 
-/** Dependency order: parents before children. */
+/**
+ * Dependency order: parents before children. Schedules after the payments that they count: a device that has the count without the
+ * payment, or the payment that was undone, would take it for entered.
+ */
 export const SYNC_ORDER: TableName[] = [
   'budgets',
   'accounts',
   'category_groups',
   'categories',
   'payees',
-  'scheduled_transactions',
   'transactions',
   'subtransactions',
+  'scheduled_transactions',
   'assignments',
   'transfer_shortcuts',
   'rates',
@@ -199,6 +206,21 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   // ---- pull
 
+  type Pulled = { rows: Row[]; cursor: string | null };
+
+  /** All changed rows of a table, not stored yet. */
+  async function fetchTable(table: TableName): Promise<Pulled> {
+    const rows: Row[] = [];
+    let cursor = (await getSetting(db, `sync.cursor.${table}`)) || null;
+    for (;;) {
+      const page = await remote.pullSince(table, cursor);
+      rows.push(...page.rows);
+      const moved = page.cursor !== cursor;
+      cursor = page.cursor;
+      if (!page.more || !moved) return { rows, cursor };
+    }
+  }
+
   async function pullTable(table: TableName): Promise<number> {
     const key = `sync.cursor.${table}`;
     let cursor = (await getSetting(db, key)) || null; // '' = reset
@@ -229,11 +251,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   type Entry = { table: string; rowId: string; updatedAt: string };
   const keyOf = (e: Entry) => `${e.table}|${e.rowId}|${e.updatedAt}`;
 
-  /** Push one table's outbox entries: deletions first (frees assignment (category, month) slots). */
-  async function pushTable(table: TableName, entries: Entry[]): Promise<number> {
-    const rows = await readRows(db, table, entries.map((e) => e.rowId));
+  /** The server's newer versions of schedules that this device wanted to push, with the outbox entries of its own. */
+  type Held = { rows: Row[]; entries: Entry[] };
+
+  /**
+   * Push one table's outbox entries: deletions first (frees assignment (category, month) slots). Null, and nothing is sent, when a
+   * restore replaced the rows after `entries` were read: they would go out in the wrong order.
+   */
+  async function pushTable(table: TableName, entries: Entry[], restore: string | null, held: Held): Promise<number | null> {
+    const { rows, restore: restoreNow } = await readRowsToPush(db, table, entries.map((e) => e.rowId));
+    if (restoreNow !== restore) return null;
     const byId = new Map(rows.map((r) => [r.id as string, r]));
-    const toClear: Entry[] = [];
+    let toClear: Entry[] = [];
     for (const e of entries) {
       const row = byId.get(e.rowId);
       if (!row) {
@@ -255,63 +284,105 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     for (const part of [deleted, live]) {
       if (!part.length) continue;
       const { rejectedNewer } = await remote.push(table, part);
-      if (rejectedNewer.length) await applyRemote(db, table, rejectedNewer, { accept: acceptRemote });
+      if (!rejectedNewer.length) continue;
+      if (table !== 'scheduled_transactions') {
+        await applyRemote(db, table, rejectedNewer, { accept: acceptRemote });
+      } else if (restore !== null) {
+        // The server has no schedule of the restore yet, so the other device changed the old one, for example by entering what
+        // that one had due. With that count, payments that the restore has still to come would never be entered.
+        await outdo(db, table, rejectedNewer);
+      } else {
+        // Stored with the pulled ones, after the payments. Until then the entries stay, so that a cut loses nothing.
+        const ids = new Set(rejectedNewer.map((r) => r.id));
+        held.rows.push(...rejectedNewer);
+        held.entries.push(...toClear.filter((e) => ids.has(e.rowId)));
+        toClear = toClear.filter((e) => !ids.has(e.rowId));
+      }
     }
     await clearOutbox(db, toClear);
     return mine.length;
   }
 
-  async function pushOutbox(errors: unknown[]): Promise<number> {
+  async function pushOutbox(errors: unknown[], held: Held): Promise<number> {
     let pushed = 0;
     let budgetChecked = false;
     let assignmentRetried = false;
     const failed = new Set<string>();
     let done = new Set<string>();
-    for (;;) {
-      const batch = (await readOutbox(db, PUSH_BATCH + failed.size)).filter(
-        (e) => !failed.has(keyOf(e)),
-      );
-      if (!batch.some((e) => !done.has(keyOf(e)))) return pushed;
+
+    /** 'again': the outbox must be read again before anything else is sent. */
+    async function send(table: TableName, entries: Entry[], restore: string | null): Promise<'sent' | 'refused' | 'again'> {
       if (!budgetChecked) {
         await ensureBudget();
         budgetChecked = true;
       }
-      let restart = false;
+      try {
+        const n = await pushTable(table, entries, restore, held);
+        if (n === null) return 'again';
+        pushed += n;
+        for (const e of entries) done.add(keyOf(e));
+        if (table === 'assignments') assignmentCursorReset = false;
+        return 'sent';
+      } catch (e) {
+        // Offline: abort the run (nothing else will get through either).
+        if (isNetworkError(e)) throw e;
+        const collision = table === 'assignments' && isUniqueViolation(e);
+        if (collision && !assignmentRetried) {
+          // Another device holds this (category, month) under a different id: pull it
+          // (applyRemote resolves the collision, queueing a deletion if we win), then retry.
+          assignmentRetried = true;
+          await pullTable('assignments');
+          done = new Set();
+          return 'again';
+        }
+        // A rejected row (constraint, RLS, schema drift) must not block the other tables or
+        // the pull: park this table's entries for this run and report 'error'. They stay
+        // queued and are retried next sync; pulling meanwhile is safe (accept keeps newer
+        // local rows).
+        for (const x of entries) failed.add(keyOf(x));
+        errors.push(e);
+        if (collision && !assignmentCursorReset) {
+          // The conflicting server row may lie behind our cursor with a stale local copy:
+          // make the next sync re-pull all assignments (once, until assignments push again).
+          assignmentCursorReset = true;
+          await setSetting(db, 'sync.cursor.assignments', '');
+        }
+        return 'refused';
+      }
+    }
+
+    /** After a restore. A stage goes out only when the server took all of the one before. */
+    async function sendStages({ restore, stages }: { restore: string; stages: Entry[][] }): Promise<'sent' | 'refused' | 'again'> {
+      for (const stage of stages) {
+        let isRefused = stage.some((e) => failed.has(keyOf(e)));
+        const waiting = stage.filter((e) => !failed.has(keyOf(e)) && !done.has(keyOf(e)));
+        for (let from = 0; from < waiting.length; ) {
+          const { table } = waiting[from];
+          let to = from;
+          while (to < waiting.length && to < from + PUSH_BATCH && waiting[to].table === table) to++;
+          const result = await send(table as TableName, waiting.slice(from, to), restore);
+          if (result === 'again') return 'again';
+          if (result === 'refused') isRefused = true;
+          from = to;
+        }
+        if (isRefused) return 'refused';
+      }
+      return 'sent';
+    }
+
+    for (;;) {
+      const upload = await readUpload(db, PUSH_BATCH + failed.size + held.entries.length);
+      if (upload.restore !== null) {
+        if (!upload.stages.some((stage) => stage.some((e) => !done.has(keyOf(e)) && !failed.has(keyOf(e))))) return pushed;
+        if ((await sendStages(upload)) === 'refused') return pushed;
+        continue; // until nothing is left, which also ends the wait for the restore
+      }
+      const batch = upload.batch.filter((e) => !failed.has(keyOf(e)));
+      if (!batch.some((e) => !done.has(keyOf(e)))) return pushed;
       for (const table of SYNC_ORDER) {
         const entries = batch.filter((e) => e.table === table);
-        if (!entries.length) continue;
-        try {
-          pushed += await pushTable(table, entries);
-          for (const e of entries) done.add(keyOf(e));
-          if (table === 'assignments') assignmentCursorReset = false;
-        } catch (e) {
-          // Offline: abort the run (nothing else will get through either).
-          if (isNetworkError(e)) throw e;
-          const collision = table === 'assignments' && isUniqueViolation(e);
-          if (collision && !assignmentRetried) {
-            // Another device holds this (category, month) under a different id: pull it
-            // (applyRemote resolves the collision, queueing a deletion if we win), then retry.
-            assignmentRetried = true;
-            await pullTable('assignments');
-            done = new Set();
-            restart = true;
-            break;
-          }
-          // A rejected row (constraint, RLS, schema drift) must not block the other tables or
-          // the pull: park this table's entries for this run and report 'error'. They stay
-          // queued and are retried next sync; pulling meanwhile is safe (accept keeps newer
-          // local rows).
-          for (const x of entries) failed.add(keyOf(x));
-          errors.push(e);
-          if (collision && !assignmentCursorReset) {
-            // The conflicting server row may lie behind our cursor with a stale local copy:
-            // make the next sync re-pull all assignments (once, until assignments push again).
-            assignmentCursorReset = true;
-            await setSetting(db, 'sync.cursor.assignments', '');
-          }
-        }
+        if (entries.length && (await send(table, entries, null)) === 'again') break;
       }
-      if (restart) continue;
     }
   }
 
@@ -323,8 +394,20 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     let pushed = 0;
     let pulled = 0;
     try {
-      pushed = await pushOutbox(errors);
-      for (const table of pullTables) pulled += await pullTable(table);
+      const held: Held = { rows: [], entries: [] };
+      pushed = await pushOutbox(errors, held);
+      // Schedules are asked for first and stored last. Whatever a stored one counts, or no longer counts, was on the server
+      // before it, so it is here before it as well; when the run is cut off, they are not stored.
+      const schedules = pullTables.includes('scheduled_transactions') ? await fetchTable('scheduled_transactions') : null;
+      for (const table of pullTables) if (table !== 'scheduled_transactions') pulled += await pullTable(table);
+      const rows = [...held.rows, ...(schedules?.rows ?? [])];
+      // Not while this device's own restore waits: its schedules have to win over what others made of the old ones (see pushTable).
+      if (!rows.length || !(await isRestoreWaiting(db))) {
+        if (rows.length) await applyRemote(db, 'scheduled_transactions', rows, { accept: acceptRemote });
+        if (schedules && schedules.cursor !== null) await setSetting(db, 'sync.cursor.scheduled_transactions', schedules.cursor);
+        if (held.entries.length) await clearOutbox(db, held.entries);
+        pulled += schedules?.rows.length ?? 0;
+      }
     } catch (e) {
       errors.unshift(e);
     }
