@@ -10,7 +10,7 @@ import { formatMoney } from '../../domain/money';
 import { MONEY_OWED_GROUP } from '../../domain/starterCategories';
 import { totalNeeded } from '../../domain/targets';
 import type { Category, CategoryGroup } from '../../domain/types';
-import { Chip, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
+import { Chip, KeyboardSpace, MonthSwitcher, pillStatus, Tip } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useBudget, useBudgetWithRows, useServices } from '../data';
 import { RTA_TIP } from '../onboarding';
@@ -147,123 +147,127 @@ export function PlanScreen() {
     router.push(href as Href); // routes owned by later tasks are not in the typed route table yet
 
   return (
-    <View style={styles.root}>
-      <View style={styles.header}>
-        <MonthSwitcher month={month} onChange={setMonth} />
-        <View style={styles.headerButtons}>
-          <IconButton
-            label="Search"
-            icon="search"
-            onPress={() => {
-              if (searching) setQuery(''); // a closed search box must not keep filtering
-              setSearching(!searching);
-            }}
-          />
-          <IconButton label="Edit plan" icon="edit-2" onPress={() => goto('/categories')} />
-        </View>
-      </View>
-      {searching ? (
-        <TextInput
-          accessibilityLabel="Search categories"
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search categories"
-          placeholderTextColor={theme.color.muted}
-          autoFocus
-          style={styles.search}
-        />
-      ) : null}
-      <SectionList
-        sections={sections}
-        keyExtractor={(r) => r.id}
-        stickySectionHeadersEnabled={false}
-        contentContainerStyle={styles.listContent}
-        ListHeaderComponent={
-          <View>
-            <ReviewCard />
-            <CapturedCard transactions={transactions} />
-            {view && view.needsCategory !== 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Needs a category"
-                style={styles.needs}
-                onPress={() => goto({ pathname: '/(tabs)/accounts', params: { filter: 'needs-category' } })}
-              >
-                <Text style={styles.needsLabel}>Needs a category</Text>
-                <Text style={styles.needsAmount}>{formatMoney(view.needsCategory, 'IQD')}</Text>
-              </Pressable>
-            ) : null}
-            {view ? (
-              <RtaBanner
-                readyToAssign={view.readyToAssign}
-                needed={needed}
-                onAssign={() => setSheet({ kind: 'auto' })}
-                onExplain={() => setExplain(true)}
-              />
-            ) : null}
-            <View style={styles.tip}>
-              <Tip {...RTA_TIP} />
-            </View>
-            <ComingUp folded={folded.has('coming-up')} onToggle={() => toggle('coming-up')} />
-            <BillSuggestions transactions={transactions} />
-            <View style={styles.chips}>
-              <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
-              <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />
-              <Chip label={`Overspent ${counts.over}`} selected={filter === 'over'} onPress={() => setFilter('over')} />
-            </View>
+    <KeyboardSpace style={styles.root}>
+      {/* Absolute children ignore padding: this keeps the Add button above the keyboard too. */}
+      <View style={styles.root}>
+        <View style={styles.header}>
+          <MonthSwitcher month={month} onChange={setMonth} />
+          <View style={styles.headerButtons}>
+            <IconButton
+              label="Search"
+              icon="search"
+              onPress={() => {
+                if (searching) setQuery(''); // a closed search box must not keep filtering
+                setSearching(!searching);
+              }}
+            />
+            <IconButton label="Edit plan" icon="edit-2" onPress={() => goto('/categories')} />
           </View>
-        }
-        ListEmptyComponent={
-          loaded ? <Text style={styles.empty}>No categories match.</Text> : undefined
-        }
-        renderSectionHeader={({ section }) => (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${section.folded ? 'Unfold' : 'Fold'} ${section.title}`}
-            accessibilityState={{ expanded: !section.folded, disabled: narrowed }}
-            disabled={narrowed}
-            // Folding is ignored while narrowed, so a tap then must not save a fold the user can't see.
-            onPress={() => {
-              if (!narrowed) toggle(section.id);
-            }}
-            style={styles.groupHeader}
-          >
-            <View style={styles.groupLeft}>
-              <Text style={styles.groupTitle}>{section.folded ? '▸' : '▾'}</Text>
-              <Text style={styles.groupTitle}>{section.title.toUpperCase()}</Text>
-            </View>
-            {section.folded ? (
-              <Text
-                style={[
-                  styles.groupTotal,
-                  // Money owed is never overspent: a negative total there means "you owe them".
-                  section.owedGroup ? { color: theme.color.ink2 } : section.total < 0 ? { color: theme.color.overFg } : null,
-                ]}
-              >
-                {formatMoney(section.total, 'IQD')}
-              </Text>
-            ) : section.first ? (
-              <Text style={styles.groupTitle}>AVAILABLE</Text>
-            ) : null}
-          </Pressable>
-        )}
-        renderItem={({ item, index, section }) => (
-          <CategoryRow
-            row={item}
-            first={index === 0}
-            last={index === section.data.length - 1}
-            onPress={() => setSheet({ kind: 'assign', id: item.id })}
+        </View>
+        {searching ? (
+          <TextInput
+            accessibilityLabel="Search categories"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search categories"
+            placeholderTextColor={theme.color.muted}
+            autoFocus
+            style={styles.search}
           />
-        )}
-      />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Add transaction"
-        style={styles.fab}
-        onPress={() => goto('/add')}
-      >
-        <Feather name="plus" size={28} color={theme.color.onAccent} />
-      </Pressable>
+        ) : null}
+        <SectionList
+          sections={sections}
+          keyExtractor={(r) => r.id}
+          stickySectionHeadersEnabled={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            <View>
+              <ReviewCard />
+              <CapturedCard transactions={transactions} />
+              {view && view.needsCategory !== 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Needs a category"
+                  style={styles.needs}
+                  onPress={() => goto({ pathname: '/(tabs)/accounts', params: { filter: 'needs-category' } })}
+                >
+                  <Text style={styles.needsLabel}>Needs a category</Text>
+                  <Text style={styles.needsAmount}>{formatMoney(view.needsCategory, 'IQD')}</Text>
+                </Pressable>
+              ) : null}
+              {view ? (
+                <RtaBanner
+                  readyToAssign={view.readyToAssign}
+                  needed={needed}
+                  onAssign={() => setSheet({ kind: 'auto' })}
+                  onExplain={() => setExplain(true)}
+                />
+              ) : null}
+              <View style={styles.tip}>
+                <Tip {...RTA_TIP} />
+              </View>
+              <ComingUp folded={folded.has('coming-up')} onToggle={() => toggle('coming-up')} />
+              <BillSuggestions transactions={transactions} />
+              <View style={styles.chips}>
+                <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+                <Chip label={`Underfunded ${counts.under}`} selected={filter === 'under'} onPress={() => setFilter('under')} />
+                <Chip label={`Overspent ${counts.over}`} selected={filter === 'over'} onPress={() => setFilter('over')} />
+              </View>
+            </View>
+          }
+          ListEmptyComponent={
+            loaded ? <Text style={styles.empty}>No categories match.</Text> : undefined
+          }
+          renderSectionHeader={({ section }) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${section.folded ? 'Unfold' : 'Fold'} ${section.title}`}
+              accessibilityState={{ expanded: !section.folded, disabled: narrowed }}
+              disabled={narrowed}
+              // Folding is ignored while narrowed, so a tap then must not save a fold the user can't see.
+              onPress={() => {
+                if (!narrowed) toggle(section.id);
+              }}
+              style={styles.groupHeader}
+            >
+              <View style={styles.groupLeft}>
+                <Text style={styles.groupTitle}>{section.folded ? '▸' : '▾'}</Text>
+                <Text style={styles.groupTitle}>{section.title.toUpperCase()}</Text>
+              </View>
+              {section.folded ? (
+                <Text
+                  style={[
+                    styles.groupTotal,
+                    // Money owed is never overspent: a negative total there means "you owe them".
+                    section.owedGroup ? { color: theme.color.ink2 } : section.total < 0 ? { color: theme.color.overFg } : null,
+                  ]}
+                >
+                  {formatMoney(section.total, 'IQD')}
+                </Text>
+              ) : section.first ? (
+                <Text style={styles.groupTitle}>AVAILABLE</Text>
+              ) : null}
+            </Pressable>
+          )}
+          renderItem={({ item, index, section }) => (
+            <CategoryRow
+              row={item}
+              first={index === 0}
+              last={index === section.data.length - 1}
+              onPress={() => setSheet({ kind: 'assign', id: item.id })}
+            />
+          )}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add transaction"
+          style={styles.fab}
+          onPress={() => goto('/add')}
+        >
+          <Feather name="plus" size={28} color={theme.color.onAccent} />
+        </Pressable>
+      </View>
 
       {explain ? <WheresMyMoneySheet month={month} onClose={() => setExplain(false)} /> : null}
       {view && sheet?.kind === 'auto' ? (
@@ -299,7 +303,7 @@ export function PlanScreen() {
           onClose={() => setSheet(null)}
         />
       ) : null}
-    </View>
+    </KeyboardSpace>
   );
 }
 

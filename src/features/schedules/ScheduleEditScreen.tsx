@@ -1,12 +1,12 @@
 import { useRouter } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { SchedulePatch } from '../../data/scheduleServices';
 import { today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
 import { isLiabilityTransfer } from '../../domain/transfers';
 import type { ScheduledTransaction } from '../../domain/types';
-import { Button, Sheet } from '../../ui/components';
+import { Button, KeyboardScrollView, KeyboardSpace, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { ScreenHeader } from '../categories/ScreenHeader';
 import { useServices } from '../data';
@@ -110,9 +110,9 @@ function Form({
     });
 
   return (
-    <View style={styles.root}>
+    <KeyboardSpace style={styles.root}>
       <ScreenHeader title="Schedule" onBack={() => router.back()} />
-      <ScrollView style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
         <AmountHeader digits={fitted} currency={currency} name={name} onName={setName} />
         <Card>
           {transfer ? (
@@ -141,7 +141,7 @@ function Form({
           <Button variant="chip" label="Enter now" disabled={finished || busy} onPress={enter} />
         </View>
         <Button variant="ghost" label="Delete schedule" onPress={() => setSheet('delete')} />
-      </ScrollView>
+      </KeyboardScrollView>
       <SaveBar
         label="Save changes"
         disabled={!canSave}
@@ -188,7 +188,7 @@ function Form({
           </View>
         </Sheet>
       ) : null}
-    </View>
+    </KeyboardSpace>
   );
 }
 

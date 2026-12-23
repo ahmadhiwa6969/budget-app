@@ -1,8 +1,8 @@
 import { type Href, Link } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Button } from '../ui/components';
+import { Button, KeyboardScrollView, KeyboardSpace } from '../ui/components';
 import { theme } from '../ui/theme';
 import { NOT_CONFIGURED, useSession } from './session';
 
@@ -44,44 +44,47 @@ export function AuthForm({
 
   const disabled = busy || !cloud;
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.card}>
-        <Text style={styles.title}>{title}</Text>
-        {!cloud ? <Text style={styles.notice}>{NOT_CONFIGURED}</Text> : null}
-        <TextInput
-          style={styles.input}
-          placeholder="Email"
-          placeholderTextColor={theme.color.muted}
-          autoCapitalize="none"
-          autoComplete="email"
-          keyboardType="email-address"
-          value={email}
-          onChangeText={setEmail}
-          editable={!disabled}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="Password"
-          placeholderTextColor={theme.color.muted}
-          secureTextEntry
-          value={password}
-          onChangeText={setPassword}
-          editable={!disabled}
-        />
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {info ? <Text style={styles.info}>{info}</Text> : null}
-        <Button label={submitLabel} disabled={disabled || !email || !password} onPress={() => void run(() => onSubmit(email, password))} />
-        <Button variant="chip" label="Continue with Google" disabled={disabled} onPress={() => void run(signInWithGoogle)} />
-        <Link href={switchHref} replace style={styles.link}>
-          {switchText}
-        </Link>
-      </View>
-    </KeyboardAvoidingView>
+    <KeyboardSpace style={styles.root}>
+      <KeyboardScrollView contentContainerStyle={styles.content} alwaysBounceVertical={false}>
+        <View style={styles.card}>
+          <Text style={styles.title}>{title}</Text>
+          {!cloud ? <Text style={styles.notice}>{NOT_CONFIGURED}</Text> : null}
+          <TextInput
+            style={styles.input}
+            placeholder="Email"
+            placeholderTextColor={theme.color.muted}
+            autoCapitalize="none"
+            autoComplete="email"
+            keyboardType="email-address"
+            value={email}
+            onChangeText={setEmail}
+            editable={!disabled}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Password"
+            placeholderTextColor={theme.color.muted}
+            secureTextEntry
+            value={password}
+            onChangeText={setPassword}
+            editable={!disabled}
+          />
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {info ? <Text style={styles.info}>{info}</Text> : null}
+          <Button label={submitLabel} disabled={disabled || !email || !password} onPress={() => void run(() => onSubmit(email, password))} />
+          <Button variant="chip" label="Continue with Google" disabled={disabled} onPress={() => void run(signInWithGoogle)} />
+          <Link href={switchHref} replace style={styles.link}>
+            {switchText}
+          </Link>
+        </View>
+      </KeyboardScrollView>
+    </KeyboardSpace>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'center', backgroundColor: theme.color.bg, padding: theme.space(4) },
+  root: { flex: 1, backgroundColor: theme.color.bg },
+  content: { flexGrow: 1, justifyContent: 'center', padding: theme.space(4) },
   card: {
     backgroundColor: theme.color.surface,
     borderRadius: theme.radius.lg,

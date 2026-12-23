@@ -6,7 +6,7 @@ import { formatMoney } from '../../domain/money';
 import { buildSearchIndex, searchTransactions, type SearchFilters } from '../../domain/search';
 import type { CategoryGroup, Subtransaction } from '../../domain/types';
 import { searchCsvFileName, shareFile, transactionsCsv } from '../../platform/export';
-import { Button } from '../../ui/components';
+import { Button, KeyboardSpace, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { registerItems, type RegisterItem } from '../accounts/balances';
 import { editHref, useToggleCleared } from '../accounts/registerActions';
@@ -116,8 +116,27 @@ export function SearchScreen() {
 
   const ready = result !== null && ledger !== null && groups !== null;
 
+  // On a small screen with the keyboard open these scroll with the list, which would have no room left otherwise.
+  const { isTight } = useScreenKeyboard();
+  const totals = result ? (
+    <>
+      <Text testID="search-summary" style={styles.summary}>
+        {`${result.count} ${result.count === 1 ? 'transaction' : 'transactions'} · net ${formatMoney(result.netIqd, 'IQD', { withCode: true })}`}
+      </Text>
+      <View style={styles.exportRow}>
+        <Button
+          variant="dark"
+          label="Export these results"
+          disabled={busy || result.count === 0}
+          onPress={exportResults}
+        />
+      </View>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </>
+  ) : null;
+
   return (
-    <View style={styles.root}>
+    <KeyboardSpace style={styles.root}>
       <ScreenHeader title="Search" onBack={() => router.back()} />
       <TextInput
         testID="search-input"
@@ -142,18 +161,7 @@ export function SearchScreen() {
             payees={ledger.payees}
             today={today}
           />
-          <Text testID="search-summary" style={styles.summary}>
-            {`${result.count} ${result.count === 1 ? 'transaction' : 'transactions'} · net ${formatMoney(result.netIqd, 'IQD', { withCode: true })}`}
-          </Text>
-          <View style={styles.exportRow}>
-            <Button
-              variant="dark"
-              label="Export these results"
-              disabled={busy || result.count === 0}
-              onPress={exportResults}
-            />
-          </View>
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {isTight ? null : totals}
           <FlatList
             testID="search-results"
             data={data}
@@ -161,6 +169,7 @@ export function SearchScreen() {
             keyExtractor={(i) => (i.kind === 'day' ? `day:${i.date}` : i.item.tx.id)}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.listContent}
+            ListHeaderComponent={isTight && totals ? totals : undefined}
             ListEmptyComponent={<Text style={styles.empty}>No transactions match.</Text>}
             renderItem={({ item }) =>
               item.kind === 'day' ? (
@@ -178,7 +187,7 @@ export function SearchScreen() {
           />
         </>
       ) : null}
-    </View>
+    </KeyboardSpace>
   );
 }
 

@@ -4,7 +4,7 @@ import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-na
 import type { CaptureApp } from '../../domain/capture/types';
 import type { Account } from '../../domain/types';
 import { type LauncherApp, listLauncherApps } from '../../platform/notificationCapture';
-import { Button, Chip, useKeyboardLift } from '../../ui/components';
+import { Button, Chip, KeyboardSpace, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { screen } from '../settings/styles';
 import { useAction } from '../shared/useAction';
@@ -100,7 +100,7 @@ export function PickerStep({
 }) {
   const [launcher, setLauncher] = useState<LauncherApp[] | 'failed' | null>(null);
   const [query, setQuery] = useState('');
-  const lift = useKeyboardLift();
+  const { lift } = useScreenKeyboard();
   const load = useCallback(() => {
     let isAlive = true;
     listLauncherApps().then(
@@ -125,7 +125,7 @@ export function PickerStep({
   };
 
   return (
-    <View testID="capture-apps" style={[styles.picker, lift > 0 && { paddingBottom: lift }]}>
+    <KeyboardSpace testID="capture-apps" style={styles.picker}>
       <FlatList
         testID="capture-app-list"
         data={rows}
@@ -180,7 +180,7 @@ export function PickerStep({
       <View style={styles.pickerFoot}>
         <Button label="Continue" disabled={chosen.length === 0} onPress={onNext} />
       </View>
-    </View>
+    </KeyboardSpace>
   );
 }
 

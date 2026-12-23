@@ -18,13 +18,13 @@ reviews → APK → merge to main after tests pass.
 - 4c Regular-bill detection (Schedule it / Not a bill, synced via budget_settings) + Your month review.
 - Add screen: Loan tab (Lent, Got paid back, Borrowed, Paid back; shares the widget's writes); screens and sheets clear the phone's navigation bar.
 - Sheets stay above the keyboard; tall ones scroll.
+- 4e (part): fields and buttons on full screens stay above the keyboard (**not yet checked on a phone**).
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
 ## Next, in order
-1. **4e Quality** — keyboard avoidance on full-screen forms (below), transaction templates/
-   favourites, split transactions UI polish, attachments (receipt photo), Google sign-in, backup
-   to file.
+1. **4e Quality** — transaction templates/favourites, split transactions UI polish, attachments
+   (receipt photo), Google sign-in, backup to file.
 
 ## Parked minors (from reviews)
 - Payoff sheet: system keyboard can cover the keypad while the interest field is focused.
@@ -53,8 +53,17 @@ reviews → APK → merge to main after tests pass.
 - 4c: a no-payee transfer or income schedule hides spending suggestions with exactly the same name.
 - 4c needs a device check: upgrade over the installed version keeps the data; Assign it returns to one Plan.
 - Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that the keyboard doesn't cover Save in Add person, that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
-- Full-screen forms the keyboard can cover (4e): Add expense/income, loan, transfer, schedule, sign in/up, rates, onboarding
-  name and rate, category edit, and the ends of the Plan, Search and Register lists.
+- 4e: Plan's category search shows its matches below the banners and Coming up, so on a small screen they need a scroll.
+- 4e full-screen keyboard needs a device check (Samsung; layout only simulated in a browser so far):
+  1. Add expense/income, transfer, loan, schedule, category edit, rates, onboarding name and rate, sign in/up: tap each field.
+     It stays visible, and Save (or Continue, Sign in) can be reached with the keyboard open.
+  2. Add: the number keypad gives way to the keyboard and comes back with its amount when that closes; tapping Amount,
+     Fee or You received while typing brings it back. The payee's suggestions show, and the first tap on one counts.
+  3. The gap above the keyboard is right with 3-button and with gesture navigation, with the suggestions row, the emoji
+     panel and a floating keyboard, and on Plan and an account's register (above the tab bar).
+  4. Plan, Search and Register scroll to their last row with the keyboard open; the first tap on a row counts.
+  5. A field in a sheet (Add person, category search) does not move the screen behind it, also while the sheet closes.
+  6. Closing the keyboard, with back and with Done, leaves no gap.
 - 4d: every sample text is invented. Needs real samples from FIB, FastPay and SuperQi, then per-app parsers (`APP_PARSERS`);
   the gate's rules and the word lists (declined, scale words, fees, balances) are unverified, above all in Kurdish.
 - 4d: fees beside an amount and repayments to "I owe" accounts are entered by hand.

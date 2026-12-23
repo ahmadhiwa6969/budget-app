@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
-import { Button, Keypad } from '../../ui/components';
+import { Button, Keypad, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
 
@@ -137,7 +137,7 @@ export function LeftText({ available }: { available: number | undefined }) {
   );
 }
 
-/** Save stays visible above the keypad. */
+/** Save stays visible above the keypad, and above the phone's keyboard, which takes the keypad's place while typing. */
 export function SaveBar({
   label,
   disabled,
@@ -155,13 +155,16 @@ export function SaveBar({
   currency: CurrencyCode;
   onDigits: (d: string) => void;
 }) {
+  const { lift } = useScreenKeyboard();
   return (
     <View style={styles.bar}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Button label={label} disabled={disabled} onPress={onSave} />
-      <View testID="keypad">
-        <Keypad value={digits} currency={currency} onChange={onDigits} />
-      </View>
+      {lift > 0 ? null : (
+        <View testID="keypad">
+          <Keypad value={digits} currency={currency} onChange={onDigits} />
+        </View>
+      )}
     </View>
   );
 }

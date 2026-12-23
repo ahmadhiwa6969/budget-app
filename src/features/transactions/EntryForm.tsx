@@ -1,11 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { isInflowCategory, today } from '../../data/serviceUtils';
 import { keypadToMinor } from '../../domain/keypad';
 import { parseRate } from '../../domain/money';
 import { effectiveRate } from '../../domain/rates';
 import type { Transaction } from '../../domain/types';
-import { Chip } from '../../ui/components';
+import { Chip, KeyboardScrollView } from '../../ui/components';
 import { useBudget, useServices } from '../data';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, type RepeatDraft, scheduleOf } from '../schedules/repeatDraft';
 import { EditScheduleRow, RepeatRows } from '../schedules/RepeatRows';
@@ -196,7 +196,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
 
   return (
     <>
-      <ScrollView style={styles.scroll} contentContainerStyle={formStyles.section} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
         <AmountHeader digits={digits} currency={currency} name={common.name} onName={common.setName} />
         {common.repeatPreset && repeat.rule ? (
           <Text style={formStyles.caption}>Save to schedule this bill. This transaction becomes the first one.</Text>
@@ -235,7 +235,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             <Chip label="Split" onPress={startSplit} />
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardScrollView>
       <SaveBar
         label={edit ? 'Save changes' : mode === 'expense' ? 'Save expense' : 'Save income'}
         disabled={!canSave}

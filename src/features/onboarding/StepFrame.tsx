@@ -1,6 +1,6 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button } from '../../ui/components';
+import { StyleSheet, Text, View } from 'react-native';
+import { Button, KeyboardScrollView, KeyboardSpace } from '../../ui/components';
 import { theme } from '../../ui/theme';
 
 export const STEP_COUNT = 6;
@@ -28,8 +28,8 @@ export function StepFrame({
   error?: string | null;
 }) {
   return (
-    <View style={styles.root}>
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+    <KeyboardSpace style={styles.root}>
+      <KeyboardScrollView contentContainerStyle={styles.body}>
         <Text style={styles.progress}>{`Step ${step} of ${STEP_COUNT}`}</Text>
         <View style={styles.dots}>
           {Array.from({ length: STEP_COUNT }, (_, i) => (
@@ -41,7 +41,7 @@ export function StepFrame({
         </Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         {children}
-      </ScrollView>
+      </KeyboardScrollView>
       <View style={styles.footer}>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <View style={styles.buttons}>
@@ -51,7 +51,7 @@ export function StepFrame({
           </View>
         </View>
       </View>
-    </View>
+    </KeyboardSpace>
   );
 }
 

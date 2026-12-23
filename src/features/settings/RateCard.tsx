@@ -5,7 +5,7 @@ import { parseRate } from "../../domain/money";
 import { effectiveRate } from "../../domain/rates";
 import type { RateEntry } from "../../domain/types";
 import { plainRate } from "../../platform/export";
-import { Button } from "../../ui/components";
+import { Button, useReveal } from "../../ui/components";
 import { theme } from "../../ui/theme";
 import { useRateServices } from "../data";
 import { useAction } from "../shared/useAction";
@@ -57,6 +57,7 @@ export function RateCard({
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
   const { run, busy, error } = useAction();
+  const { block, field } = useReveal();
 
   const mine = entries.filter((e) => e.currency === currency);
   const live = newest(mine.filter((e) => e.source === "live"));
@@ -105,7 +106,7 @@ export function RateCard({
       ) : effective !== null ? (
         <Text style={screen.muted}>{`Using ${formatRate(effective)}`}</Text>
       ) : null}
-      <View style={screen.row}>
+      <View ref={block} style={screen.row}>
         <TextInput
           accessibilityLabel={`${currency} manual rate`}
           placeholder="Manual rate (IQD)"
@@ -117,6 +118,7 @@ export function RateCard({
             setInvalid(false);
           }}
           style={styles.input}
+          {...field}
         />
         <Button
           variant="dark"
