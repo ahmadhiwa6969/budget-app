@@ -226,7 +226,9 @@ Reading a message
     another account, Not a payment.
 21. **Entered without asking** only if all hold: one matching rule; action Spent or Moved; the amount
     is certain; no stop word; the name (if any) is already known; the app has an open account in that
-    currency; nothing similar exists (Rulings 26–30).
+    currency; nothing similar exists (Rulings 26–30). A move is entered only for its exact wording: a move
+    rule with a name in its shape always asks, because money sent to a person must not be entered as a move
+    to the owner's own account.
 22. **Money in and refunds always ask**, prefilled. *Reason*: an uncategorised or Ready to Assign
     inflow raises Ready to Assign in this app even before approval, so a wrong one would let the owner
     assign money that does not exist.
@@ -244,8 +246,9 @@ Reading a message
       with و, ف, ب, ل or ال attached (`وفشل`).
     - Kurdish, with any ending: ڕەتکر، ڕەتدەکر، هەڵوەش، هەڵدەوەش، سەرکەوتوو نەبوو، سەرکەوتوو نییە، سەرنەکەوت،
       ناسەرکەوت، شکستی هێنا، ئەنجام نەدرا; also written as two words (`ڕەت کرایەوە`), as one, or with ر and ل for ڕ and ڵ.
-24. **Not a payment** teaches Budget to ignore that wording. **Remove** drops one message and teaches
-    nothing.
+24. **Not a payment** teaches Budget to ignore that exact wording, names included. A rule of this kind with
+    a name in its shape does not count and the message asks, because it would hide that wording for every
+    name. *Cost*: some messages are dismissed more than once. **Remove** drops one message and teaches nothing.
 25. **Captured rows are unapproved** and, like auto-entered schedules, already count in balances.
     **Save** in the check form enters the row approved, because the owner has just reviewed every
     field. Nothing is ever approved without a tap.
@@ -264,9 +267,13 @@ Duplicates (the owner decides; nothing is dropped or doubled silently)
 29. **Moves between own accounts**: when both apps report one move and both wordings are taught as
     moves between those two accounts, the second is marked done against the first, one to one. If the
     first was entered as a plain payment, the second is held, offering **It was a move**, which
-    replaces the row with a transfer in one write.
+    replaces the row with a transfer in one write. A move writes a row in both accounts, so before one is
+    entered, Rulings 27 and 28 are checked in the other account too, with the opposite sign. A plain payment
+    found there holds the message in the same way, whoever entered it: typed by hand, or from the other app
+    however late the second message comes.
 30. **Entered later by other means** (typed afterwards, auto-entered, Money Lover import): Possible
-    duplicates compares captured rows of the last 90 days with the ledger by the rules of 27 and 28,
+    duplicates compares captured rows of the last 90 days, both legs of a captured move included (one pair
+    for each message at most), with the ledger by the rules of 27 and 28,
     offering **Remove the captured one** or **Keep both**. The import itself is unchanged.
 
 Accounts, payees, categories

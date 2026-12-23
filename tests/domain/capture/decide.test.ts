@@ -7,6 +7,7 @@ import { acct, base, cat, tx } from '../../support/reportFixtures';
 
 const TEXT = 'Payment\nYou paid IQD 25,000 at Hiwa Market. Ref ••••••••';
 const NAMED = 'payment ⏎ you paid {IQD} at {name} ref #';
+const EXACT = NAMED.replace('{name}', 'hiwa market');
 const MINUTE = 60_000;
 /** 2026-12-22 14:05 in the time zone of the phone. */
 const POSTED = new Date(2026, 11, 22, 14, 5).getTime();
@@ -170,7 +171,7 @@ test('a stop word asks even when the wording is taught', () => {
   const shape = `payment declined ⏎ ${NAMED}`;
   expect(matchShape(shape, captureTokens(text))).not.toBeNull();
   for (const action of ['spent', 'money_in', 'refund'] as const) expect(result({ rules: [mkRule({ shape, action })] }, { text })).toBe('stop_word');
-  expect(result({ rules: [mkRule({ shape, action: 'ignore' })] }, { text })).toBe('done');
+  expect(result({ rules: [mkRule({ shape: shape.replace('{name}', 'hiwa market'), action: 'ignore' })] }, { text })).toBe('done');
   // Also when the stop word stands in the place of the name, and the name is known.
   expect(result({ names: [{ key: 'hiwa declined', payeeId: 'pH' }] }, { text: TEXT.replace('Hiwa Market', 'Hiwa Declined') })).toBe('stop_word');
 });
@@ -241,8 +242,17 @@ describe('uncertain amounts', () => {
 
 test('Not a payment is done, whatever else is in the ledger', () => {
   const other = mkItem({ id: 'i0', status: 'entered', transactionId: 'x1', signedAmount: -25_000, currency: 'IQD' });
-  const ctx = { rules: [mkRule({ action: 'ignore', amountIndex: 9 })], transactions: [row()], items: [other], schedules: [sched()], apps: [], payees: [] };
+  const ctx = { rules: [mkRule({ shape: EXACT, action: 'ignore', amountIndex: 9 })], transactions: [row()], items: [other], schedules: [sched()], apps: [], payees: [] };
   expect(decide(mkItem(), mkCtx(ctx))).toEqual({ kind: 'done', transactionId: null });
+});
+
+test('Not a payment counts only for the exact wording: with a name in it, it would hide that wording for everybody', () => {
+  const ignore = mkRule({ id: 'I', action: 'ignore' });
+  for (const text of [TEXT, TEXT.replace('Hiwa Market', 'Some Other Shop')]) expect(result({ rules: [ignore] }, { text })).toBe('new_message');
+  // It still disagrees with a rule that says something else.
+  expect(result({ rules: [ignore, mkRule()] })).toBe('new_message');
+  expect(result({ rules: [ignore, mkRule({ shape: EXACT })] })).toBe('new_message');
+  expect(result({ rules: [ignore, mkRule({ shape: EXACT, action: 'ignore' })] })).toBe('done');
 });
 
 describe('similar', () => {
@@ -363,6 +373,126 @@ describe('moves between own accounts', () => {
     expect(result({ rules, transactions, items }, at(20))).toBe('other_side');
     expect(result({ rules: moneyIn, transactions: [row({ id: 'm1', deleted: true })], items }, at(20))).toBe('money_in');
     expect(result({ rules: moneyIn, transactions: [row({ id: 'm1', amount: -24_000 })], items }, at(20))).toBe('money_in');
+  });
+
+  describe('checks both accounts before it is entered', () => {
+    const inFib = (o: Partial<Transaction> = {}) => row({ id: 'p1', ...o });
+    const inFast = (o: Partial<Transaction> = {}) => row({ id: 'p1', accountId: 'fastIqd', amount: 25_000, amountIqd: 25_000, ...o });
+    const fibItem = first({ id: 'p1', transactionId: 'p1' });
+    const fastItem = mkItem({ ...at(0, 'p1'), status: 'saved', signedAmount: 25_000, currency: 'IQD', transactionId: 'p1' });
+    const outAt = (minutes: number) => ({ ...sent, postedAt: POSTED + minutes * MINUTE });
+
+    test.each([61, 120])('a plain first row, and the move from the second app %s minutes later', (m) => {
+      expect(result({ rules, transactions: [inFib()], items: [fibItem] }, at(m))).toBe('other_side');
+      expect(result({ rules, transactions: [inFast()], items: [fastItem] }, outAt(m))).toBe('other_side');
+    });
+
+    test('a row typed by hand in either account', () => {
+      expect(result({ rules, transactions: [inFib()] }, at(0))).toBe('other_side');
+      expect(result({ rules, transactions: [inFast()] }, outAt(0))).toBe('other_side');
+      expect(result({ rules, transactions: [inFast()] }, at(0))).toBe('already_entered');
+      expect(result({ rules, transactions: [inFib()] }, outAt(0))).toBe('already_entered');
+      for (const o of [{ date: '2026-12-20' }, { deleted: true }, { amount: 25_000 }, { amount: -24_000 }, { accountId: 'usd' }])
+        expect(result({ rules, transactions: [inFib(o)] }, at(0))).toBe('enter');
+    });
+
+    test('a typed row that was matched to a message of the first app', () => {
+      const matched = first({ id: 'd', status: 'done', transactionId: 'p1' });
+      expect(result({ rules, transactions: [inFib()], items: [matched] }, at(5))).toBe('other_side');
+      // Matched to this app's own message, it is another payment.
+      const own = mkItem({ ...at(-30, 'd'), status: 'done', transactionId: 'p1', signedAmount: 25_000, currency: 'IQD' });
+      expect(result({ rules, transactions: [inFib()], items: [own] }, at(5))).toBe('enter');
+    });
+
+    test('a row that cannot be turned into this move is only named as entered', () => {
+      const accounts = [...mkCtx().accounts, acct('cash', 'cash', 'IQD')];
+      expect(result({ accounts, rules, transactions: move('t', 'fibIqd', 'cash') }, at(0))).toBe('already_entered');
+      expect(result({ rules, transactions: [inFib({ kind: 'split' })] }, at(0))).toBe('already_entered');
+    });
+
+    test('a plain schedule in the other account', () => {
+      expect(result({ rules, schedules: [sched()] }, at(0))).toBe('scheduled');
+      expect(result({ rules, schedules: [sched({ accountId: 'fastIqd', amount: 25_000 })] }, outAt(0))).toBe('scheduled');
+      expect(result({ rules, schedules: [sched({ nextDate: '2026-12-26' })] }, at(0))).toBe('enter');
+    });
+
+    test('findSimilar names what it found in the other account, after what is in the own one', () => {
+      const q = { itemId: 'in', pkg: 'fast', postedAt: POSTED, accountId: 'fastIqd', currency: 'IQD' as const, signedAmount: 25_000 };
+      const ctx = mkCtx({ transactions: [inFib({ id: 'theirs' }), inFast({ id: 'ours' })], schedules: [sched()] });
+      const moveQuery = { ...q, otherAccountId: 'fibIqd' };
+      expect(findSimilar(moveQuery, ctx)).toEqual({ kind: 'transaction', transactionId: 'ours' });
+      ctx.transactions.pop();
+      expect(findSimilar(moveQuery, ctx)).toEqual({ kind: 'other_side', transactionId: 'theirs' });
+      expect(findSimilar(q, ctx)).toBeNull();
+      expect(findSimilar({ ...q, otherAccountId: null }, ctx)).toBeNull();
+      ctx.transactions.pop();
+      expect(findSimilar(moveQuery, ctx)).toEqual({ kind: 'schedule', scheduleId: 's1' });
+    });
+  });
+
+  test('a leg is taken when a message of this app is linked to either leg', () => {
+    // The first message of FIB was linked to the transfer of FastPay by its own row, not by the leg in FIB.
+    const [from, to] = move('m1');
+    const transactions = [{ ...from, id: 'm1-from', transferPeerId: 'm1' }, { ...to, id: 'm1', transferPeerId: 'm1-from' }];
+    const fast = mkItem({ ...at(0, 'm1'), status: 'saved', transactionId: 'm1', signedAmount: 25_000, currency: 'IQD' });
+    const relinked = first({ id: 'a1', status: 'done', transactionId: 'm1' });
+    const second = { ...sent, id: 'a2', postedAt: POSTED + 30 * MINUTE };
+    expect(result({ rules, transactions, items: [fast] }, second)).toBe('done');
+    expect(result({ rules, transactions, items: [fast, relinked] }, second)).toBe('enter');
+  });
+
+  describe('separate payments of the same amount all reach the user', () => {
+    type Message = [pkg: 'fib' | 'fast', minutes: number, text?: string];
+    /** Decides the messages in order and stores each result, as the app will. */
+    const run = (messages: Message[], o: Partial<CaptureContext> = {}) => {
+      const ctx = mkCtx({ rules: [...rules, mkRule()], ...o });
+      const outcomes = messages.map(([pkg, minutes, text], n) => {
+        const item = mkItem({ id: `n${n}`, pkg, postedAt: POSTED + minutes * MINUTE, text: text ?? (pkg === 'fib' ? sent.text : received.text) });
+        const d = decide(item, ctx);
+        if (d.kind === 'enter') {
+          const { accountId, signedAmount: amount, otherAccountId, date } = d.entry;
+          const own = { accountId, amount, date, categorySource: 'captured' as const, approved: false };
+          const legs = otherAccountId === null ? [row({ ...own, id: item.id })] : [
+            row({ ...own, id: item.id, kind: 'transfer', transferPeerId: `${item.id}-to`, transferAccountId: otherAccountId }),
+            row({ ...own, id: `${item.id}-to`, accountId: otherAccountId, amount: -amount, kind: 'transfer', transferPeerId: item.id, transferAccountId: accountId }),
+          ];
+          ctx.transactions = [...ctx.transactions, ...legs];
+          ctx.items = [...ctx.items, { ...item, status: 'entered', signedAmount: amount, currency: 'IQD', transactionId: item.id }];
+        } else if (d.kind === 'done') {
+          const amount = ctx.transactions.find((t) => t.id === d.transactionId)!.amount;
+          ctx.items = [...ctx.items, { ...item, status: 'done', signedAmount: amount, currency: 'IQD', transactionId: d.transactionId }];
+        } else ctx.items = [...ctx.items, { ...item, status: 'check', reason: d.reason, signedAmount: d.signedAmount, currency: d.currency }];
+        return outcome(d);
+      });
+      // A row stands for one message of each app at most, so no message disappears behind another one.
+      for (const pkg of ['fib', 'fast']) {
+        const ids = ctx.items.filter((i) => i.pkg === pkg && i.transactionId !== null).map((i) => i.transactionId);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+      return outcomes;
+    };
+
+    test('two moves that both apps report', () => {
+      expect(run([['fib', 0], ['fast', 1], ['fib', 30], ['fast', 31]])).toEqual(['enter', 'done', 'enter', 'done']);
+      expect(run([['fast', 0], ['fib', 1], ['fast', 30], ['fib', 31]])).toEqual(['enter', 'done', 'enter', 'done']);
+      expect(run([['fib', 0], ['fib', 20], ['fast', 25], ['fast', 45]])).toEqual(['enter', 'enter', 'done', 'done']);
+      // The second one crosses: its first message comes from the other app.
+      expect(run([['fib', 0], ['fast', 1], ['fast', 30], ['fib', 31]])).toEqual(['enter', 'done', 'enter', 'done']);
+    });
+
+    test('two moves that one app reports, or the other app reports once', () => {
+      expect(run([['fib', 0], ['fib', 11]])).toEqual(['enter', 'enter']);
+      expect(run([['fast', 0], ['fast', 11]])).toEqual(['enter', 'enter']);
+      expect(run([['fib', 0], ['fast', 1], ['fast', 90]])).toEqual(['enter', 'done', 'enter']);
+      expect(run([['fib', 0], ['fib', 5]])).toEqual(['enter', 'same_again']);
+    });
+
+    test('a late second message asks, and a payment beside a move is not taken for it', () => {
+      expect(run([['fib', 0], ['fast', 61]])).toEqual(['enter', 'already_entered']);
+      expect(run([['fib', 0, TEXT], ['fib', 20], ['fast', 21]])).toEqual(['enter', 'enter', 'done']);
+      expect(run([['fib', 0, TEXT], ['fast', 20], ['fib', 21]])).toEqual(['enter', 'other_side', 'enter']);
+      expect(run([['fib', 0, TEXT], ['fib', 20, TEXT]])).toEqual(['enter', 'enter']);
+    });
   });
 
   test('the other account cannot be used', () => {
@@ -497,6 +627,17 @@ describe('possibleDuplicates', () => {
     const legs = move('c1');
     expect(pairs([item()], legs)).toEqual([]);
     expect(pairs([item()], [...legs, ...move('hand')])).toEqual([['c1', 'c1', 'hand']]);
+  });
+
+  test('either leg of a captured move can be the duplicate, with one pair for each message', () => {
+    const received = (id: string, o: Partial<Transaction> = {}) => row({ id, accountId: 'fastIqd', amount: 25_000, ...o });
+    expect(pairs([item()], [...move('c1'), received('typed')])).toEqual([['c1', 'c1-to', 'typed']]);
+    expect(pairs([item()], [...move('c1'), row(), received('typed')])).toEqual([['c1', 'c1', 'x1']]);
+    expect(pairs([item()], [...move('c1'), row({ date: '2026-12-21' }), received('typed')])).toEqual([['c1', 'c1-to', 'typed']]);
+    expect(pairs([item()], [...move('c1'), received('typed', { date: '2026-12-24' })])).toEqual([]);
+    expect(pairs([item('c1', { keepBoth: true })], [...move('c1'), received('typed')])).toEqual([]);
+    // One typed transfer is one payment, though it has two legs.
+    expect(pairs([item('c1'), item('c2')], [...move('c1'), ...move('c2'), ...move('hand')])).toEqual([['c1', 'c1', 'hand']]);
   });
 });
 

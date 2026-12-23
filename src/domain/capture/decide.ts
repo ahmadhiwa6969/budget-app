@@ -92,7 +92,16 @@ export function guessCategory(payeeId: string | null, date: string, ctx: Capture
 
 // ---------- The same payment, seen another way ----------
 
-type Query = { itemId: string; pkg: string; postedAt: number; accountId: string; currency: CaptureCurrency; signedAmount: number };
+type Query = {
+  itemId: string;
+  pkg: string;
+  postedAt: number;
+  accountId: string;
+  currency: CaptureCurrency;
+  signedAmount: number;
+  /** For a move. It writes a row in this account too, so that account is checked as well. */
+  otherAccountId?: string | null;
+};
 
 /** Whether an item stands for this row: it wrote the row or the other leg of its transfer, or was matched to it. */
 const isLinked = (i: CaptureItem, t: Transaction) =>
@@ -109,37 +118,48 @@ function nearest<T>(found: { postedAt: number; value: T }[], postedAt: number): 
   return found.reduce<{ postedAt: number; value: T } | null>((best, f) => (best && distance(best) <= distance(f) ? best : f), null)?.value ?? null;
 }
 
-/** The rows that messages of other apps entered at most 60 minutes away. */
-function rowsOfOtherApps(q: Query, ctx: CaptureContext): { postedAt: number; row: Transaction }[] {
-  return ctx.items.flatMap((i) => {
-    if (i.id === q.itemId || i.pkg === q.pkg || !isEntered(i) || Math.abs(i.postedAt - q.postedAt) > MOVE_WINDOW_MS) return [];
-    const row = liveRow(i.transactionId, ctx);
-    return row ? [{ postedAt: i.postedAt, row }] : [];
+type EnteredRow = { postedAt: number; row: Transaction; peer: Transaction | undefined };
+
+/** The rows that messages of other apps entered at most 60 minutes away, with the other leg of a transfer. */
+function rowsOfOtherApps(q: Query, ctx: CaptureContext): EnteredRow[] {
+  const items = ctx.items.filter(
+    (i) => i.id !== q.itemId && i.pkg !== q.pkg && isEntered(i) && Math.abs(i.postedAt - q.postedAt) <= MOVE_WINDOW_MS,
+  );
+  if (items.length === 0) return [];
+  // One pass over the ledger, however many messages lie close together.
+  const ids = new Set(items.map((i) => i.transactionId));
+  const byId = new Map<string | null, Transaction>();
+  for (const t of ctx.transactions) if (!t.deleted && (ids.has(t.id) || ids.has(t.transferPeerId))) byId.set(t.id, t);
+  return items.flatMap(({ postedAt, transactionId }) => {
+    const row = byId.get(transactionId);
+    return row ? [{ postedAt, row, peer: byId.get(row.transferPeerId) }] : [];
   });
 }
 
-/** The leg in this account of a move that the other app's message entered, unless another message was matched to it. */
-function enteredLeg(q: Query, otherAccountId: string, ctx: CaptureContext): string | null {
-  const legs = rowsOfOtherApps(q, ctx).flatMap(({ postedAt, row }) => {
-    if (row.kind !== 'transfer' || row.accountId !== otherAccountId) return [];
-    const leg = liveRow(row.transferPeerId, ctx);
-    const matches = leg?.accountId === q.accountId && leg.amount === q.signedAmount;
-    const isTaken = ctx.items.some((i) => i.id !== q.itemId && i.transactionId === row.transferPeerId);
-    return leg && matches && !isTaken ? [{ postedAt, value: leg.id }] : [];
+/**
+ * The leg in this account of a move that the other app's message entered. Not when another message was matched to it,
+ * or when a message of this app stands for either leg: then this message is another move.
+ */
+function enteredLeg(q: Query, rows: EnteredRow[], ctx: CaptureContext): string | null {
+  const legs = rows.flatMap(({ postedAt, row, peer }) => {
+    if (row.kind !== 'transfer' || row.accountId !== q.otherAccountId) return [];
+    if (peer?.accountId !== q.accountId || peer.amount !== q.signedAmount) return [];
+    const isTaken = ctx.items.some((i) => i.id !== q.itemId && (i.transactionId === peer.id || (i.pkg === q.pkg && isLinked(i, peer))));
+    return isTaken ? [] : [{ postedAt, value: peer.id }];
   });
   return nearest(legs, q.postedAt);
 }
 
 /** A plain payment from another app's message that may be the other half of a move. */
-function otherSide(q: Query, ctx: CaptureContext): Similar | null {
-  const rows = rowsOfOtherApps(q, ctx).filter(
+function otherSide(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar | null {
+  const plain = rows.filter(
     ({ row }) =>
       row.kind === 'normal' &&
       row.accountId !== q.accountId &&
       row.amount === -q.signedAmount &&
       ctx.accounts.find((a) => a.id === row.accountId)?.currency === q.currency,
   );
-  const transactionId = nearest(rows.map(({ postedAt, row }) => ({ postedAt, value: row.id })), q.postedAt);
+  const transactionId = nearest(plain.map(({ postedAt, row }) => ({ postedAt, value: row.id })), q.postedAt);
   return transactionId === null ? null : { kind: 'other_side', transactionId };
 }
 
@@ -161,19 +181,20 @@ function sameAgain(q: Query, ctx: CaptureContext): Similar | null {
  * A row of the same account and amount about the same day. Rows of the same app's other messages do not count: two
  * equal payments hours apart are two payments. Rows of another app do, because both apps can report one move.
  */
-function sameRow(q: Query, ctx: CaptureContext): Similar | null {
+function sameRow(q: Query, ctx: CaptureContext): Transaction | null {
   const { date } = postedDate(q.postedAt);
-  const row = ctx.transactions.find(
-    (t) =>
-      !t.deleted &&
-      t.accountId === q.accountId &&
-      t.amount === q.signedAmount &&
-      isWithinDays(t.date, date, windowFor(t)) &&
-      t.id !== q.itemId &&
-      t.transferPeerId !== q.itemId &&
-      !ctx.items.some((i) => i.id !== q.itemId && i.pkg === q.pkg && isLinked(i, t)),
+  return (
+    ctx.transactions.find(
+      (t) =>
+        !t.deleted &&
+        t.accountId === q.accountId &&
+        t.amount === q.signedAmount &&
+        isWithinDays(t.date, date, windowFor(t)) &&
+        t.id !== q.itemId &&
+        t.transferPeerId !== q.itemId &&
+        !ctx.items.some((i) => i.id !== q.itemId && i.pkg === q.pkg && isLinked(i, t)),
+    ) ?? null
   );
-  return row ? { kind: 'transaction', transactionId: row.id } : null;
 }
 
 function sameSchedule(q: Query, ctx: CaptureContext): Similar | null {
@@ -190,16 +211,37 @@ function sameSchedule(q: Query, ctx: CaptureContext): Similar | null {
   return schedule ? { kind: 'schedule', scheduleId: schedule.id } : null;
 }
 
+/** A move as the other account sees it. */
+const fromOtherAccount = (q: Query): Query | null =>
+  q.otherAccountId ? { ...q, accountId: q.otherAccountId, otherAccountId: q.accountId, signedAmount: -q.signedAmount } : null;
+
+/** Everything that may already stand for this payment, by kind, the most telling first. */
+function similarTo(q: Query, rows: EnteredRow[], ctx: CaptureContext): Similar[] {
+  const mirrored = fromOtherAccount(q);
+  const own = sameRow(q, ctx);
+  const theirs = mirrored && sameRow(mirrored, ctx);
+  const found: (Similar | null)[] = [
+    otherSide(q, rows, ctx),
+    sameAgain(q, ctx),
+    own && { kind: 'transaction', transactionId: own.id },
+    // A plain row there is half of this move. A transfer or a split cannot be turned into it.
+    theirs && { kind: theirs.kind === 'normal' ? 'other_side' : 'transaction', transactionId: theirs.id },
+    sameSchedule(q, ctx) ?? (mirrored && sameSchedule(mirrored, ctx)),
+  ];
+  return found.filter((f) => f !== null);
+}
+
 /** What may already stand for this payment, so that it is not entered twice. */
 export function findSimilar(q: Query, ctx: CaptureContext): Similar | null {
-  return otherSide(q, ctx) ?? sameAgain(q, ctx) ?? sameRow(q, ctx) ?? sameSchedule(q, ctx);
+  return similarTo(q, rowsOfOtherApps(q, ctx), ctx).at(0) ?? null;
 }
 
 export type PossibleDuplicate = { itemId: string; captured: Transaction; other: Transaction };
 
 /**
  * Captured rows of the last 90 days beside a row that came another way (typed, scheduled, imported) with the same
- * account and amount about the same day. Every row is in one pair at most, the nearest dates first.
+ * account and amount about the same day. Either leg of a captured move counts. A message, and a payment that came another
+ * way, is in one pair at most, the nearest dates first.
  */
 export function possibleDuplicates(items: CaptureItem[], transactions: Transaction[], now: number): PossibleDuplicate[] {
   const live = transactions.filter((t) => !t.deleted);
@@ -219,16 +261,21 @@ export function possibleDuplicates(items: CaptureItem[], transactions: Transacti
     const captured = i.transactionId === null ? undefined : byId.get(i.transactionId);
     // A row with a schedule was not written from the message: the owner said that it is that bill.
     if (!captured || !isEntered(i) || i.keepBoth || captured.scheduleId !== null || i.postedAt < now - DUPLICATES_SHOWN_MS) return [];
-    return (others.get(keyOf(captured)) ?? [])
-      .filter((other) => isWithinDays(other.date, captured.date, windowFor(other)))
-      .map((other) => ({ itemId: i.id, captured, other }));
+    const peer = captured.transferPeerId === null ? undefined : byId.get(captured.transferPeerId);
+    return (peer ? [captured, peer] : [captured]).flatMap((leg) =>
+      (others.get(keyOf(leg)) ?? [])
+        .filter((other) => isWithinDays(other.date, leg.date, windowFor(other)))
+        .map((other) => ({ itemId: i.id, captured: leg, other })),
+    );
   });
+  /** The same for both legs of a transfer. */
+  const paymentOf = (t: Transaction) => (t.transferPeerId !== null && t.transferPeerId < t.id ? t.transferPeerId : t.id);
   const used = new Set<string>();
   return candidates
     .sort((a, b) => daysApart(a) - daysApart(b))
     .filter(({ captured, other }) => {
-      if (used.has(captured.id) || used.has(other.id)) return false;
-      used.add(captured.id).add(other.id);
+      if (used.has(paymentOf(captured)) || used.has(paymentOf(other))) return false;
+      used.add(paymentOf(captured)).add(paymentOf(other));
       return true;
     });
 }
@@ -263,6 +310,8 @@ function taughtMeaning(item: CaptureItem, text: string, ctx: CaptureContext): Me
         r.reading === rule.reading &&
         (!isMove(r.action) || r.otherAccountId === rule.otherAccountId)));
   if (!matches.every((m) => agrees(m.rule))) return null;
+  // With a name in it, "Not a payment" would hide this wording for every name.
+  if (rule.action === 'ignore' && name !== null) return null;
   if (rule.action !== 'ignore' && best.some((m) => m.payeeId !== payeeId)) return null;
   return { rule, action: rule.action, amountIndex: rule.amountIndex, name, payeeId };
 }
@@ -333,17 +382,20 @@ export function decide(item: CaptureItem, ctx: CaptureContext): Decision {
   if (signedAmount === null || currency === null) return check('amount');
   if (!account || (isMove(action) && (!otherAccount || otherAccount.id === account.id))) return check('no_account');
 
-  const q: Query = { itemId: item.id, pkg: item.pkg, postedAt: item.postedAt, accountId: account.id, currency, signedAmount };
-  if (sameAgain(q, ctx)) return check('same_again');
+  const q: Query = { itemId: item.id, pkg: item.pkg, postedAt: item.postedAt, accountId: account.id, currency, signedAmount, otherAccountId: otherAccount?.id };
+  const rows = rowsOfOtherApps(q, ctx);
+  const similar = similarTo(q, rows, ctx);
+  const has = (kind: Similar['kind']) => similar.some((f) => f.kind === kind);
+  if (has('item')) return check('same_again');
 
   const isUnknownName = isNameUnknown(rule, name, payeeId);
-  const leg = otherAccount && !isUnknownName ? enteredLeg(q, otherAccount.id, ctx) : null;
+  const leg = otherAccount && !isUnknownName ? enteredLeg(q, rows, ctx) : null;
   if (leg !== null) return { kind: 'done', transactionId: leg };
 
   const reason = firstReason([
-    ['other_side', otherSide(q, ctx) !== null],
-    ['already_entered', sameRow(q, ctx) !== null],
-    ['scheduled', sameSchedule(q, ctx) !== null],
+    ['other_side', has('other_side')],
+    ['already_entered', has('transaction')],
+    ['scheduled', has('schedule')],
     ['money_in', action === 'money_in' || action === 'refund'],
     ['new_name', isUnknownName],
   ]);
