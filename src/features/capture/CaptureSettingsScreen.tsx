@@ -28,11 +28,16 @@ const UNSUPPORTED: Record<NonNullable<CaptureStatus['unsupported']>, string> = {
 /** What the owner is choosing. Nothing of it is stored or read before the last step's button. */
 type Draft = { step: 'consent' | 'apps' | 'accounts'; before: CaptureApp[]; chosen: CaptureApp[] };
 
+/** The phone still has something of a capture that this budget does not have, or no longer has. */
+const isLeftOnPhone = ({ status, apps }: CaptureSetup): boolean =>
+  status.clearPending || (status.enabled ? apps.length === 0 : status.apps.length > 0);
+
 /** Where capture stands, from what the phone and the budget say now. */
-function stateOf({ status, apps, hasStored }: CaptureSetup): 'unsupported' | 'half_off' | 'off' | 'access' | 'on' {
+function stateOf(setup: CaptureSetup): 'unsupported' | 'half_off' | 'off' | 'access' | 'on' {
+  const { status, hasStored } = setup;
   if (status.unsupported !== null) return 'unsupported';
-  // On without apps, or off with something stored: a turn-off or a sign-out that did not finish.
-  if (status.enabled ? apps.length === 0 : hasStored) return 'half_off';
+  // A turn-off or a sign-out that did not finish.
+  if (isLeftOnPhone(setup) || (!status.enabled && hasStored)) return 'half_off';
   if (!status.enabled) return 'off';
   return status.granted ? 'on' : 'access';
 }
@@ -86,6 +91,13 @@ export function CaptureSettingsScreen() {
         </>
       );
     const { status, apps, rules, hasStored } = setup;
+    const changeApps = (
+      <Button
+        variant="chip"
+        label="Change apps and accounts"
+        onPress={() => setDraft({ step: 'apps', before: apps, chosen: apps })}
+      />
+    );
     switch (stateOf(setup)) {
       case 'unsupported':
         return (
@@ -93,7 +105,7 @@ export function CaptureSettingsScreen() {
             <View style={screen.card}>
               <Text style={screen.text}>{UNSUPPORTED[status.unsupported!]}</Text>
             </View>
-            {status.enabled || hasStored ? turnOff : null}
+            {status.enabled || hasStored || isLeftOnPhone(setup) ? turnOff : null}
           </>
         );
       case 'half_off':
@@ -104,8 +116,8 @@ export function CaptureSettingsScreen() {
                 Payment capture is not turned off completely
               </Text>
               <Text style={screen.text}>
-                {status.enabled
-                  ? 'This phone may still keep messages from the apps that were chosen before.'
+                {isLeftOnPhone(setup)
+                  ? 'This phone may still read and keep messages from the apps that were chosen before.'
                   : 'Nothing is read any more, but some of what Budget kept is still on this phone.'}
               </Text>
             </View>
@@ -117,7 +129,8 @@ export function CaptureSettingsScreen() {
       case 'access':
         return (
           <>
-            <AccessView sdk={status.sdk} />
+            <AccessView sdk={status.sdk} page={status.accessPage} onOpened={refresh} />
+            {changeApps}
             {turnOff}
           </>
         );
@@ -129,7 +142,7 @@ export function CaptureSettingsScreen() {
               apps={apps}
               rules={rules}
               accounts={accounts}
-              onChange={() => setDraft({ step: 'apps', before: apps, chosen: apps })}
+              changeApps={changeApps}
               onTryAgain={() => save(apps)}
               onForget={async (id) => db && captureStore(db).deleteRule(id)}
             />
@@ -218,12 +231,14 @@ function OffView({ isStillListed, onSetUp }: { isStillListed: boolean; onSetUp: 
   );
 }
 
-function OpenAccess({ variant }: { variant: 'primary' | 'chip' }) {
+function OpenAccess({ variant, onOpened }: { variant: 'primary' | 'chip'; onOpened?: () => Promise<void> }) {
   const { run, error } = useAction();
   const open = async () => {
     // Its own error is not shown: it is technical, and what to do is the same.
-    if (!(await openNotificationAccess().catch(() => false)))
+    if ((await openNotificationAccess().catch(() => null)) === null)
       throw new Error('Budget could not open that page. In Android\'s settings, search for "notification access" and find Budget there.');
+    // When Android refused Budget's own page, the list opened, and the words must fit it.
+    await onOpened?.();
   };
   return (
     <>
@@ -250,16 +265,18 @@ const OpenAppInfo = () => {
 /** From Android 13, access for an app from outside the Play Store must first be allowed on its app-info page. */
 const RESTRICTED_SETTINGS_SDK = 33;
 
-function AccessView({ sdk }: { sdk: number }) {
+function AccessView({ sdk, page, onOpened }: { sdk: number; page: CaptureStatus['accessPage']; onOpened: () => Promise<void> }) {
   return (
     <>
       <View style={screen.card}>
         <Text accessibilityRole="header" style={screen.title}>
           Allow notification access
         </Text>
-        <Text style={screen.text}>Find Budget in the list and turn it on.</Text>
+        <Text style={screen.text}>
+          {page === 'own' ? 'Turn on "Allow notification access" for Budget.' : 'Find Budget in the list and turn it on.'}
+        </Text>
         <Text style={screen.muted}>Nothing is read until you do.</Text>
-        <OpenAccess variant="primary" />
+        <OpenAccess variant="primary" onOpened={onOpened} />
       </View>
       {sdk >= RESTRICTED_SETTINGS_SDK ? (
         <View style={screen.card}>
@@ -291,7 +308,7 @@ function OnView({
   apps,
   rules,
   accounts,
-  onChange,
+  changeApps,
   onTryAgain,
   onForget,
 }: {
@@ -299,11 +316,12 @@ function OnView({
   apps: CaptureApp[];
   rules: CaptureRule[];
   accounts: Account[];
-  onChange: () => void;
+  changeApps: React.ReactNode;
   onTryAgain: () => Promise<void>;
   onForget: (ruleId: string) => Promise<unknown>;
 }) {
   const isAnyRead = !status.smsAppUnknown && apps.some((a) => whyNotRead(a, status) === null);
+  const takenOut = status.apps.map((a) => a.pkg).filter((pkg) => !apps.some((a) => a.pkg === pkg));
   const title = !isAnyRead ? 'Nothing is being read' : status.connected ? 'Capture is on' : 'Waiting for Android';
   return (
     <>
@@ -328,7 +346,8 @@ function OnView({
       {apps.map((app) => (
         <AppCard key={app.pkg} app={app} status={status} accounts={accounts} onTryAgain={onTryAgain} />
       ))}
-      <Button variant="chip" label="Change apps and accounts" onPress={onChange} />
+      {takenOut.length > 0 ? <TakenOutApps pkgs={takenOut} onTryAgain={onTryAgain} /> : null}
+      {changeApps}
       <View style={screen.card}>
         <Text style={screen.text}>
           Not seeing payments? Check that the app shows notifications, and set Budget's battery use to Unrestricted in Android's app settings.
@@ -337,6 +356,20 @@ function OnView({
       </View>
       {rules.length > 0 ? <LearnedMessages rules={rules} apps={apps} onForget={onForget} /> : null}
     </>
+  );
+}
+
+/** A change of apps that the phone did not store: after a restart it has the old list again, without names. */
+function TakenOutApps({ pkgs, onTryAgain }: { pkgs: string[]; onTryAgain: () => Promise<void> }) {
+  const { run, busy, error } = useAction();
+  return (
+    <View style={screen.card}>
+      {pkgs.map((pkg) => (
+        <Text key={pkg} style={screen.error}>{`This phone may still read an app that you took out: ${pkg}`}</Text>
+      ))}
+      <Button variant="chip" label="Try again" disabled={busy} onPress={() => void run(onTryAgain)} />
+      <Failure error={error} />
+    </View>
   );
 }
 

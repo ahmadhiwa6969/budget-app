@@ -37,7 +37,7 @@ class CaptureListenerService : NotificationListenerService() {
     live = this
     connected = true
     try {
-      if (!CaptureStore.read(this).enabled) {
+      if (CaptureStore.read(this).let { !it.enabled || it.clearPending }) {
         unbind()
         return
       }

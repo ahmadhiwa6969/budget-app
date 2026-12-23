@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import app.budget.capture.core.AccessPage
 import app.budget.capture.core.AppStats
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -41,7 +42,7 @@ class NotificationCaptureModule : Module() {
 
     /** The waiting messages, a JSON array of QueuedNotification. */
     AsyncFunction<String>("readQueue") {
-      CaptureStore.queueJson(CaptureStore.update(context) { it.expired(System.currentTimeMillis()) }.queue).toString()
+      CaptureStore.queueJson(CaptureStore.update(context) { it.expired(System.currentTimeMillis()) }.readable).toString()
     }
 
     AsyncFunction("ackQueue") { seqs: List<Long> ->
@@ -54,8 +55,9 @@ class NotificationCaptureModule : Module() {
       launcherApps()
     }
 
-    AsyncFunction<Boolean>("openNotificationAccess") {
-      openAccessSettings()
+    /** The id of the AccessPage that opened, or null. */
+    AsyncFunction<String?>("openNotificationAccess") {
+      openAccessSettings()?.id
     }
 
     AsyncFunction("clearAll") {
@@ -68,26 +70,34 @@ class NotificationCaptureModule : Module() {
   }
 
   private fun status(): String {
-    val state = CaptureStore.read(context)
+    // Through update, so that a change whose write failed is written now.
+    val state = try {
+      CaptureStore.update(context) { it }
+    } catch (e: IllegalStateException) {
+      CaptureStore.read(context)
+    }
     val unsupported = unsupported()
     val granted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 &&
       context.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener) == true
     val connected = CaptureListenerService.connected
-    if (unsupported == null && state.enabled && granted && !connected) requestRebind()
+    if (unsupported == null && state.enabled && !state.clearPending && granted && !connected) requestRebind()
 
     val apps = JSONArray()
     state.packages.sorted().forEach {
       apps.put(CaptureStore.statsJson(state.stats[it] ?: AppStats()).put("pkg", it).put("installed", isInstalled(it)))
     }
-    val sms = SmsLookup.defaultSmsApp(context)
+    // Asked only while capture is on: before that, nobody needs it.
+    val sms = if (state.enabled) SmsLookup.defaultSmsApp(context) else null
     return JSONObject()
       .put("unsupported", unsupported ?: JSONObject.NULL)
       .put("enabled", state.enabled) // also when unsupported: a normal build over a capture build must offer Turn off
       .put("granted", granted)
       .put("connected", connected)
       .put("sdk", Build.VERSION.SDK_INT)
-      .put("smsApp", sms.pkg ?: JSONObject.NULL)
-      .put("smsAppUnknown", sms.isUnknown)
+      .put("smsApp", sms?.pkg ?: JSONObject.NULL)
+      .put("smsAppUnknown", sms?.isUnknown == true)
+      .put("clearPending", state.clearPending)
+      .put("accessPage", accessPage().id)
       .put("apps", apps)
       .toString()
   }
@@ -139,23 +149,41 @@ class NotificationCaptureModule : Module() {
     return out.toString()
   }
 
-  /** Budget's own page where Android has one (11+), else the list of apps. False when neither exists. */
-  private fun openAccessSettings(): Boolean {
-    val own = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener.flattenToString())
-    } else {
-      null
-    }
-    return listOfNotNull(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)).any { intent ->
-      try {
-        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        true
-      } catch (e: ActivityNotFoundException) {
-        false
-      } catch (e: SecurityException) {
-        false // some phone makers protect the page
-      }
-    }
+  private fun ownPage() = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener.flattenToString())
+
+  /** Android refused Budget's own page once, whatever it said before. */
+  @Volatile
+  private var isOwnPageRefused = false
+
+  /** The page that [openAccessSettings] opens, so that the screen can describe it. */
+  private fun accessPage(): AccessPage {
+    val sdk = Build.VERSION.SDK_INT
+    return AccessPage.of(sdk, sdk >= Build.VERSION_CODES.R && !isOwnPageRefused && isOpenable(ownPage()))
   }
+
+  /** Visible through the plugin's `<queries>` entry. Some phone makers protect the page. */
+  private fun isOpenable(intent: Intent): Boolean =
+    context.packageManager.resolveActivity(intent, 0)?.activityInfo?.let {
+      it.exported && (it.permission == null || context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED)
+    } == true
+
+  /** Null when neither page can be opened. */
+  private fun openAccessSettings(): AccessPage? {
+    if (accessPage() == AccessPage.OWN) {
+      if (open(ownPage())) return AccessPage.OWN
+      isOwnPageRefused = true
+    }
+    return if (open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) AccessPage.LIST else null
+  }
+
+  private fun open(intent: Intent): Boolean =
+    try {
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      true
+    } catch (e: ActivityNotFoundException) {
+      false
+    } catch (e: SecurityException) {
+      false
+    }
 }

@@ -5,6 +5,7 @@ import app.budget.capture.core.GateResult.Drop
 import app.budget.capture.core.GateResult.Keep
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -128,5 +129,16 @@ class CaptureStateTest {
   @Test
   fun aTimeAheadOfTheClockIsNotKeptAsTheLastRead() {
     assertEquals(start + 1, on.receive(at = start + 400 * day, now = start + 1).stats["a.b"]?.lastAt)
+  }
+
+  @Test
+  fun whileAClearIsUnfinishedNothingIsReadStoredHandedOverOrTurnedOn() {
+    val pending = on.receive().copy(clearPending = true)
+    assertFalse(pending.wants("a.b", start + 2))
+    assertSame(pending, pending.receive(key = "k2", at = start + 2))
+    assertSame(pending, pending.receive(Drop("code"), at = start + 2))
+    assertEquals(emptyList(), pending.readable)
+    assertFailsWith<IllegalStateException> { pending.enabled(setOf("a.b"), start + 3) }
+    assertEquals(on.receive().queue, on.receive().readable)
   }
 }

@@ -54,6 +54,11 @@ const stats = (pkg: string, o: Partial<CaptureAppStats> = {}): CaptureAppStats =
   pkg, installed: true, lastAt: null, code: 0, noAmount: 0, other: 0, ...o,
 });
 const setStatus = (o: Partial<CaptureStatus>) => (mockPhone.status = { ...mockPhone.status, ...o });
+/** As on Android: the memory changes, the file does not, and the marker says that the clear did not finish. */
+const failClear = () => {
+  setStatus({ enabled: false, connected: false, clearPending: true, apps: [] });
+  throw new Error('storage');
+};
 const FIB: LauncherApp = { pkg: 'com.firstiraqibank.personal', label: 'FIB' };
 const FAST: LauncherApp = { pkg: 'com.example.fast', label: 'My FastPay' };
 const NOTES: LauncherApp = { pkg: 'com.example.notes', label: 'Notes' };
@@ -67,13 +72,14 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockPhone.launcher = [NOTES, FAST, FIB];
   mockPhone.status = {
-    unsupported: null, enabled: false, granted: false, connected: false, sdk: 35, smsApp: 'com.example.sms', smsAppUnknown: false, apps: [],
+    unsupported: null, enabled: false, granted: false, connected: false, sdk: 35, smsApp: null, smsAppUnknown: false,
+    clearPending: false, accessPage: 'own', apps: [],
   };
   mockPhone.enable.mockImplementation((pkgs: string[]) => {
     setStatus({ enabled: true, apps: pkgs.map((p) => mockPhone.status.apps.find((a) => a.pkg === p) ?? stats(p)) });
   });
-  mockPhone.clear.mockImplementation(() => void setStatus({ enabled: false, connected: false, apps: [] }));
-  mockPhone.openAccess.mockReturnValue(true);
+  mockPhone.clear.mockImplementation(() => void setStatus({ enabled: false, connected: false, clearPending: false, apps: [] }));
+  mockPhone.openAccess.mockReturnValue('own');
   openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
   const listeners = new Set<(s: string) => void>();
   jest.spyOn(AppState, 'addEventListener').mockImplementation((type: string, cb: any) => {
@@ -290,9 +296,7 @@ describe('setting it up', () => {
   });
 
   test('old messages that cannot be deleted stop it, and the choices stay for another try', async () => {
-    mockPhone.clear.mockImplementationOnce(() => {
-      throw new Error('storage');
-    });
+    mockPhone.clear.mockImplementationOnce(failClear);
     await mount();
     await toAccounts();
     await press('FIB, IQD account: Card');
@@ -358,7 +362,6 @@ describe('access', () => {
   test('restricted-setting steps on SDK 33+, not on 32; buttons call openNotificationAccess and Linking.openSettings', async () => {
     const { unmount } = await mountOn(undefined, { granted: false, connected: false, sdk: 33 });
     expect(await screen.findByText('Allow notification access')).toBeTruthy();
-    expect(screen.getByText('Find Budget in the list and turn it on.')).toBeTruthy();
     for (const line of RESTRICTED) expect(screen.getByText(line)).toBeTruthy();
     expect(screen.queryByText('Capture is on')).toBeNull();
     await press('Open Android settings');
@@ -373,8 +376,34 @@ describe('access', () => {
     expect(screen.queryByRole('button', { name: 'Open app info' })).toBeNull();
   });
 
+  test('the words fit the page that the button opens', async () => {
+    const OWN = 'Turn on "Allow notification access" for Budget.';
+    const LIST = 'Find Budget in the list and turn it on.';
+    await mountOn(undefined, { granted: false, connected: false, accessPage: 'own' });
+    expect(await screen.findByText(OWN)).toBeTruthy();
+    expect(screen.queryByText(LIST)).toBeNull();
+    // Budget's own page was refused, so the list opened.
+    mockPhone.openAccess.mockImplementation(() => {
+      setStatus({ accessPage: 'list' });
+      return 'list';
+    });
+    await press('Open Android settings');
+    expect(await screen.findByText(LIST)).toBeTruthy();
+    expect(screen.queryByText(OWN)).toBeNull();
+  });
+
+  test('a wrong app or account can be changed before access is given', async () => {
+    const { store } = await mountOn(undefined, { granted: false, connected: false });
+    await press('Change apps and accounts');
+    await press('Continue');
+    await press('FIB, IQD account: Wallet');
+    await press('Save');
+    expect(await screen.findByText('Allow notification access')).toBeTruthy();
+    expect(await store.apps()).toEqual([chosen(FIB, 'Wallet')]);
+  });
+
   test('a phone without that settings page says where to look', async () => {
-    mockPhone.openAccess.mockReturnValue(false);
+    mockPhone.openAccess.mockReturnValue(null);
     await mountOn(undefined, { granted: false, connected: false });
     await press('Open Android settings');
     expect(
@@ -515,6 +544,15 @@ describe('on', () => {
     await waitFor(() => expect(screen.queryByText('Budget is not reading this app yet.')).toBeNull());
   });
 
+  test('an app that was taken out but is still on the list of the phone is shown, and a retry removes it', async () => {
+    await mountOn([chosen(FIB, 'Card')], { apps: [stats(FIB.pkg), stats(FAST.pkg)] });
+    const text = `This phone may still read an app that you took out: ${FAST.pkg}`;
+    expect(await screen.findByText(text)).toBeTruthy();
+    await press('Try again');
+    await waitFor(() => expect(mockPhone.enable).toHaveBeenCalledWith([FIB.pkg]));
+    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+  });
+
   test('a closed or deleted account is shown and can be replaced', async () => {
     const { store } = await mountOn([chosen(FIB, 'Old', 'gone')]);
     expect(await screen.findByText('Old is closed. Choose another account.')).toBeTruthy();
@@ -566,9 +604,7 @@ describe('turning it off', () => {
 
   test('C16: when the phone could not be cleared, it says so, does not look off, and can be tried again', async () => {
     await mountOn();
-    mockPhone.clear.mockImplementationOnce(() => {
-      throw new Error('storage');
-    });
+    mockPhone.clear.mockImplementationOnce(failClear);
     await press('Turn off');
     await press('Turn off and delete');
     expect(await screen.findByText('Payment capture could not be turned off completely. Try again.')).toBeTruthy();
@@ -579,6 +615,33 @@ describe('turning it off', () => {
     await press('Turn off');
     await press('Turn off and delete');
     expect(await screen.findByRole('button', { name: 'Set up' })).toBeTruthy();
+  });
+
+  test.each([
+    ['the phone started again with the old file', { enabled: true, apps: [stats(FIB.pkg)], clearPending: true }],
+    ['the phone started again, already off', { enabled: false, clearPending: true }],
+    ['off, but its apps were not erased', { enabled: false, apps: [stats(FIB.pkg)] }],
+  ] as [string, Partial<CaptureStatus>][])('C16: opened later, %s: still not turned off', async (_name, status) => {
+    setStatus({ granted: true, ...status });
+    await mount();
+    expect(await screen.findByText('Payment capture is not turned off completely')).toBeTruthy();
+    expect(screen.getByText('This phone may still read and keep messages from the apps that were chosen before.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Set up' })).toBeNull();
+    await press('Turn off');
+    await press('Turn off and delete');
+    expect(await screen.findByRole('button', { name: 'Set up' })).toBeTruthy();
+  });
+
+  test('C16: an unfinished clear is not shown as on, even with apps in the budget', async () => {
+    await mountOn(undefined, { clearPending: true });
+    expect(await screen.findByText('Payment capture is not turned off completely')).toBeTruthy();
+    expect(screen.queryByText('Capture is on')).toBeNull();
+  });
+
+  test('C12, C16: a build without the listener offers Turn off for an unfinished clear', async () => {
+    setStatus({ unsupported: 'build', clearPending: true });
+    await mount();
+    expect(await screen.findByRole('button', { name: 'Turn off' })).toBeTruthy();
   });
 
   test('C16: left-over learned wording is shown as not turned off, also when the screen is opened later', async () => {
@@ -594,7 +657,7 @@ describe('turning it off', () => {
   test('left on by an earlier budget: only Turn off is offered', async () => {
     await mountOn([], { apps: [stats(FIB.pkg)] });
     expect(await screen.findByText('Payment capture is not turned off completely')).toBeTruthy();
-    expect(screen.getByText('This phone may still keep messages from the apps that were chosen before.')).toBeTruthy();
+    expect(screen.getByText('This phone may still read and keep messages from the apps that were chosen before.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Set up' })).toBeNull();
     expect(button('Turn off')).toBeTruthy();
   });
@@ -652,4 +715,10 @@ test('likely payment apps are found by package or by name', () => {
   for (const pkg of ['com.firstiraqibank.personal', 'com.sslwireless.fastpay', 'iq.qicard.qipay.prod']) expect(likely('X', pkg)).toBe(true);
   for (const label of ['FIB', 'fib personal', 'First Iraqi Bank', 'FastPay', 'SuperQi', 'Qi Card', 'My QI']) expect(likely(label)).toBe(true);
   for (const label of ['Notes', 'Qibla', 'Iraqi News', 'Fast Food']) expect(likely(label)).toBe(false);
+});
+
+test('the title of a screen wraps in large text', async () => {
+  await mount();
+  const { flex } = StyleSheet.flatten(screen.getByRole('header', { name: 'Payment capture' }).props.style) as { flex?: number };
+  expect(flex).toBe(1);
 });

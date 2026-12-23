@@ -9,7 +9,7 @@ import type { Account, Transaction } from '../../domain/types';
 import { captureStatus, enableCapture } from '../../platform/notificationCapture';
 import { captureGeneration, eraseCapture, isClearingCapture } from './clear';
 import { drainCaptures, enteredAs, otherLegId } from './drain';
-import { CaptureStopped, type CaptureStep, type CaptureTarget, captureTransaction } from './transaction';
+import { type CaptureStep, type CaptureTarget, captureTransaction } from './transaction';
 
 // What the owner can do with a captured message. Each action is one transaction over the ledger and the message, and
 // does nothing when the message is already settled, so a second tap or a retry never writes twice.
@@ -278,8 +278,9 @@ export async function turnOnCapture(db: Db, apps: CaptureApp[]): Promise<void> {
   let generation = captureGeneration();
   let isOn: boolean;
   try {
+    const status = await captureStatus();
     // Without apps, the phone has it on for an earlier budget: this one never turned it on.
-    isOn = (await captureStatus()).enabled && (await store.apps()).length > 0;
+    isOn = status.enabled && !status.clearPending && (await store.apps()).length > 0;
   } catch {
     throw new Error(NOT_ON);
   }
@@ -287,21 +288,21 @@ export async function turnOnCapture(db: Db, apps: CaptureApp[]): Promise<void> {
     if (!(await eraseCapture(db))) throw new Error(NOT_CLEARED);
     generation = captureGeneration();
   }
-  await store.saveApps(apps);
-  if (captureGeneration() !== generation) throw new CaptureStopped();
+  const failure = new Error(isOn ? 'Your apps could not be changed. Try again.' : NOT_ON);
   try {
+    await store.saveApps(apps);
+    if (captureGeneration() !== generation) throw failure;
     await enableCapture(apps.map((a) => a.pkg));
   } catch {
-    if (isOn) throw new Error('Your apps could not be changed. Try again.');
-    // A write that failed can still have turned it on in the phone's memory.
-    await eraseCapture(db);
-    throw new Error(NOT_ON);
+    // A write that failed can still have turned it on in the phone's memory. When this fails too, the phone remembers.
+    if (!isOn) await eraseCapture(db);
+    throw failure;
   }
   // A sign-out or a turn-off that came between must win: the phone may have been emptied before it was enabled.
   const stored = await store.apps().catch(() => []);
   if (isClearingCapture() || stored.length === 0) {
     await eraseCapture(db);
-    throw new CaptureStopped();
+    throw failure;
   }
 }
 

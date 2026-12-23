@@ -1,11 +1,12 @@
-// Config plugin for modules/notification-capture: the notification listener service, and a query that lets the
-// app picker see launcher apps. app.config.ts lists it only when BUDGET_CAPTURE=1: Play Protect may block an APK
+// Config plugin for modules/notification-capture: the notification listener service, and queries that let the app
+// picker see launcher apps and the module see whether Budget's own notification access page can be opened. app.config.ts lists it only when BUDGET_CAPTURE=1: Play Protect may block an APK
 // that has a notification listener, so a normal build must not have one in its manifest.
 const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
 
 const LISTENER_SERVICE = 'app.budget.capture.CaptureListenerService';
 const MAIN = 'android.intent.action.MAIN';
 const LAUNCHER = 'android.intent.category.LAUNCHER';
+const ACCESS_PAGE = 'android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS';
 
 const named = (name) => ({ $: { 'android:name': name } });
 const names = (entries) => (entries ?? []).map((e) => e.$['android:name']);
@@ -28,13 +29,16 @@ function addComponents(m) {
   });
 
   const queries = (m.manifest.queries ??= []);
-  const seesLaunchers = queries.some((q) =>
-    (q.intent ?? []).some((i) => names(i.action).includes(MAIN) && names(i.category).includes(LAUNCHER)),
-  );
-  if (!seesLaunchers) {
+  const addQuery = (action, category) => {
+    const isThere = queries.some((q) =>
+      (q.intent ?? []).some((i) => names(i.action).includes(action) && (!category || names(i.category).includes(category))),
+    );
+    if (isThere) return;
     if (queries.length === 0) queries.push({});
-    (queries[0].intent ??= []).push({ action: [named(MAIN)], category: [named(LAUNCHER)] });
-  }
+    (queries[0].intent ??= []).push({ action: [named(action)], ...(category ? { category: [named(category)] } : {}) });
+  };
+  addQuery(MAIN, LAUNCHER);
+  addQuery(ACCESS_PAGE);
   return m;
 }
 

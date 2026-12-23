@@ -708,9 +708,37 @@ describe('Turn on', () => {
     expect(await s.store.rules()).toHaveLength(1);
   });
 
+  test('a turn-off that did not finish is finished first, whatever else the phone says', async () => {
+    (captureStatus as jest.Mock).mockResolvedValue({ enabled: true, clearPending: true });
+    clear.mockRejectedValueOnce(new Error('storage'));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow(/^Payment capture was not turned on, because old messages/);
+    expect(enable).not.toHaveBeenCalled();
+  });
+
+  test('when the apps cannot be stored, it says so in the words of this step', async () => {
+    const save = jest.spyOn(s.store, 'saveApps').mockRejectedValue(new Error(CAPTURE_FAILED));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture could not be turned on. Try again.');
+    isOn(true);
+    save.mockRestore();
+    await s.store.saveApps([QI]);
+    jest.spyOn(s.store, 'saveApps').mockRejectedValue(new Error(CAPTURE_FAILED));
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Your apps could not be changed. Try again.');
+    expect(enable).not.toHaveBeenCalled();
+  });
+
+  test('a sign-out that starts before enabling stops it', async () => {
+    const save = s.store.saveApps;
+    jest.spyOn(s.store, 'saveApps').mockImplementationOnce(async (apps) => {
+      await save(apps);
+      stopCapture();
+    });
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture could not be turned on. Try again.');
+    expect(enable).not.toHaveBeenCalled();
+  });
+
   test('a sign-out meanwhile wins: capture does not stay on', async () => {
     enable.mockImplementationOnce(async () => clearCapture(s.db));
-    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture was turned off.');
+    await expect(turnOnCapture(s.db, [QI])).rejects.toThrow('Payment capture could not be turned on. Try again.');
     expect(clear).toHaveBeenCalledTimes(3); // before, by the sign-out, and after it
     expect(await s.store.apps()).toEqual([]);
   });

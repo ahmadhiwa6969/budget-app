@@ -17,19 +17,28 @@ data class CaptureState(
   val queue: List<QueueEntry> = emptyList(),
   val nextSeq: Long = 1,
   val stats: Map<String, AppStats> = emptyMap(),
+  /** A clear has not finished ([ClearMarker]): what is stored may be from an earlier budget. Not stored itself. */
+  val clearPending: Boolean = false,
 ) {
+  /** The messages that may be handed over. */
+  val readable: List<QueueEntry> get() = if (clearPending) emptyList() else queue
+
   /** Whether a notification may be read at all. */
-  fun wants(pkg: String, postedAt: Long): Boolean = enabled && pkg in packages && postedAt >= enabledAt
+  fun wants(pkg: String, postedAt: Long): Boolean =
+    !clearPending && enabled && pkg in packages && postedAt >= enabledAt
 
   /** Turned on for [apps]. Already on: only the apps change, so messages since the start still count. */
-  fun enabled(apps: Set<String>, now: Long): CaptureState = copy(
-    enabled = true,
-    enabledAt = if (enabled) enabledAt else now,
-    packages = apps,
-    // Starting from the clock, a late acknowledgement from before a turn-off can't match a new message.
-    nextSeq = if (enabled) nextSeq else maxOf(nextSeq, now),
-    stats = stats.filterKeys { it in apps },
-  )
+  fun enabled(apps: Set<String>, now: Long): CaptureState {
+    check(!clearPending) { "Payment capture was not cleared" }
+    return copy(
+      enabled = true,
+      enabledAt = if (enabled) enabledAt else now,
+      packages = apps,
+      // Starting from the clock, a late acknowledgement from before a turn-off can't match a new message.
+      nextSeq = if (enabled) nextSeq else maxOf(nextSeq, now),
+      stats = stats.filterKeys { it in apps },
+    )
+  }
 
   /**
    * The gate's [result] for one notification. It asks [wants] again: capture may have been turned off, or on again,

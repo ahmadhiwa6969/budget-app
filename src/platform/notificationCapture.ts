@@ -11,13 +11,20 @@ export type CaptureStatus = {
   granted: boolean;
   connected: boolean;
   sdk: number;
-  /** The default SMS app now. It is never read, also when it was chosen before it became the default. */
+  /** The default SMS app now, null while capture is off. It is never read, also when it was chosen before it became it. */
   smsApp: string | null;
   /** Android names no default SMS app, although this phone receives SMS. Then no app is read at all. */
   smsAppUnknown: boolean;
+  /** A clear did not finish: nothing is read, stored or turned on until one succeeds, also after a restart. */
+  clearPending: boolean;
+  /** What openNotificationAccess opens. */
+  accessPage: AccessPage;
   /** The apps that the phone may read. */
   apps: CaptureAppStats[];
 };
+
+/** Android's page for notification access: Budget's own, with one switch, or the list of all apps. */
+export type AccessPage = 'own' | 'list';
 
 /** A message that passed the native filter: codes dropped, digits outside the money amounts masked. */
 export type QueuedNotification = { seq: number; pkg: string; key: string; when: number; postedAt: number; text: string };
@@ -31,7 +38,7 @@ type NotificationCaptureModule = {
   readQueue(): Promise<string>;
   ackQueue(seqs: number[]): Promise<void>;
   listLauncherApps(): Promise<string>;
-  openNotificationAccess(): Promise<boolean>;
+  openNotificationAccess(): Promise<string | null>;
   clearAll(): Promise<void>;
 };
 
@@ -65,6 +72,7 @@ function listOf<T>(value: unknown, fields: Record<keyof T & string, FieldType>):
   return Array.isArray(value) ? value.filter((e): e is T => hasFields(e, fields)) : [];
 }
 
+/** Throws when the phone's answer cannot be read: that is neither on nor off. */
 export async function captureStatus(): Promise<CaptureStatus> {
   const none: CaptureStatus = {
     unsupported: Platform.OS === 'web' ? 'web' : 'build',
@@ -74,6 +82,8 @@ export async function captureStatus(): Promise<CaptureStatus> {
     sdk: 0,
     smsApp: null,
     smsAppUnknown: false,
+    clearPending: false,
+    accessPage: 'list',
     apps: [],
   };
   if (!native) return none;
@@ -85,11 +95,10 @@ export async function captureStatus(): Promise<CaptureStatus> {
     sdk: 'number',
     smsApp: 'string|null',
     smsAppUnknown: 'boolean',
+    clearPending: 'boolean',
+    accessPage: 'string',
   } as const;
-  if (!hasFields(status, fields)) {
-    // Unknown is not off: with enabled the app still offers Turn off, as it does in a build without the listener.
-    return { ...none, enabled: true };
-  }
+  if (!hasFields(status, fields)) throw new Error('The state of payment capture could not be read.');
   const s = status as CaptureStatus;
   return {
     unsupported: s.unsupported === 'build' || s.unsupported === 'phone' ? s.unsupported : null,
@@ -99,6 +108,8 @@ export async function captureStatus(): Promise<CaptureStatus> {
     sdk: s.sdk,
     smsApp: s.smsApp,
     smsAppUnknown: s.smsAppUnknown,
+    clearPending: s.clearPending,
+    accessPage: s.accessPage === 'own' ? 'own' : 'list',
     apps: listOf<CaptureAppStats>(s.apps, {
       pkg: 'string',
       installed: 'boolean',
@@ -139,12 +150,13 @@ export async function listLauncherApps(): Promise<LauncherApp[]> {
   return listOf<LauncherApp>(parse(await native.listLauncherApps()), { pkg: 'string', label: 'string' });
 }
 
-/** Opens Android's notification access settings; false when no settings page exists. */
-export async function openNotificationAccess(): Promise<boolean> {
-  return native ? native.openNotificationAccess() : false;
+/** Opens Android's notification access settings and says which page it was; null when none could be opened. */
+export async function openNotificationAccess(): Promise<AccessPage | null> {
+  const page = native ? await native.openNotificationAccess() : null;
+  return page === 'own' || page === 'list' ? page : null;
 }
 
-/** Turns capture off and deletes the queue, the chosen apps and the counts. Rejects when that failed. */
+/** Turns capture off and deletes the queue, the chosen apps and the counts. Rejects unless all is verified gone. */
 export async function clearNativeCapture(): Promise<void> {
   await native?.clearAll();
 }

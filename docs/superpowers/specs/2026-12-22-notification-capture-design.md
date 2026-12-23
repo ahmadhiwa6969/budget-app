@@ -164,7 +164,9 @@ Privacy
    If a part cannot be deleted, the screen says
    that capture is not turned off completely and offers **Turn off** again, also when it is opened later. Before capture
    is turned on for the first time, the phone's queue and Budget's own tables are emptied; if that fails, it is not
-   turned on. *Reason*: "off" should mean gone, and messages for an earlier budget must not reach this one. The cost is teaching again after turning it back on.
+   turned on. A marker file is written before the phone's part is
+   deleted and removed only when the file is really gone. While it is there, also after a restart or in the next budget,
+   nothing is read, stored, handed over or turned on. *Reason*: "off" should mean gone, and messages for an earlier budget must not reach this one. The cost is teaching again after turning it back on.
 10. **Sign-out**, account switch and every other change to "no signed-in user" do the same, before the
     database is erased. A run in progress is stopped by a generation counter, as widgets do.
 11. **App lock**: capture continues while Budget is locked; nothing captured shows until it is
@@ -327,7 +329,7 @@ UI
   - `{account} is closed. Choose another account.` · `The {currency} account was deleted. Choose another account.` · `{account} can't be used. Choose another account.`
   - `Payment capture was not turned on, because old messages could not be deleted from this phone. Free up some space, restart the phone and try again.`
   - `Payment capture could not be turned on. Try again.` · `Your apps could not be changed. Try again.`
-- Access: `Allow notification access` · `Find Budget in the list and turn it on.` · `Nothing is read until you do.` · button `Open Android settings`
+- Access: `Allow notification access` · `Find Budget in the list and turn it on.` (when the button opens the list) or `Turn on "Allow notification access" for Budget.` (when it opens Budget's own page, Android 11+) · `Nothing is read until you do.` · button `Open Android settings` · button `Change apps and accounts`
   - `Budget could not open that page. In Android's settings, search for "notification access" and find Budget there.`
   - `Budget could not open that page. In Android's settings, open Apps, then Budget.`
   - Android 13+: `If Android says "Restricted setting"` · `1. Tap OK.` · `2. Tap Open app info below.` · `3. Tap ⋮ at the top right, then Allow restricted settings.` · `4. Come back here and tap Open Android settings again.` · `Android asks this for apps installed outside the Play Store. The wording can differ on your phone.` · button `Open app info`
@@ -337,10 +339,11 @@ UI
   - Waiting: `Nothing is read until Android connects Budget. If this stays, turn notification access for Budget off and on again.` · button `Open Android settings`
   - `Nothing is being read` instead of `Capture is on` when no chosen app can be read; without a known messages app: `Android doesn't say which app is your messages app, so Budget reads nothing: it must never read that one. Choose a default SMS app in Android's settings, under Apps, Default apps. Then come back here.`
   - per app: `This app is not installed any more.` · `This is your messages app now, so Budget doesn't read it.` · `Budget is not reading this app yet.` · button `Try again`
+  - `This phone may still read an app that you took out: {package}` · button `Try again`
   - `LEARNED MESSAGES` · `Forget`
   - `Turn off` → `Turn off payment capture?` · `This deletes waiting messages and everything Budget learned. Your transactions stay.` · `Turn off and delete` · `Cancel`
   - after: `Android still lists Budget under notification access. You can turn that off too.` · button `Open Android settings`
-  - failed: `Payment capture could not be turned off completely. Try again.` · `Payment capture is not turned off completely` · `This phone may still keep messages from the apps that were chosen before.` or `Nothing is read any more, but some of what Budget kept is still on this phone.`
+  - failed: `Payment capture could not be turned off completely. Try again.` · `Payment capture is not turned off completely` · `This phone may still read and keep messages from the apps that were chosen before.` or `Nothing is read any more, but some of what Budget kept is still on this phone.`
 - State not readable: `Budget could not find out whether payment capture is on.` · buttons `Try again`, `Turn off`
 - Unsupported: web `Payment capture works in the Android app.` · build without it `This version of Budget was built without payment capture.` · phone `This phone's Android version doesn't support payment capture.` · in each case `Turn off` when it was on
 - Plan card: `From your payment apps` · `{n} to approve`, `{n} to check`, `{n} possible duplicates`, joined by ` · `
