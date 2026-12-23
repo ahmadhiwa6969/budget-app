@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { BillFreq } from '../../domain/bills';
@@ -11,8 +11,10 @@ import { Button, Chip, KeyboardSpace, Sheet, useScreenKeyboard } from '../../ui/
 import { theme } from '../../ui/theme';
 import { moneyLabel } from '../accounts/balances';
 import { useServices } from '../data';
+import { useFavourites } from '../favourites/useFavourites';
 import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useAction } from '../shared/useAction';
+import { useLeaveOnce } from '../shared/useLeaveOnce';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { useEntrySave } from './entrySave';
 import { dateLabel, minorToDigits, nowTime } from './format';
@@ -20,7 +22,6 @@ import type { LoanKind } from './loan';
 import { LoanForm } from './LoanForm';
 import { type AddMode, ModeTabs } from './parts';
 import { TransferForm } from './TransferForm';
-import { useFavourites } from './useFavourites';
 import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuickAddDefaults';
 
 /**
@@ -46,20 +47,12 @@ export function QuickAdd({
   const favourites = useFavourites({ emptyOnError: true });
   // Set when a delete starts: the row then vanishes from `data` while the screen closes.
   const deleting = useRef(false);
-  // Closing during a save leaves at once; the save, when it is done, must not leave the next screen as well.
-  const hasLeft = useRef(false);
-  useEffect(() => {
-    hasLeft.current = false;
-    return () => {
-      hasLeft.current = true;
-    };
-  }, []);
-  const leave = useCallback(() => {
-    if (hasLeft.current) return;
-    hasLeft.current = true;
-    if (router.canGoBack()) router.back();
-    else router.replace('/(tabs)/plan' as Href);
-  }, [router]);
+  const leave = useLeaveOnce(
+    useCallback(() => {
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)/plan' as Href);
+    }, [router]),
+  );
   if (!data || !favourites || deleting.current) return <View style={styles.root} />;
   const edit = id ? data.transactions.find((t) => t.id === id) : undefined;
   if (id && !edit) return <Message title="Transaction" body="This transaction no longer exists." onClose={leave} />;

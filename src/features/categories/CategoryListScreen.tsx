@@ -1,4 +1,3 @@
-import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
@@ -14,6 +13,7 @@ import { LENT_PREFIX } from '../transactions/loan';
 import { CategoryBadge } from '../../ui/components/CategoryBadge';
 import { NameSheet } from './NameSheet';
 import { ScreenHeader } from './ScreenHeader';
+import { Tool } from './Tool';
 
 type Prompt = { kind: 'group' } | { kind: 'rename'; group: CategoryGroup } | { kind: 'person'; group: CategoryGroup } | null;
 
@@ -144,31 +144,6 @@ export function CategoryListScreen() {
   );
 }
 
-function Tool({
-  icon,
-  label,
-  onPress,
-  disabled,
-}: {
-  icon: React.ComponentProps<typeof Feather>['name'];
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      style={[styles.tool, disabled && styles.disabled]}
-      onPress={onPress}
-    >
-      <Feather name={icon} size={18} color={theme.color.ink2} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.bg },
   content: { paddingBottom: theme.space(12) },
@@ -180,8 +155,6 @@ const styles = StyleSheet.create({
   groupHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: theme.space(5), paddingRight: theme.space(2) },
   groupTitle: { fontFamily: theme.font.semibold, fontSize: 13, color: theme.color.muted, flexShrink: 1 },
   tools: { flexDirection: 'row' },
-  tool: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  disabled: { opacity: 0.3 },
   row: {
     minHeight: 56,
     flexDirection: 'row',

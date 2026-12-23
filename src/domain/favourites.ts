@@ -65,6 +65,17 @@ export function parseFavourites(settings: BudgetSetting[]): Favourite[] {
     .sort(inOrder);
 }
 
+/**
+ * Whether the category picker offers it for this mode, so that a favourite can fill it in. Ready to Assign is always
+ * stored as hidden, yet it is what an income normally goes to.
+ */
+export function isFavouriteCategory(category: Category, mode: FavouriteMode, groups: CategoryGroup[]): boolean {
+  if (category.deleted) return false;
+  if (category.systemKey === 'rta') return mode === 'income';
+  if (category.hidden || category.systemKey === 'fx_rate_change') return false;
+  return groups.some((g) => g.id === category.groupId && !g.deleted && !g.hidden);
+}
+
 export type FavouriteFill = {
   /** Keypad digits; null: the favourite gives no amount. */
   digits: string | null;
@@ -96,19 +107,13 @@ export function fillFrom(
   const used = own && !own.closed ? own : liveAccount(defaultAccountId);
   const keepsAmount = own && used && !used.closed && used.currency === own.currency;
 
-  const category = categories.find((c) => c.id === favourite.categoryId && !c.deleted);
-  const shownGroup = groups.some((g) => g.id === category?.groupId && !g.deleted && !g.hidden);
-  // As the category picker offers them. Ready to Assign is always stored as hidden, yet it is what an income normally goes to.
-  const usable =
-    category?.systemKey === 'rta'
-      ? mode === 'income'
-      : category && !category.hidden && shownGroup && category.systemKey !== 'fx_rate_change';
+  const category = categories.find((c) => c.id === favourite.categoryId);
 
   return {
     digits: amount !== null && keepsAmount ? digitsOf(amount, own.currency) : null,
     accountId: own && !own.closed ? own.id : null,
     payeeName: payees.find((p) => p.id === favourite.payeeId && !p.deleted)?.name ?? '',
-    categoryId: category && usable ? category.id : null,
+    categoryId: category && isFavouriteCategory(category, mode, groups) ? category.id : null,
     memo: favourite.memo ?? '',
   };
 }

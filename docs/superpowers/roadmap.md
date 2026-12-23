@@ -19,11 +19,13 @@ reviews → APK → merge to main after tests pass.
 - Add screen: Loan tab (Lent, Got paid back, Borrowed, Paid back; shares the widget's writes); screens and sheets clear the phone's navigation bar.
 - Sheets stay above the keyboard; tall ones scroll.
 - 4e (part): fields and buttons on full screens stay above the keyboard (**not yet checked on a phone**).
+- 4e (part): favourites (**not yet checked on a phone**). Save as favourite on Add, chips that fill the form with one tap, and
+  More → Favourites to change, order and delete them. Synced via `budget_settings`; no new table.
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
 ## Next, in order
-1. **4e Quality** — transaction templates/favourites, split transactions UI polish, attachments
+1. **4e Quality** — split transactions UI polish, attachments
    (receipt photo), Google sign-in, backup to file.
 
 ## Parked minors (from reviews)
@@ -69,6 +71,17 @@ reviews → APK → merge to main after tests pass.
   8. Plan: search, then tap a category: the keyboard closes and the sheet stays put. Save on Add with the keyboard open: Plan's
      Add button does not jump.
   9. Add: change the phone's font size while typing a payee, then return: the keypad is there or comes back on a tap on the amount.
+- 4e favourites: two devices that each save or move one offline can go over 30, or get an order neither chose; the last write
+  to one favourite wins.
+- 4e favourites: a repeating or split payment can't be saved as one, and a category can be changed but not taken off.
+- 4e favourites: on a very small screen (360x568, with the test banner) the chips row leaves the amount partly cut.
+- Add, web only (its writes are not atomic): a schedule that failed part-way can stay behind when Repeat is then turned off.
+- 4e favourites need a device check:
+  1. Add a payment with Save as favourite: its name field stays above the keyboard, and the chip is there on the next Add.
+  2. Tap a chip while the keyboard is open: the form fills, the keyboard closes and the keypad comes back with the amount.
+  3. Swipe the chips row to Edit, change a favourite, and go back twice with the phone's Back: Add still has what was typed.
+  4. More → Favourites: move, change and delete one; the name field and Save stay above the keyboard; an Arabic name reads well.
+  5. Two quick taps on Save, and Back during a save: one payment, and one screen closes.
 - 4d: every sample text is invented. Needs real samples from FIB, FastPay and SuperQi, then per-app parsers (`APP_PARSERS`);
   the gate's rules and the word lists (declined, scale words, fees, balances) are unverified, above all in Kurdish.
 - 4d: fees beside an amount and repayments to "I owe" accounts are entered by hand.

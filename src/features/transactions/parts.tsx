@@ -51,8 +51,9 @@ export function AmountHeader({
 }: {
   digits: string;
   currency: CurrencyCode;
-  name: string;
-  onName: (s: string) => void;
+  /** The name / note below it; left out: only the amount. */
+  name?: string;
+  onName?: (s: string) => void;
   /** Transfer mode: tapping the amount makes it the keypad's target. */
   onPress?: () => void;
   active?: boolean;
@@ -81,14 +82,16 @@ export function AmountHeader({
           </Text>
         </View>
       </Pressable>
-      <TextInput
-        accessibilityLabel="Name / note"
-        value={name}
-        onChangeText={onName}
-        placeholder="Name / note (optional)"
-        placeholderTextColor={theme.color.muted}
-        style={styles.name}
-      />
+      {onName ? (
+        <TextInput
+          accessibilityLabel="Name / note"
+          value={name}
+          onChangeText={onName}
+          placeholder="Name / note (optional)"
+          placeholderTextColor={theme.color.muted}
+          style={styles.name}
+        />
+      ) : null}
     </View>
   );
 }
@@ -134,6 +137,32 @@ export function FormRow({
         {extra}
       </Text>
     </Pressable>
+  );
+}
+
+/** The name of a favourite. `field`: from useReveal, when more than this row should stay in view while typing. */
+export function NameRow({
+  value,
+  onChange,
+  field,
+}: {
+  value: string;
+  onChange: (s: string) => void;
+  field?: Pick<React.ComponentProps<typeof TextInput>, 'onFocus' | 'onBlur'>;
+}) {
+  return (
+    <View style={styles.nameRow}>
+      <Text style={styles.switchLabel}>Name</Text>
+      <TextInput
+        accessibilityLabel="Name"
+        value={value}
+        onChangeText={onChange}
+        placeholder="Required"
+        placeholderTextColor={theme.color.muted}
+        {...field}
+        style={styles.nameInput}
+      />
+    </View>
   );
 }
 
@@ -258,6 +287,17 @@ const styles = StyleSheet.create({
   left: { fontFamily: theme.font.regular, fontVariant: ['tabular-nums'] },
   switchRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchLabel: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
+  nameRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: theme.space(3) },
+  // As the payee's: minWidth keeps large text on the screen on the web.
+  nameInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    textAlign: 'right',
+    fontFamily: theme.font.semibold,
+    fontSize: 14,
+    color: theme.color.ink,
+  },
   activeField: { backgroundColor: theme.color.chip },
   bar: {
     gap: theme.space(2),

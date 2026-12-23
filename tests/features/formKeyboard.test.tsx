@@ -55,7 +55,7 @@ const hide = () =>
     DeviceEventEmitter.emit('keyboardDidHide', { endCoordinates: { height: 0, screenX: 0, screenY: 640, width: 360 } });
   });
 
-const ids: Record<'account' | 'category' | 'schedule', string> = { account: '', category: '', schedule: '' };
+const ids: Record<'account' | 'category' | 'schedule' | 'favourite', string> = { account: '', category: '', schedule: '', favourite: '' };
 let hasFavourite = false;
 const seed = async (db: any) => {
   const repo = createSqliteRepository(db, 'b1');
@@ -67,7 +67,7 @@ const seed = async (db: any) => {
   ids.category = (await repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!.id;
   await s.saveShortcut({ name: 'Top up', fromAccountId: cash.id, toAccountId: cash.id, amount: 1000, fee: null });
   if (hasFavourite)
-    await s.saveFavourite({ name: 'Taxi', mode: 'expense', amount: 3000, accountId: cash.id, payeeId: null, categoryId: null, memo: null });
+    ids.favourite = (await s.saveFavourite({ name: 'Taxi', mode: 'expense', amount: 3000, accountId: cash.id, payeeId: null, categoryId: null, memo: null })).id;
   const schedule = await s.createSchedule({
     accountId: cash.id,
     categoryId: ids.category,
@@ -86,6 +86,7 @@ const routes = () => ({
   add: require('../../app/add').default,
   search: require('../../app/search').default,
   'settings/rates': require('../../app/settings/rates').default,
+  'favourite/[id]': require('../../app/favourite/[id]').default,
   'schedule/[id]': require('../../app/schedule/[id]').default,
   'category/[id]': require('../../app/category/[id]').default,
   '(tabs)/_layout': require('../../app/(tabs)/_layout').default,
@@ -167,6 +168,15 @@ const cases: Case[] = [
   ],
   ['Transfer', addTab('/add', 'Transfer'), field('Name / note'), button('Save transfer')],
   ['Loan', addTab('/add', 'Loan'), field('Name / note'), button('Save loan')],
+  [
+    'Favourite',
+    () => {
+      hasFavourite = true;
+      return open(() => `/favourite/${ids.favourite}`);
+    },
+    field('Name'),
+    button('Save changes'),
+  ],
   ['Schedule', () => open(() => `/schedule/${ids.schedule}`), field('Payee'), button('Save changes')],
   ['Category', () => open(() => `/category/${ids.category}`), field('Category name'), button('Save category')],
   ['Rates', () => open(() => '/settings/rates'), field('USD manual rate'), button('Save USD rate')],

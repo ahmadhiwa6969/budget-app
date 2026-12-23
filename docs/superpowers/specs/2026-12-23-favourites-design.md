@@ -47,8 +47,12 @@ favourite, then Save.
 8. **Managing:** the last chip in the row is `Edit`, and More has a row `Favourites` / `Payments you add often`. Both open a
    screen that lists all favourites by mode with move up, move down, and tap to change: name, amount (empty means ask each time),
    account, category, and `Delete favourite` with a confirm. Empty list: `No favourites yet. Turn on "Save as favourite" when you add
-   a payment.`
-9. **Changing the account to one in another currency** in the edit screen clears the amount; it is never reinterpreted.
+   a payment.` The editor also shows the payee and the note, to read only. An account or category that the form can't use any more
+   (deleted, closed, hidden) reads `Choose an account` / `Choose a category` with the reason, and stays stored until another one is
+   chosen. Only what was changed here is written, so a change from another device to the rest stays; a favourite deleted meanwhile
+   says `This favourite no longer exists.` and does not come back.
+9. **Changing the account to one in another currency** in the edit screen clears the amount; it is never reinterpreted. When the account's
+   row is gone there is no amount to see or type until another account is chosen, and that one starts without an amount.
 10. **At most 30 favourites.** At the limit the switch is replaced by `You have 30 favourites. Delete one to add another.`
 11. **Same name twice is allowed**; the amount tells them apart.
 12. Two taps on Save, or on a chip and Save, write one payment. The existing guard in `useAction` covers this; a test pins it.

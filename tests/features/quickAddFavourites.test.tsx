@@ -86,7 +86,8 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const press = (name: string | RegExp) => fireEvent.press(button(name));
 const tab = (name: string) => fireEvent.press(screen.getByRole('tab', { name }));
 const chip = (name: string) => fireEvent.press(within(screen.getByTestId('favourites')).getByRole('button', { name }));
-const chips = () => within(screen.getByTestId('favourites')).getAllByRole('button');
+/** Without Edit, the last one. */
+const chips = () => within(screen.getByTestId('favourites')).getAllByRole('button').slice(0, -1);
 const type = async (...keys: string[]) => {
   for (const k of keys) await fireEvent.press(within(screen.getByTestId('keypad')).getByText(k));
 };
