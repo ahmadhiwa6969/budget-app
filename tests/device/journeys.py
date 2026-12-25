@@ -41,6 +41,15 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     p.see("Welcome", seconds=60)
     shot("welcome")
     p.tap("Continue")
+    # Rarely (5 times in some 150 starts) the app doesn't react to this first press, and why isn't known. `first_start` fails then. The other
+    # journeys are about something else: they say so in the log, keep a picture and press again.
+    if p.name != "first_start":
+        try:
+            p.see("Budget name", seconds=10)
+        except Failed:
+            print(f"NOTE  {p.name}: the first press on Continue had no effect", flush=True)
+            p.shot("FIRST-PRESS-LOST")
+            p.tap("Continue")
     p.field("Budget name")
     p.write("Test home")
     p.see("Test home")
@@ -467,29 +476,7 @@ def small_phone(p: Phone) -> None:
     p.shot("form")
 
 
-def probe_install(p: Phone) -> None:
-    """Temporary: is the first press lost at the first start after an installation?"""
-    began = time.monotonic()
-    i = 0
-    while time.monotonic() - began < 660:
-        i += 1
-        p.adb("uninstall", APP)
-        p.adb("install", sys.argv[1], timeout=300)
-        p.open()
-        p.see("Welcome", seconds=60)
-        p.shot(f"w{i}")
-        p.tap("Continue")
-        for press in range(1, 5):
-            try:
-                p.see("Budget name", seconds=5)
-                break
-            except Failed:
-                p.shot(f"lost{i}-{press}")
-                p.tap("Continue")
-        print("PROBE install", i, "worked at press", press, flush=True)
-
-
-JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, probe_install)}
+JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone)}
 
 
 def run(name: str, out: Path) -> bool:

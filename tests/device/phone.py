@@ -70,7 +70,7 @@ def _node(e: ET.Element) -> Node:
 
 class Phone:
     def __init__(self, out: Path):
-        self.out = out
+        self.out, self.name = out, out.name
         self.shots = 0
         self.xml = ""
         out.mkdir(parents=True, exist_ok=True)
