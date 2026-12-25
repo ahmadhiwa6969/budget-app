@@ -201,6 +201,7 @@ export function SaveBar({
   disabled,
   onSave,
   error,
+  note,
   digits,
   currency,
   onDigits,
@@ -209,6 +210,8 @@ export function SaveBar({
   disabled: boolean;
   onSave: () => void;
   error: string | null;
+  /** What it is waiting for. */
+  note?: string | null;
   digits: string;
   currency: CurrencyCode;
   /** Left out: no number to type, so no keypad. */
@@ -218,6 +221,11 @@ export function SaveBar({
   return (
     <View style={styles.bar}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      {note ? (
+        <Text accessibilityLiveRegion="polite" style={formStyles.caption}>
+          {note}
+        </Text>
+      ) : null}
       <Button label={label} disabled={disabled} onPress={onSave} />
       {lift > 0 || !onDigits ? null : (
         <View testID="keypad">

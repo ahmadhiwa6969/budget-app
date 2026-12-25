@@ -23,6 +23,7 @@ import { allowDeciding, drainCaptures } from './capture/drain';
 import { readsApps, reconnectCapture } from './capture/reconnect';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import type { RestoreDeps } from './restore/restore';
+import { deletePhotoTemps } from '../platform/pickPhoto';
 import { openReceiptFiles } from '../platform/receiptFiles';
 import { documentsFolder } from '../platform/restoreCopies';
 import { WidgetBridge } from './widgets/WidgetBridge';
@@ -107,6 +108,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     if (native && db) return createReceiptQueue({ db, repo, budgetId, openFiles: openReceiptFiles(budgetId), remote });
     return createWebReceipts({ repo, remote });
   }, [repo, budgetId, userId, client, native, db]);
+  useEffect(() => {
+    if (native) void deletePhotoTemps().catch(() => undefined);
+  }, [native]);
   useEffect(() => {
     if (!receipts) return;
     receipts.start();

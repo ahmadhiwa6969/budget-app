@@ -12,6 +12,7 @@ import { theme } from '../../ui/theme';
 import { moneyLabel } from '../accounts/balances';
 import { useServices } from '../data';
 import { useFavourites } from '../favourites/useFavourites';
+import { usePhotos } from '../receipts/usePhotos';
 import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useAction } from '../shared/useAction';
 import { useLeaveOnce } from '../shared/useLeaveOnce';
@@ -112,6 +113,7 @@ function Editor({
     presetFreq ? { ...NO_REPEAT, rule: { freq: presetFreq, every: 1 } } : NO_REPEAT,
   );
   const save = useEntrySave(onDone);
+  const photos = usePhotos();
   // The currency of an amount that a favourite filled in; null for a typed one. Here, not in the form: it has to outlast
   // a look at another tab.
   const filledIn = useRef<CurrencyCode | null>(null);
@@ -143,6 +145,7 @@ function Editor({
     repeatPreset: presetFreq !== undefined,
     edit,
     save,
+    photos,
     onDone,
   };
   const allowed: AddMode[] = save.unfinished ? [mode] : !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
@@ -161,6 +164,9 @@ function Editor({
           <FlagToggle tx={edit} />
           {!edit.approved ? <ApproveChip tx={edit} /> : null}
         </View>
+      ) : null}
+      {photos.drafts.length > 0 && (mode === 'transfer' || mode === 'loan') ? (
+        <Text style={[styles.photoNote, hidden]}>The photo stays under Expense and Income. It isn't saved with a transfer or a loan.</Text>
       ) : null}
       <View style={styles.body} pointerEvents={touch}>
         {mode === 'transfer' ? (
@@ -309,6 +315,7 @@ const styles = StyleSheet.create({
   amount: { fontFamily: theme.font.bold, fontSize: 32, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   confirm: { gap: theme.space(2) },
   flagRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space(2), paddingHorizontal: theme.space(4), marginTop: theme.space(2) },
+  photoNote: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, paddingHorizontal: theme.space(4), marginTop: theme.space(2) },
   approveError: { flexShrink: 1 },
   confirmTitle: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
   body2: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted },

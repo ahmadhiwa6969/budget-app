@@ -1,20 +1,27 @@
 import React from 'react';
 import { Text } from 'react-native';
 import { formatMoney } from '../../domain/money';
-import type { Transaction } from '../../domain/types';
+import type { SavedRow } from './entrySave';
 import { dateLabel, formatRate } from './format';
 import { Card, formStyles, FormRow } from './parts';
 import { categoryName, type QuickAddData } from './useQuickAddDefaults';
 
-/** In place of the form's fields while only the favourite is left to save: a change made here would be lost. */
-export function SavedPayment({ payment, data }: { payment: Transaction; data: QuickAddData }) {
+const LEFT = {
+  favourite: ' Only the favourite is left to save.',
+  photo: ' Only the photo is left to add.',
+  both: ' Only the photo and the favourite are left to save.',
+  nothing: '',
+};
+
+/** In place of the form's fields while only its extras are left to save: a change made here would be lost. */
+export function SavedPayment({ payment, data, left }: { payment: SavedRow; data: QuickAddData; left: keyof typeof LEFT }) {
   const account = data.accounts.find((a) => a.id === payment.accountId);
   const category = data.categories.find((c) => c.id === payment.categoryId);
   const payee = data.payees.find((p) => p.id === payment.payeeId);
   const currency = account?.currency ?? 'IQD';
   return (
     <>
-      <Text style={formStyles.caption}>The payment is saved. Only the favourite is left to save.</Text>
+      <Text style={formStyles.caption}>{`The payment is saved.${LEFT[left]}`}</Text>
       <Card>
         <FormRow label="Amount" value={formatMoney(Math.abs(payment.amount), currency)} />
         {payee ? <FormRow label="Payee" value={payee.name} /> : null}

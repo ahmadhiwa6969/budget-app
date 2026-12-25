@@ -43,7 +43,8 @@ export function ExportScreen() {
           <Text style={screen.title}>Whole budget</Text>
           <Text style={screen.muted}>
             Every account, category, transaction, assignment and rate as one
-            JSON file.
+            JSON file. Photos of receipts aren&apos;t in it: they show again
+            after a restore only where they still exist.
           </Text>
           <Button
             variant="dark"

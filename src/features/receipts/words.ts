@@ -1,5 +1,26 @@
+import type { UploadState } from '../../data/receiptStore';
 import { count } from '../import/format';
 import type { AccountConflict } from '../session';
+
+/** For what went wrong with a picture: `missing` fits one that is gone, and one that its phone hasn't uploaded yet. */
+export const PICTURE_WORDS = {
+  loading: 'Loading the photo…',
+  slow: 'Still loading. Another photo may be on its way first.',
+  missing: "Photo not available. It may be gone, or the phone that took it hasn't uploaded it yet.",
+  unreachable: "The photo can't be loaded right now. Check your connection and try again.",
+  broken: "This photo can't be shown.",
+};
+export const UPLOAD_WORDS: Record<UploadState, string> = {
+  waiting: 'Not uploaded yet, so it is only on this phone. It goes up by itself when there is a connection.',
+  refused: "The server didn't accept this photo, so it is only on this phone. Budget tries again once a day.",
+  'phone-only': 'Without an account, photos are kept only on this phone.',
+};
+/** The line below the small pictures. */
+export const uploadLine = (states: (UploadState | null)[]): string | null => {
+  if (states.includes('refused')) return "A photo wasn't accepted by the server. Tap it to see more.";
+  if (states.includes('waiting')) return 'Not uploaded yet';
+  return states.includes('phone-only') ? 'Kept only on this phone' : null;
+};
 
 /** What signing out takes; `n` is null when the photos couldn't be counted. Null when there is nothing to say. */
 export const photosLost = (n: number | null): string | null => {

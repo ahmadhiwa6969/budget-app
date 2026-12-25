@@ -15,6 +15,9 @@ export function SheetsHidden({ hidden, children }: { hidden: boolean; children?:
   return <HiddenCtx.Provider value={hidden}>{children}</HiddenCtx.Provider>;
 }
 
+/** For another kind of Modal, which has to close as well. */
+export const useSheetsHidden = () => useContext(HiddenCtx);
+
 const ContentMaxCtx = createContext<number | undefined>(undefined);
 
 /**

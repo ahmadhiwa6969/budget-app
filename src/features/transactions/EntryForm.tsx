@@ -6,9 +6,12 @@ import { type Favourite, fillFrom } from '../../domain/favourites';
 import { keypadToMinor } from '../../domain/keypad';
 import { parseRate } from '../../domain/money';
 import { effectiveRate } from '../../domain/rates';
+import { entersFirst, occurrenceId } from '../../domain/schedule';
 import type { Transaction } from '../../domain/types';
 import { Chip, KeyboardScrollView, useReveal } from '../../ui/components';
 import { useBudget, useServices } from '../data';
+import { ReceiptRow } from '../receipts/ReceiptRow';
+import type { Photos } from '../receipts/usePhotos';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, type RepeatDraft, scheduleOf } from '../schedules/repeatDraft';
 import { EditScheduleRow, RepeatRows } from '../schedules/RepeatRows';
 import { useAction } from '../shared/useAction';
@@ -17,7 +20,7 @@ import { CategoryPicker } from './CategoryPicker';
 import { DateRow } from './DatePickerSheet';
 import type { EntrySave } from './entrySave';
 import { FavouriteChips } from './FavouriteChips';
-import { fitDigits } from './format';
+import { dateLabel, fitDigits } from './format';
 import { AmountHeader, Card, formStyles, FormRow, LeftText, SaveBar } from './parts';
 import { PayeeField } from './PayeeField';
 import { RateRow } from './RateRow';
@@ -52,6 +55,8 @@ export type FormCommon = {
   /** The row being edited (edit mode). */
   edit?: Transaction;
   save: EntrySave;
+  /** The photos of the receipt (kept when switching tabs). */
+  photos: Photos;
   onDone: () => void;
 };
 
@@ -69,6 +74,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const [rateText, setRateText] = useState<string | null>(null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
   const { written, unfinished, unlessSaving } = common.save;
+  const { photos } = common;
 
   const account = data.accounts.find((a) => a.id === accountId);
   const currency = account?.currency ?? 'IQD';
@@ -135,7 +141,24 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
     setSplits(null);
   });
 
-  // Writes the payment and returns its row, or null when a schedule was made with it.
+  // In dinars its schedule enters it, on the day itself; one from long ago it leaves out. In another currency it is saved now (see below).
+  const isBySchedule = !edit && !unfinished && !!repeat.rule && currency === 'IQD';
+  const isEnteredNow =
+    !isBySchedule || entersFirst({ rule: repeat.rule!, startDate: common.date, ...endsFields(repeat.ends) }, today());
+  let notKept: string | null;
+  if (isEnteredNow) notKept = null;
+  else if (common.date > today()) notKept = `This payment is entered on ${dateLabel(common.date)}. Add the photo then: it isn't kept now.`;
+  else notKept = "With Repeat, a payment from so long ago isn't entered, so its photo isn't kept.";
+  const receipt = (
+    <ReceiptRow
+      photos={photos}
+      transactionId={edit?.id ?? unfinished?.row.id ?? null}
+      notKept={notKept}
+      isRetryElsewhere={unfinished?.left === 'extras'}
+    />
+  );
+
+  // Writes the payment and returns its row, or null when its schedule will do that later.
   const save = () =>
     favourite.save(run, async () => {
       const amount = sign * minor;
@@ -179,9 +202,14 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
           console.warn('Could not save the schedule:', e);
           throw new Error("Transaction saved, but the schedule couldn't be saved. Try again.");
         }
+        return first;
       } else if (!edit && scheduleInput) {
         // The schedule enters this first occurrence (and any other due ones) itself.
-        await services.createSchedule(scheduleInput);
+        const { id, accountId, categoryId, payeeId, name: note } = await services.createSchedule(scheduleInput);
+        if (!isEnteredNow) return null;
+        // Not read back: the schedule is saved, and nothing may make a retry save it again.
+        const first = { id: occurrenceId(id, common.date), date: common.date, time: null, rateMilli: 1000 };
+        return { ...first, accountId, categoryId, payeeId, name: note, amount };
       } else if (!edit) {
         return services.addTransaction(row);
       } else {
@@ -217,7 +245,6 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         if (!edit.approved) await services.approveTransaction(edit.id);
         return changed;
       }
-      return null;
     });
 
   const startSplit = () => {
@@ -229,18 +256,25 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   };
   const lists = { categories: data.categories, groups: data.groups, budgetRows: budget?.rows, transactions: data.transactions };
 
-  if (unfinished?.left === 'favourite')
+  const waiting = photos.isSlow ? 'The payment is saved. Its photo is still being added. Keep this open until then.' : null;
+  if (unfinished?.left === 'extras')
     return (
       <>
         <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
-          <SavedPayment payment={unfinished.row} data={data} />
-          <SaveAsFavourite draft={favourite} />
+          <SavedPayment
+            payment={unfinished.row}
+            data={data}
+            left={favourite.isLeft ? (photos.drafts.length ? 'both' : 'favourite') : photos.drafts.length ? 'photo' : 'nothing'}
+          />
+          {receipt}
+          {favourite.isLeft ? <SaveAsFavourite draft={favourite} /> : null}
         </KeyboardScrollView>
         <SaveBar
           label={favourite.retryLabel}
           disabled={!favourite.isReady || busy}
           onSave={save}
           error={error}
+          note={waiting}
           digits={digits}
           currency={currency}
         />
@@ -291,6 +325,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             <Chip label="Split" onPress={startSplit} />
           </View>
         ) : null}
+        {receipt}
         <SaveAsFavourite draft={favourite} />
       </KeyboardScrollView>
       <SaveBar
@@ -298,6 +333,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         disabled={!favourite.isReady || !canSave}
         onSave={save}
         error={error}
+        note={waiting}
         digits={digits}
         currency={currency}
         onDigits={common.setDigits}
