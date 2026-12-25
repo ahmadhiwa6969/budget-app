@@ -87,6 +87,14 @@ export function createReceiptServices(repo: Repository) {
       });
     },
 
+    /** For a row that says that its photo was removed, but isn't deleted: on the web those are two writes. */
+    async finishRemoval(rowId: string): Promise<void> {
+      await repo.transaction(async (tx) => {
+        const row = await tx.get<BudgetSetting>('budget_settings', rowId);
+        if (row && readReceipt(row)?.removedAt) await tx.softDelete('budget_settings', rowId);
+      });
+    },
+
     /** Gives back a photo that was removed, on a payment that is still there. */
     async undoRemoveReceipt(photoId: string): Promise<void> {
       await repo.transaction(async (tx) => {
