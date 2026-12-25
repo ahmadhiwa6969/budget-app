@@ -49,6 +49,7 @@ internal object QuickAddRenderer {
 
   // Sizes in dp, as in budget_widgets_styles.xml and widget_quick_add.xml.
   private const val CHIP_TEXT_SP = 11f
+  private const val CHIP_HEIGHT = 30
   private const val CHIP_PADDING = 6
   private const val DOT_CHIP_START = 16 // 5 + the dot's 8 + 3
   private const val DOT_CHIP_END = 5
@@ -132,6 +133,9 @@ internal object QuickAddRenderer {
     val picks = ArrayList<Pair<String, PendingIntent>>()
     var more = false
     val paint = Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, CHIP_TEXT_SP, context.resources.displayMetrics) }
+    // Every chip the same, also those with one line.
+    val chipSize = ChipFit.textSize(paint.textSize, paint.descent() - paint.ascent(), dp(context, CHIP_HEIGHT).toFloat())
+    paint.textSize = chipSize
     val textWidth = { text: String -> paint.measureText(text) }
     when (state.tab) {
       Tab.EXPENSE, Tab.INCOME -> {
@@ -181,6 +185,7 @@ internal object QuickAddRenderer {
         if (chip.dot == null) v.setViewPadding(id, dp(context, CHIP_PADDING), 0, dp(context, CHIP_PADDING), 0)
         else v.setViewPadding(id, dp(context, DOT_CHIP_START), 0, dp(context, DOT_CHIP_END), 0)
         v.setTextViewText(id, chip.text)
+        v.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_PX, chipSize)
         v.setContentDescription(id, chip.name)
         // If it gets narrower than it was measured, a single word ends in dots instead of breaking.
         v.setInt(id, "setMaxLines", chip.text.lines().size)

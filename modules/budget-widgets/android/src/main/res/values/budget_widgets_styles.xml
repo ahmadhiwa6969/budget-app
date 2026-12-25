@@ -22,6 +22,8 @@
     <item name="android:gravity">center</item>
     <item name="android:maxLines">2</item>
     <item name="android:ellipsize">end</item>
+    <!-- The space that Android adds above and below would push a second line out of the row. -->
+    <item name="android:includeFontPadding">false</item>
     <item name="android:textColor">@color/budget_widget_ink</item>
     <item name="android:textSize">11sp</item>
   </style>

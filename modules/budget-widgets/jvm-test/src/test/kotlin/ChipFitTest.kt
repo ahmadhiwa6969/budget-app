@@ -29,6 +29,18 @@ class ChipFitTest {
   @Test fun atLeastTwoAndWhatIsTooLongForThatEndsInDots() =
     assertEquals(listOf("g" to "Gene…", "n" to "Nati…\nelec…"), fit("gnw", null, 18f))
 
+  @Test fun aLongNameTakesWhatItsShortNeighbourLeaves() {
+    assertEquals(listOf("r" to "Rent", "g" to "Generator"), fit("rg", null, 21f)) // 4 + 9, and 4 beside each
+    assertEquals(listOf("g" to "Generator", "r" to "Rent"), fit("gr", null, 21f))
+    assertEquals(listOf("r" to "Rent", "g" to "Generat…"), fit("rgi", null, 20f))
+    assertEquals(listOf("g" to "Generator"), fit("g", null, 13f)) // alone
+  }
+
+  @Test fun twoLinesFitTheRowAtAnyTextSize() {
+    assertEquals(11f, ChipFit.textSize(11f, 14f, 30f)) // 2 x 14 is less than 30
+    assertEquals(15f, ChipFit.textSize(22f, 22f, 30f)) // each line can be 15 high
+  }
+
   @Test fun theChosenOneIsAlwaysThere() {
     assertEquals(listOf("r", "g", "n"), fit("rgnw", "g", 44f).map { it.first }) // it shows: nothing moves
     assertEquals(listOf("w", "r", "g"), fit("rgnw", "w", 40f).map { it.first })
