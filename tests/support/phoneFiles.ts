@@ -13,8 +13,9 @@ export function phoneFiles() {
   const parentOf = (path: string) => path.replace(/\/[^/]+$/, '');
   class File {
     path: string;
-    constructor(dir: { path: string }, name: string) {
-      this.path = `${dir.path}/${name}`;
+    /** From a folder and a name, or from a `file://` address. */
+    constructor(dir: { path: string } | string, name?: string) {
+      this.path = typeof dir === 'string' ? dir.replace(/^file:\/\//, '') : `${dir.path}/${name}`;
     }
     get name() {
       return this.path.split('/').pop()!;

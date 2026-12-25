@@ -1,3 +1,6 @@
+import { execFileSync } from 'child_process';
+import { existsSync, readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
 import config from '../app.config';
 
 describe('app config', () => {
@@ -20,6 +23,29 @@ describe('app config', () => {
   test('notifications plugin and Android 13 permission', () => {
     expect((config.plugins ?? []).some((p) => (Array.isArray(p) ? p[0] : p) === 'expo-notifications')).toBe(true);
     expect(config.android?.permissions).toContain('android.permission.POST_NOTIFICATIONS');
+  });
+
+  test('permissions of the built app: the camera, but no microphone and no access to all photos', () => {
+    // The manifest as prebuild would write it, and what the native packages add to it when Gradle merges them.
+    const root = join(__dirname, '..');
+    const out = execFileSync(join(root, 'node_modules/.bin/expo'), ['config', '--type', 'introspect', '--json'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, EXPO_OFFLINE: '1' },
+    });
+    type Entry = { $: Record<string, string> };
+    const ours: Entry[] = JSON.parse(out)._internal.modResults.android.manifest.manifest['uses-permission'];
+    const removed = new Set(ours.filter((p) => p.$['tools:node'] === 'remove').map((p) => p.$['android:name']));
+    const modules = join(root, 'node_modules');
+    const manifests = readdirSync(modules)
+      .flatMap((n) => (n.startsWith('@') ? readdirSync(join(modules, n)).map((m) => join(n, m)) : [n]))
+      .map((n) => join(modules, n, 'android/src/main/AndroidManifest.xml'))
+      .filter(existsSync);
+    expect(manifests.some((m) => m.includes('expo-image-picker'))).toBe(true);
+    const theirs = manifests.flatMap((m) => [...readFileSync(m, 'utf8').matchAll(/<uses-permission[^>]*android:name="([^"]+)"/g)].map((x) => x[1]));
+    const merged = new Set([...ours.map((p) => p.$['android:name']), ...theirs].filter((n) => !removed.has(n)));
+    expect(merged).toContain('android.permission.CAMERA');
+    expect([...merged].filter((n) => /RECORD_AUDIO|READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL|LOCATION/.test(n))).toEqual([]);
   });
 
   describe('payment capture (C1: Play Protect may block an APK that has a notification listener)', () => {
