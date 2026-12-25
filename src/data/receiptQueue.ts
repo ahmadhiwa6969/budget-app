@@ -55,7 +55,7 @@ export async function countUnsentPhotos(db: Db, budgetId: string): Promise<numbe
  * The photos of a phone. The list of what is to be uploaded is the folder itself (receiptFiles.ts), and what is to be deleted from the
  * server is in the rows, so there is nothing to lose when the app is closed. Nothing here is logged: it would name photos.
  */
-export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now = Date.now, cacheBytes = CACHE_BYTES }: ReceiptQueueDeps): ReceiptStore {
+export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now = () => Date.now(), cacheBytes = CACHE_BYTES }: ReceiptQueueDeps): ReceiptStore {
   const services = createReceiptServices(repo);
   const listeners = new Set<() => void>();
   const changed = () => notifyEach(listeners);

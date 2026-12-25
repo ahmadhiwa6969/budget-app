@@ -9,18 +9,27 @@
    is tried again; it never undoes, blocks or repeats a payment.
 3. **Size:** the longest side at most 1600 px, JPEG about 0.7, normally under 400 KB. Making the smaller picture also takes off the place and camera
    details (EXIF); the original is never uploaded and never kept by the app.
-4. **Which photos exist** is a synced `budget_settings` row per photo, key `receipt:<uuid>`, value `{transactionId, size, width, height, addedAt}`,
-   the way favourites are stored: no change of the tables, and older versions ignore it.
+4. **Which photos exist** is a synced `budget_settings` row per photo, key `receipt:<uuid>`, value `{v: 1, transactionId, size, width, height,
+   addedAt}`, the way favourites are stored: no change of the tables, and older versions ignore it. When the owner removes the photo or its payment,
+   `removedAt` is written into the value before the row is deleted. A restore deletes rows as well, but without it: that is how the two are told apart.
 5. **The picture itself** is in a **private** Supabase Storage bucket `receipts`, at `<budget id>/<photo id>.jpg`. Only members of the budget can read,
    add or delete, by the same rule as the tables. JPEG only, at most 2 MB. Never a public link; the app downloads with the signed-in session.
 6. **Offline:** the smaller picture is kept in the app's private folder and uploaded when there is a connection, from a queue that survives a restart.
+   The web keeps nothing: there the picture is uploaded before its row is written, and without a connection the photo isn't added.
+   A photo that the server refuses (too large, not allowed) is kept, said so, and tried once a day or when asked for.
    After the upload it stays as a cache, up to 100 MB, the oldest seen go first; one that isn't uploaded yet is never deleted.
 7. **Removing** deletes the row at once, and the picture on the server after it, with later tries. Deleting a payment does the same. Undo within its time
-   gives the photos back, so the picture on the server is deleted only after that.
+   gives the photos back, so the picture on the server is deleted only after that: one day after a phone first saw the removal, by that phone's own
+   clock, and only right after a sync that got and sent everything. Only phones do this; what the web removes waits for one.
+   *Corrected:* the app has no undo for a deleted payment, so only the removal of a single photo can be undone. A payment that is replaced by a
+   transfer wasn't deleted: its photos move to the transfer, where nothing shows them yet, and go when that is deleted. A payment deleted by an older
+   version of the app leaves its photo rows and pictures behind: they are never uploaded, shown or deleted.
 8. **Signing out** deletes the pictures on the phone. When some aren't uploaded, it says how many before it goes on, along with the existing words
    for unsaved changes.
 9. **Export and restore:** a backup holds the rows but not the pictures, and Export says so. After a restore a photo whose picture still exists shows
-   again; one whose picture is gone shows `Photo not available`, and can be removed. A restore never deletes pictures.
+   again; one whose picture is gone shows `Photo not available`, and can be removed. A restore never deletes pictures. A picture that another phone
+   hasn't uploaded yet can't be told from one that is gone, so the words must fit both. A backup restored into another budget gets new photo ids:
+   its pictures belong to the old budget and aren't available there.
 10. **Permissions:** the camera is asked for at the first `Take a photo` only. Choosing uses the system's photo picker: no access to all photos.
     No microphone. A refused camera leaves choosing available and says where to allow it.
 11. Without an account (a budget only on this phone) photos stay on the phone, and the row says so.

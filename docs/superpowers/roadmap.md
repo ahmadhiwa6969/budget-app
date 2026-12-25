@@ -72,6 +72,7 @@ reviews → APK → merge to main after tests pass.
 - 4c: moving the date back or choosing a shorter rhythm before saving a suggested bill enters the occurrences already due; Assign it is not checked on a phone.
 - 4c: scheduling one of a payee's bills hides suggestions for its others (Ruling 3; could block by payee plus similar amount).
 - 4c: a `budget_settings` pull failure marks the whole sync as failed, as for every synced table: apply 0003 before the app update.
+- 4e receipts: apply 0004 (the private bucket) before the app update. Without it photos wait on the phone and nothing else is affected.
 - 4c: unpaired Money Lover transfers and repeated lending can be suggested as bills; Not a bill clears them.
 - 4c: the month review leaves out uncategorised rows without saying so, while its Ready to Assign includes them (add a "Needs a category" line).
 - 4c: on the web, a handled review card stays handled for the next account in the same browser (`review.card` survives sign-out).

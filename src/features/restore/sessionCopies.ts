@@ -1,6 +1,7 @@
 import { readBudget } from '../../data/restore';
 import { type Db, isRestoreWaiting, readOutbox } from '../../data/sqliteRepository';
 import { COPIES_KEPT, deleteAllCopies, documentsFolder, isSignOutCopy, listCopies, pruneCopies } from '../../platform/restoreCopies';
+import { deleteReceiptFiles } from '../../platform/receiptFiles';
 import { deleteSharedFiles } from '../../platform/sharedFiles';
 import { exportOf, holdsSame, neededCopies, openCopies, saveExport } from './copyBudget';
 
@@ -10,13 +11,14 @@ import { exportOf, holdsSame, neededCopies, openCopies, saveExport } from './cop
 /** Shown without a sign-in, so it doesn't say what the data is. */
 export const DATA_LEFT = "Some data couldn't be deleted from this phone. Try again.";
 
-/** Deletes all copies, for good, and the files that were shared. False when one is left. Without the phone's module there are none. */
+/** Deletes all copies, for good, the files that were shared, and the pictures of receipts. False when one is left. Without the phone's module there are none. */
 export async function dropCopies(): Promise<boolean> {
   const drop = async (work: () => Promise<boolean>) => work().catch(() => false);
   const folder = await documentsFolder().catch(() => null);
   if (!folder) return true;
   const copies = await drop(async () => deleteAllCopies(folder));
-  return (await drop(deleteSharedFiles)) && copies;
+  const photos = await drop(deleteReceiptFiles);
+  return (await drop(deleteSharedFiles)) && copies && photos;
 }
 
 /**

@@ -7,6 +7,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { Platform } from 'react-native';
 import { uuidv7 } from 'uuidv7';
 import { type DeviceDbDriver, deviceDbDriver } from '../data/deviceDb';
+import { countUnsentPhotos } from '../data/receiptQueue';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
@@ -18,9 +19,10 @@ import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
 export type SessionUser = { id: string; email: string | null };
 
-/** Thrown by signOut when local changes could not be pushed; retry with { force: true } to discard them. */
+/** Thrown by signOut when local changes or photos could not be sent; retry with { force: true } to discard them. */
 export class UnsyncedChangesError extends Error {
-  constructor() {
+  /** `photos`: how many would be lost. */
+  constructor(readonly photos = 0) {
     super("You have changes that haven't synced.");
     this.name = 'UnsyncedChangesError';
   }
@@ -45,6 +47,12 @@ async function clearSignedOut(db: Db | null, { keepCapture = false } = {}): Prom
   await clearWidgets();
   await cancelAllReminders();
 }
+
+/** How many photos are only on this phone. Without the phone's files there are none. */
+const unsentPhotos = async (db: Db): Promise<number> => {
+  const budgetId = await getSetting(db, KEY_BUDGET);
+  return budgetId ? countUnsentPhotos(db, budgetId).catch(() => 0) : 0;
+};
 
 type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error'>;
 const INITIAL: State = {
@@ -91,7 +99,13 @@ export type Session = {
 };
 
 /** stop() stops the engine and resolves once any in-flight sync run has finished; start() resumes it. */
-type SyncBinding = { syncNow(): Promise<unknown>; stop(): Promise<void>; start(): void };
+type SyncBinding = {
+  syncNow(): Promise<unknown>;
+  /** Tries to upload the photos that wait, for a limited time. */
+  sendPhotos(): Promise<void>;
+  stop(): Promise<void>;
+  start(): void;
+};
 
 /** Infrastructure for the data layer (src/features/data.tsx); screens use useSession(). */
 export type SessionInternals = {
@@ -263,8 +277,8 @@ export function SessionProvider({
       if (d) {
         const prev = await getSetting(d, KEY_USER);
         if (prev && prev !== user.id) {
-          if ((await readOutbox(d, 1)).length > 0) {
-            // Never erase another account's unsynced changes without asking.
+          if ((await readOutbox(d, 1)).length > 0 || (await unsentPhotos(d)) > 0) {
+            // Never erase another account's unsynced changes or photos without asking.
             adopted.current = null;
             pending.current = user;
             const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
@@ -403,15 +417,17 @@ export function SessionProvider({
         if (!client) return; // local-only: nothing to sign out of
         const d = dbRef.current;
         if (d) await syncRef.current?.syncNow().catch(() => undefined);
+        if (d && !opts?.force) await syncRef.current?.sendPhotos();
         try {
           await serial(async () => {
             if (d) {
               // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
               await syncRef.current?.stop();
               stopCapture();
-              if (!opts?.force && (await readOutbox(d, 1)).length > 0) {
+              const photos = opts?.force ? 0 : await unsentPhotos(d);
+              if (!opts?.force && (photos > 0 || (await readOutbox(d, 1)).length > 0)) {
                 syncRef.current?.start(); // still signed in: keep syncing
-                throw new UnsyncedChangesError();
+                throw new UnsyncedChangesError(photos);
               }
             }
             isSigningOut.current = true;

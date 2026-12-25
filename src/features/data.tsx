@@ -3,6 +3,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from 'react-native';
 import { createMemoryRepository } from '../data/memoryRepository';
 import { createRateServices } from '../data/rateServices';
+import { createReceiptQueue } from '../data/receiptQueue';
+import { supabaseReceipts } from '../data/receiptRemote';
+import type { ReceiptStore } from '../data/receiptStore';
+import { createWebReceipts } from '../data/receiptsWeb';
 import type { Repository, TableName } from '../data/repository';
 import { createServices, type Services } from '../data/services';
 import { clearSettings, createSqliteRepository, type Db, getSetting, setSetting } from '../data/sqliteRepository';
@@ -19,6 +23,7 @@ import { allowDeciding, drainCaptures } from './capture/drain';
 import { readsApps, reconnectCapture } from './capture/reconnect';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import type { RestoreDeps } from './restore/restore';
+import { openReceiptFiles } from '../platform/receiptFiles';
 import { documentsFolder } from '../platform/restoreCopies';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
@@ -44,6 +49,8 @@ const WEB_REFETCH_MS = 60_000;
 const RESUME_SYNC_WAIT_MS = 10_000;
 /** A restore waits this long for new rates, which it can do without: requests have no time limit of their own on Android. */
 const SETTLE_RATES_MS = 8_000;
+/** A sign-out waits this long for the photos that aren't uploaded, and then says how many there are. */
+const SEND_PHOTOS_MS = 20_000;
 type Loaded = { repo: Repository; services: Services; rateServices: RateServices; getRate: (c: CurrencyCode) => number };
 type SyncState = { enabled: boolean; status: SyncStatus; lastSyncedAt: string | null; syncNow(): Promise<unknown> };
 
@@ -77,6 +84,7 @@ const SyncCtx = createContext<SyncState>(IDLE_SYNC);
 export type DataStatus = { ready: boolean; error: string | null; retry(): void };
 const CheckCapturesCtx = createContext<() => void>(() => {});
 const SettleCtx = createContext<() => Promise<void>>(async () => {});
+const ReceiptsCtx = createContext<ReceiptStore | null>(null);
 const StatusCtx = createContext<DataStatus>({ ready: false, error: null, retry: () => {} });
 
 /**
@@ -93,6 +101,19 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     () => (userId && budgetId ? factory({ budgetId, db, client }) : null),
     [factory, userId, budgetId, db, client],
   );
+  const receipts = useMemo(() => {
+    if (!repo || !budgetId || !userId) return null;
+    const remote = client ? supabaseReceipts(client, budgetId, userId) : null;
+    if (native && db) return createReceiptQueue({ db, repo, budgetId, openFiles: openReceiptFiles(budgetId), remote });
+    return createWebReceipts({ repo, remote });
+  }, [repo, budgetId, userId, client, native, db]);
+  useEffect(() => {
+    if (!receipts) return;
+    receipts.start();
+    // Without sync no run of it ends: once, to clean up.
+    if (!client) void receipts.run();
+    return () => void receipts.stop();
+  }, [receipts, client]);
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<{ repo: Repository; message: string } | null>(null);
@@ -270,15 +291,24 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
   const [initial, setInitial] = useState<{ repo: Repository; state: InitialSync } | null>(null);
   const initialRetry = useRef<() => void>(() => {});
   useEffect(() => {
-    if (!repo || !native || !db || !client || !budgetId) return;
+    if (!repo || !native || !db || !client || !budgetId || !receipts) return;
     let alive = true;
     const engine = createSyncEngine({ db, repo, remote: supabaseRemote(client, budgetId), budgetId, appState: AppState });
     const syncNow = () => engine.syncNow();
     const unbind = bindSync({
       syncNow,
-      start: () => engine.start(),
+      start() {
+        engine.start();
+        receipts.start();
+      },
+      async sendPhotos() {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([receipts.run({ isUrgent: true }), new Promise<void>((done) => (timer = setTimeout(done, SEND_PHOTOS_MS)))]);
+        clearTimeout(timer);
+      },
       async stop() {
         engine.stop();
+        await receipts.stop();
         // While a run is in flight syncNow() returns it: wait so the DB is not closed under it.
         if (engine.status === 'syncing') await engine.syncNow().catch(() => undefined);
       },
@@ -303,6 +333,16 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       const hasEnded = isSyncing && status !== 'syncing';
       isSyncing = status === 'syncing';
       if (hasEnded && firstSyncEnded.current === repo && checkCaptures.current?.repo === repo) checkCaptures.current.run();
+    });
+    // The photos follow the rows, after each run that reached the server.
+    let before: SyncStatus = 'idle';
+    let wasOffline = false;
+    const offPhotos = engine.status$.subscribe((status) => {
+      if (before === 'syncing' && (status === 'idle' || status === 'error')) {
+        void receipts.run({ isFresh: status === 'idle', isUrgent: wasOffline });
+        wasOffline = false;
+      } else if (status === 'offline') wasOffline = true;
+      before = status;
     });
     // Due scheduled rows wait for this session's first sync run to end (see autoEnter in the load effect).
     const offAutoEnter = runAfterFirstSyncRun(engine, () => {
@@ -335,6 +375,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       unsub();
       offLooks();
       offCaptures();
+      offPhotos();
       offAutoEnter();
       if (firstSyncEnded.current === repo) firstSyncEnded.current = null;
       allowDeciding(repo, false);
@@ -343,7 +384,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       engine.stop();
       setSync(IDLE_SYNC);
     };
-  }, [repo, native, db, client, budgetId, bindSync]);
+  }, [repo, receipts, native, db, client, budgetId, bindSync]);
 
   const initialSync = useMemo(() => {
     const needs = !!repo && native && !!db && !!client;
@@ -369,7 +410,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
           <InitialSyncCtx.Provider value={initialSync}>
             <TipStoreProvider store={tipStore}>
               <CheckCapturesCtx.Provider value={checkCapturesNow}>
-                <SettleCtx.Provider value={settleNow}>{children}</SettleCtx.Provider>
+                <SettleCtx.Provider value={settleNow}>
+                  <ReceiptsCtx.Provider value={receipts}>{children}</ReceiptsCtx.Provider>
+                </SettleCtx.Provider>
               </CheckCapturesCtx.Provider>
               {status.ready && loaded && budgetId && widgetsAvailable ? (
                 <WidgetBridge
@@ -448,6 +491,13 @@ export function useRestoreDeps(): RestoreDeps | null {
 
 export function useRepo(): Repository {
   return useLoaded().repo;
+}
+
+/** The photos of receipts; screens use the hooks in receipts/useReceipts.ts. */
+export function useReceiptStore(): ReceiptStore {
+  const store = useContext(ReceiptsCtx);
+  if (!store) throw new Error('Budget data is not loaded yet (check useDataReady() first).');
+  return store;
 }
 
 export function useServices(): Services {

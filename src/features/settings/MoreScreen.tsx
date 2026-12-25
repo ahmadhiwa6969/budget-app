@@ -7,7 +7,7 @@ import { readAppearanceChoice } from "../../ui/appearanceStore";
 import { theme } from "../../ui/theme";
 import { useSyncStatus } from "../data";
 import { signOutLosses } from "../restore/sessionCopies";
-import { copiesDeleted, RESTORE_UNSENT } from "../restore/words";
+import { copiesDeleted, photosLost, RESTORE_UNSENT } from "../restore/words";
 import {
   UnsyncedChangesError,
   useSession,
@@ -106,7 +106,10 @@ export function MoreScreen() {
         setConfirm({
           isOpen: true,
           isUnsynced: true,
-          lines: await lossLines(),
+          lines: [
+            ...(e.photos > 0 ? [photosLost(e.photos)] : []),
+            ...(await lossLines()),
+          ],
         });
       else setError(e instanceof Error ? e.message : String(e));
     } finally {
