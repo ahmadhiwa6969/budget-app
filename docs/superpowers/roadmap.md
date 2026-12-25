@@ -36,6 +36,8 @@ reviews → APK → merge to main after tests pass.
   says when it is too big to restore. On the web, saving again after a lost answer leaves no half split, no wrong rate
   and no second payment, transfer, loan or schedule, and a lost connection doesn't close an open form
   or a tab of it. One save runs at a time per form.
+- 4g What the virtual phone found: the app's own icon and start screen; a swipe that starts on a right or centred field scrolls the form; the
+  widget's chips and the tabs break no word; the step in onboarding isn't cut while typing; no permission to draw over other apps.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
@@ -224,8 +226,13 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
 - **Read it:** the job "Journeys" says `passed` or `FAILED` for each; the artifacts `results-…` have a picture of each step and the phone's log.
 - **Covers:** first start, tabs, a payment with the keypad and with the phone's keyboard; a split with Rest; an unfinished payment after the app was
   killed; photos from the camera and the picker after a restart; permissions; export, compare, Cancel, Replace and back from the copy; the app lock's
-  cover, Back and PIN; the quick add widget; the Add form at 720x1280 with large text. Each journey was seen to fail on a build with a fault in it.
+  cover, Back and PIN; the quick add widget; Add and Edit at 720x1280 with large text. Each journey was seen to fail on a build with a fault in it.
 - **Can't:** sign-in, sync and anything else with the server (the phone is offline); payment capture; fingerprint; a maker's own Android (battery rules,
   launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since the emulator has no app that saves a shared file.
-- `NOTE … first press on Continue had no effect` in the log: happens rarely right after the first start, and why isn't known.
-- One trace of a rare crash on the way back into the locked app (2026-12-25, run 51818613897): not explained yet.
+- A swipe with the finger on a field, words broken or cut off in the tabs and on the widget's chips, and a permission that isn't in its list fail
+  the run too. `WRONG` in the log: a fault in how something looks; the journey goes on, and fails at its end.
+- Open: `NOTE … first press on Continue had no effect`, 4 times in some 150 first starts. Ruled out: the start screen (gone 4 seconds before the
+  press) and a screen mounted anew (its views were the same before and after). The touch reached the app's window. Not known: whether
+  React Native or the emulator lost it.
+- Open: one crash on the way back into the locked app (2026-12-25, run 51818613897; 161 more returns without one). The likely cause is taken away
+  (the view around the app always exists), which isn't proven.
