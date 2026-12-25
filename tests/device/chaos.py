@@ -8,7 +8,8 @@ from phone import APP, Failed, Phone
 from steps import START, enter_split, make_budget, new_payment, payments, tab
 
 SEEDS = (11, 22, 33)
-PRESSES = 600  # before the app is sent away; four times for each seed
+PRESSES = 300  # before the app is sent away, and again when it is back; in each of STARTS, for each seed
+STARTS = ("Expense", "Transfer", "Loan", "Accounts")
 DATABASE = f"/data/data/{APP}/files/SQLite/budget.db"
 
 
@@ -28,19 +29,30 @@ def chaos(p: Phone) -> None:
     p.sh("cmd statusbar disable-for-setup true")
     try:
         for seed in SEEDS:
-            for part in range(4):
-                monkey(p, seed * 10 + part)
-                if part == 0:
-                    p.shot(f"seed-{seed}")
+            for part, start in enumerate(STARTS):
+                begin(p, start)
+                monkey(p, seed * 100 + part * 10)
                 p.home()
-                if part == 1:
-                    p.kill()
-                elif part == 2 and p.pid():
-                    p.sh(f"kill -9 {p.pid()}")  # without a warning, as when the phone runs out of memory
                 p.open()
+                monkey(p, seed * 100 + part * 10 + 1)
+                p.shot(f"{seed}-{start}")
+                if p.pid() and part % 2:
+                    p.sh(f"kill -9 {p.pid()}")  # without a warning, as when the phone runs out of memory
             adds_up(p, seed)
     finally:
         p.sh("cmd statusbar disable-for-setup false")
+
+
+def begin(p: Phone, start: str) -> None:
+    """Where fingers can do something with money: from Plan alone they seldom come that far."""
+    p.kill()
+    p.open()
+    p.see("Add transaction", seconds=60)
+    if start == "Accounts":
+        return tab(p, "Accounts")
+    p.tap("Add transaction")
+    p.tap(start)
+    p.keys("4700")
 
 
 def monkey(p: Phone, seed: int) -> None:
