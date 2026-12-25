@@ -39,6 +39,12 @@ export function useReceipts(transactionId: string): ReceiptPhoto[] | null {
   );
 }
 
+/** The ids of the payments that have a photo, for a list; empty until they are read, so that the list doesn't wait. Live-updating. */
+export function usePaymentsWithPhoto(): ReadonlySet<string> {
+  const settings = useRows<BudgetSetting>('budget_settings', { emptyOnError: true });
+  return useMemo(() => new Set(parseReceipts(settings ?? []).map((r) => r.transactionId)), [settings]);
+}
+
 /** See ReceiptStore for what each does. */
 export function useReceiptActions() {
   const store = useReceiptStore();
