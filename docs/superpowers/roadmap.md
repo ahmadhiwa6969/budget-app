@@ -241,8 +241,8 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
   own ("Taskbar"), and in some boots that window stayed twice as high as the bar, so its invisible half took the presses on the lower half of
   Continue (10 of 10 such boots; with a normal bar 158 of 158 presses worked; runs 51846854967 and 51851641378). The driver caused it: it
   switched to three buttons while the launcher was starting. It now does so once the phone is at rest: 0 of 72 boots, before 10 of 96.
-- Before each press on the app the driver asks Android which window would get it, and fails with that window's name if it isn't the app's.
-  It no longer presses Continue a second time, so a press that the app itself loses fails the journey.
+- Before each press on the app the driver asks Android which window would get it, and fails with that window's name if it isn't the one it
+  has just read. It no longer presses Continue a second time, so a press that the app itself loses fails the journey.
 - On a real phone the same fault of a launcher would take presses just above the navigation bar in every app, until the launcher or the phone
   starts anew. The app can't see it: Android reports the normal height of the bar. Never seen on a real phone.
 - Open: one crash on the way back into the locked app (2026-12-25, run 51818613897; 161 more returns without one). The likely cause is taken away

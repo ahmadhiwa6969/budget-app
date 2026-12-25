@@ -183,16 +183,18 @@ class Phone:
         return node
 
     def reaches(self, node: Node, x: int, y: int) -> None:
-        """Another window over the app, which may be invisible, would take the press: it says nothing about the app then."""
+        """Another window over the one that was read, which may be invisible, would take the press: it says nothing about the app then."""
+        # The app's, or the launcher's: a widget's views stand in that one, and have the app's name all the same.
+        window = _node(ET.fromstring(self.xml)).children[0].package
         taker = ""
 
-        def is_ours() -> bool:
+        def is_clear() -> bool:
             nonlocal taker
             taker = window_at(self.sh("dumpsys input"), x, y)
-            return APP in taker
+            return window in taker
 
         try:
-            self.until(is_ours, "", seconds=5)  # a window that is just closing
+            self.until(is_clear, "", seconds=5)  # a window that is just closing
         except Failed:
             raise Failed(f"A press on {node.text or node.desc or node.id!r} at {x}, {y} would go to another window: {taker!r}") from None
 
