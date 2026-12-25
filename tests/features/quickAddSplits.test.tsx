@@ -531,6 +531,74 @@ describe('an existing split', () => {
     });
   });
 
+  describe('a whole payment on the web, with the reply of its save lost', () => {
+    /** The write lands, the form is told that it failed, and the screen doesn't hear of it. */
+    const loseReply = (w: World, method: 'replaceSplits' | 'updateTransaction' | 'addTransaction') => {
+      const real = w.s[method].bind(w.s) as (...a: unknown[]) => Promise<unknown>;
+      const list = w.repo.list.bind(w.repo);
+      jest.spyOn(w.s, method as never).mockImplementationOnce((async (...a: unknown[]) => {
+        const old = await list<Transaction>('transactions');
+        const spy = jest
+          .spyOn(w.repo, 'list')
+          .mockImplementation(((table: never, where: never) => (table === 'transactions' && !where ? Promise.resolve(old) : list(table, where))) as never);
+        hear = () => spy.mockRestore();
+        await real(...a);
+        throw new Error('Network request failed');
+      }) as never);
+    };
+    let hear = () => {};
+    const failed = () => screen.findByText('Network request failed');
+    const whole = (more: object = {}) =>
+      mount(async (w) => ({ id: (await w.s.addTransaction({ accountId: w.usd.id, date: today(), amount: -1000, categoryId: w.cat('Fuel'), ...more })).id }));
+
+    test("splitting it, then Don't split: it is one payment again, with its category", async () => {
+      const w = await whole();
+      loseReply(w, 'replaceSplits');
+      await press('Split');
+      await press(/^Part 1, /);
+      await typePart('4');
+      await pick(2, 'Rent');
+      await press(/^Part 2, /);
+      await press('Rest · $6.00');
+      await press('Done');
+      await press('Save changes');
+      await failed();
+      await press(/^Category, Split/);
+      await press("Don't split");
+      await press('Save changes');
+      await closed();
+      hear();
+      expect(await payments(w.repo)).toMatchObject([{ kind: 'normal', categoryId: w.cat('Fuel'), amount: -1000 }]);
+      expect(await partsOf(w.repo)).toEqual([]);
+    });
+
+    test('a new rate, then the old one: the old one is written', async () => {
+      const w = await whole();
+      loseReply(w, 'updateTransaction');
+      await press(/^Rate, /);
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1400');
+      await press('Save changes');
+      await failed();
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1500');
+      await press('Save changes');
+      await closed();
+      hear();
+      expect(await payments(w.repo)).toMatchObject([{ rateMilli: 1_500_000, amountIqd: -15_000 }]);
+    });
+
+    test('a new payment: saving it again gives no second one', async () => {
+      const w = await mount();
+      loseReply(w, 'addTransaction');
+      await type('5', '000');
+      await press('Save expense');
+      await failed();
+      await press('Save expense');
+      await closed();
+      hear();
+      expect(await payments(w.repo)).toHaveLength(1);
+    });
+  });
+
   test('parts that add up in dollars but not in dinars get their dinars back when the payment is saved', async () => {
     const w = await edit((w, id) => alter(w, id, 1, { amountIqd: -8_000 }));
     expect(button('Category, Split (2)')).toBeTruthy();

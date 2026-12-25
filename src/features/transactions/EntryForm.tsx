@@ -84,7 +84,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const [explicit, setExplicit] = useState(resumed?.explicit ?? !!edit);
   const [rateText, setRateText] = useState<string | null>(resumed?.rateText ?? null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
-  const { written, unfinished, unlessSaving } = common.save;
+  const { written, newId, unfinished, unlessSaving } = common.save;
   const { photos } = common;
 
   const account = data.accounts.find((a) => a.id === accountId);
@@ -100,7 +100,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       : null,
   );
   const [splits, setSplits] = useState(resumed ? resumed.splits : stored);
-  // Once a save of the parts was tried, the web can hold half of it: from then on all of them are written.
+  // Once a save of the money was tried, the web can hold it, or half of it: from then on all that is shown is written.
   const [isWriteTried, setWriteTried] = useState(false);
 
   const rtaId = data.categories.find((c) => c.systemKey === 'rta')?.id ?? null;
@@ -207,7 +207,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         : null;
       const row = {
         // Saved by an earlier try whose schedule failed: that row gets what the form says now, instead of a second one.
-        id: written.current?.row.id,
+        id: written.current?.row.id ?? newId,
         accountId: account!.id,
         date: common.date,
         time: common.time,
@@ -256,14 +256,16 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             ? await services.replaceSplits(edit.id, { ...rest, amount, splits: subs })
             : await services.updateTransaction(edit.id, rest);
         } else {
+          setWriteTried(true);
           changed = await services.updateTransaction(edit.id, {
             amount,
             date: common.date,
             // Only a changed category is sent: the stored one (and payee learning) stays otherwise.
-            categoryId: category !== edit.categoryId ? category : undefined,
+            categoryId: isWriteTried || category !== edit.categoryId ? category : undefined,
             name,
             payeeName: payee,
             rateMilli: newRate,
+            isUnsplit: isWriteTried,
             force,
           });
         }

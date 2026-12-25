@@ -1166,3 +1166,83 @@ describe('captured rows', () => {
     expect(seen.mock.calls).toEqual([['transactions']]);
   });
 });
+
+describe('writes that are cut off on the web', () => {
+  /** Without transactions, as on the web. Write number `at` fails: before it reached the server, or after (its answer is lost). */
+  function web(repo: Repository) {
+    const cut = { at: Infinity, isWritten: false, n: 0 };
+    const write = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A) => {
+      const isCut = ++cut.n === cut.at;
+      if (isCut && !cut.isWritten) throw new Error('no answer');
+      const r = await fn(...a);
+      if (isCut) throw new Error('no answer');
+      return r;
+    };
+    const self: Repository = {
+      ...repo,
+      upsert: write(repo.upsert as any) as any,
+      upsertMany: write(repo.upsertMany as any) as any,
+      softDelete: write(repo.softDelete),
+      transaction: (fn) => fn(self),
+      isPiecemeal: true,
+    };
+    return { self, cut };
+  }
+  const cuts = [1, 2, 3, 4, 5, 6].flatMap((n) => [[n, false], [n, true]] as const);
+
+  async function world(at: number, isWritten: boolean) {
+    const { repo } = await seeded();
+    const { self, cut } = web(repo);
+    const s = createServices(self, (c) => RATES[c]!);
+    const usd = await s.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
+    const [a, b] = (await repo.list<Category>('categories')).filter((c) => !c.systemKey).map((c) => c.id);
+    const row = { accountId: usd.id, date: D, amount: -1000, categoryId: a };
+    const splits = [{ categoryId: a, amount: -400 }, { categoryId: b, amount: -600 }];
+    const parts = async (id: string) => (await repo.list<Subtransaction>('subtransactions', { transactionId: id })).sort((x, y) => (x.id < y.id ? -1 : 1));
+    const get = async (id: string) => (await repo.get<Transaction>('transactions', id))!;
+    /** Fails or not, depending on how many writes it has; a split is never without its parts. */
+    const cutOff = async (work: () => Promise<unknown>) => {
+      Object.assign(cut, { at, isWritten, n: 0 });
+      await work().catch((e) => expect(e.message).toBe('no answer'));
+      cut.at = Infinity;
+      for (const t of await repo.list<Transaction>('transactions')) if (t.kind === 'split') expect((await parts(t.id)).length).toBeGreaterThanOrEqual(2);
+    };
+    return { s, repo, row, splits, parts, get, cutOff, a, b };
+  }
+
+  test.each(cuts)('splitting a payment, write %i (written: %s): again, or not split after all', async (at, isWritten) => {
+    for (const again of ['split', 'unsplit'] as const) {
+      const w = await world(at, isWritten);
+      const { id } = await w.s.addTransaction(w.row);
+      await w.cutOff(() => w.s.replaceSplits(id, { amount: -1000, splits: w.splits, rateMilli: 1_400_000 }));
+      if (again === 'split') {
+        await w.s.replaceSplits(id, { amount: -1000, splits: w.splits, rateMilli: 1_400_000 });
+        expect(await w.get(id)).toMatchObject({ kind: 'split', categoryId: null, amountIqd: -14_000 });
+        expect((await w.parts(id)).map((p) => [p.categoryId, p.amountIqd])).toEqual([[w.a, -5_600], [w.b, -8_400]]);
+      } else {
+        await w.s.updateTransaction(id, { amount: -1000, categoryId: w.a, rateMilli: 1_310_000, isUnsplit: true });
+        expect(await w.get(id)).toMatchObject({ kind: 'normal', categoryId: w.a, rateMilli: 1_310_000, amountIqd: -13_100 });
+        expect(await w.parts(id)).toEqual([]);
+      }
+    }
+  });
+
+  test.each(cuts)("another set of parts, write %i (written: %s): never without parts, and a repeat leaves only the new ones", async (at, isWritten) => {
+    const w = await world(at, isWritten);
+    const { id } = await w.s.addTransaction({ ...w.row, categoryId: null, splits: w.splits });
+    const next = { amount: -1000, splits: [{ categoryId: w.b, amount: -300 }, { categoryId: w.a, amount: -700 }] };
+    await w.cutOff(() => w.s.replaceSplits(id, next));
+    await w.s.replaceSplits(id, next);
+    expect((await w.parts(id)).map((p) => p.amount)).toEqual([-300, -700]);
+  });
+
+  test.each(cuts)('a new split payment, write %i (written: %s): the same id again gives one payment with its parts once', async (at, isWritten) => {
+    const w = await world(at, isWritten);
+    const input = { ...w.row, id: '01900000-0000-7000-8000-000000000001', categoryId: null, splits: w.splits };
+    const before = (await w.repo.list('transactions')).length;
+    await w.cutOff(() => w.s.addTransaction(input));
+    await w.s.addTransaction(input);
+    expect(await w.repo.list('transactions')).toHaveLength(before + 1);
+    expect((await w.parts(input.id)).map((p) => p.amount)).toEqual([-400, -600]);
+  });
+});
