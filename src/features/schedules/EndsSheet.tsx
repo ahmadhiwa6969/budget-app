@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
-import { Button, Chip, Sheet } from '../../ui/components';
+import { Text, View } from 'react-native';
+import { Button, Chip, LineInput, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { DatePickerSheet } from '../transactions/DatePickerSheet';
 import type { Ends } from './repeatDraft';
@@ -43,7 +43,7 @@ export function EndsSheet({
           <View style={sheetStyles.section}>
             <View style={sheetStyles.row}>
               <Text style={sheetStyles.label}>After</Text>
-              <TextInput
+              <LineInput
                 accessibilityLabel="Times"
                 value={text}
                 onChangeText={setText}

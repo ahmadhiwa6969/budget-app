@@ -25,18 +25,19 @@
     <item name="android:textColor">@color/budget_widget_ink</item>
     <item name="android:textSize">11sp</item>
   </style>
-  <!-- A chip is a frame (weight) holding the label and a category dot. -->
+  <!-- A chip is a frame holding the label and a category dot: as wide as its name needs, plus an even share of what is left (weight).
+       QuickAddRenderer measures with these sizes. -->
   <style name="BudgetWidgetChipFrame">
-    <item name="android:layout_width">0dp</item>
+    <item name="android:layout_width">wrap_content</item>
     <item name="android:layout_height">match_parent</item>
     <item name="android:layout_weight">1</item>
     <item name="android:layout_marginEnd">3dp</item>
   </style>
   <style name="BudgetWidgetChipDot">
-    <item name="android:layout_width">10dp</item>
-    <item name="android:layout_height">10dp</item>
+    <item name="android:layout_width">8dp</item>
+    <item name="android:layout_height">8dp</item>
     <item name="android:layout_gravity">center_vertical|start</item>
-    <item name="android:layout_marginStart">7dp</item>
+    <item name="android:layout_marginStart">5dp</item>
     <item name="android:src">@drawable/qa_dot</item>
     <item name="android:visibility">gone</item>
   </style>

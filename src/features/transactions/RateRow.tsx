@@ -1,6 +1,7 @@
 import React from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
+import { LineInput } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { formatRate, rateToText } from './format';
 import { FormRow } from './parts';
@@ -31,7 +32,7 @@ export function RateRow({
   return (
     <View style={styles.row}>
       <Text style={styles.label}>{`Rate (IQD per 1 ${currency})`}</Text>
-      <TextInput
+      <LineInput
         accessibilityLabel="Rate"
         value={text}
         onChangeText={onText}

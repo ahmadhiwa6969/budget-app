@@ -1,9 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
-import { Button, Chip, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
+import { Button, Chip, closeKeyboard, Keypad, LineInput, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
@@ -32,7 +32,10 @@ export function ModeTabs({ mode, allowed, onChange }: { mode: AddMode; allowed: 
             onPress={() => onChange(m.mode)}
             style={[styles.tab, selected && styles.tabSelected]}
           >
-            <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{m.label}</Text>
+            {/* Four words side by side: large text grows only as far as they fit, all to the same size. */}
+            <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={[styles.tabText, selected && styles.tabTextSelected]}>
+              {m.label}
+            </Text>
           </Pressable>
         );
       })}
@@ -83,7 +86,7 @@ export function AmountHeader({
         </View>
       </Pressable>
       {onName ? (
-        <TextInput
+        <LineInput
           accessibilityLabel="Name / note"
           value={name}
           onChangeText={onName}
@@ -155,12 +158,12 @@ export function NameRow({
 }: {
   value: string;
   onChange: (s: string) => void;
-  field?: Pick<React.ComponentProps<typeof TextInput>, 'onFocus' | 'onBlur'>;
+  field?: Pick<React.ComponentProps<typeof LineInput>, 'onFocus' | 'onBlur'>;
 }) {
   return (
     <View style={styles.nameRow}>
       <Text style={styles.switchLabel}>Name</Text>
-      <TextInput
+      <LineInput
         accessibilityLabel="Name"
         value={value}
         onChangeText={onChange}
@@ -272,7 +275,8 @@ const styles = StyleSheet.create({
   },
   tab: { flex: 1, minHeight: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   tabSelected: { backgroundColor: theme.color.ink },
-  tabText: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
+  // Centred: Android leaves text that it made smaller at the left of its place.
+  tabText: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2, textAlign: 'center' },
   tabTextSelected: { fontFamily: theme.font.semibold, color: theme.color.surface },
   amountRow: {
     flexDirection: 'row',

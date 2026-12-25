@@ -1,5 +1,6 @@
 import type { ErrorBoundaryProps } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
+import { type ColorValue, Text, useWindowDimensions } from 'react-native';
 
 import { useDataStatus } from '../../src/features/data';
 import { SideNav } from '../../src/features/shell/SideNav';
@@ -7,11 +8,20 @@ import { useWideLayout } from '../../src/features/shell/useWideLayout';
 import { StatusScreen } from '../../src/features/StatusScreen';
 import { theme } from '../../src/ui/theme';
 
+/** Four words side by side: large text grows only as far as they fit. */
+const LargeLabel = ({ color, children }: { color: ColorValue; children: string }) => (
+  <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.3} style={[LABEL, { color }]}>
+    {children}
+  </Text>
+);
+const LABEL = { fontFamily: theme.font.semibold, fontSize: 13, textAlign: 'center' } as const;
+
 export default function TabsLayout() {
   // Tab screens read the budget through the data hooks: wait until the repository is loaded.
   const data = useDataStatus();
   // ≥1024 px: a left side navigation instead of the bottom tab bar (the Plan route adds a register).
   const wide = useWideLayout();
+  const isLarge = useWindowDimensions().fontScale > 1;
   if (data.error)
     return (
       <StatusScreen
@@ -37,6 +47,7 @@ export default function TabsLayout() {
           minHeight: 56,
         },
         tabBarLabelStyle: { fontFamily: theme.font.semibold, fontSize: 13 },
+        ...(isLarge && { tabBarLabel: LargeLabel }),
         tabBarIconStyle: { display: 'none' },
         tabBarIcon: () => null,
       }}

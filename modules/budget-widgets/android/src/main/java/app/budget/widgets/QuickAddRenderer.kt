@@ -4,11 +4,13 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import app.budget.widgets.core.ChipFit
 import app.budget.widgets.core.Keypad
 import app.budget.widgets.core.LoanKind
 import app.budget.widgets.core.Snapshot
@@ -22,7 +24,6 @@ internal object QuickAddRenderer {
   const val FAILED = "Couldn't save — tap to open"
   const val QUEUED = "Queued — saves when Budget opens"
   const val STALLED = "Couldn't start saving — open Budget to finish"
-
 
   private val TABS = intArrayOf(R.id.qa_tab_0, R.id.qa_tab_1, R.id.qa_tab_2, R.id.qa_tab_3)
   private val CHIP_FRAMES = intArrayOf(R.id.qa_chipf_0, R.id.qa_chipf_1, R.id.qa_chipf_2, R.id.qa_chipf_3)
@@ -45,6 +46,14 @@ internal object QuickAddRenderer {
   private const val SLOT_STATUS = 31
   private const val SLOT_OPEN = 32
   private const val SLOTS = 40
+
+  // Sizes in dp, as in budget_widgets_styles.xml and widget_quick_add.xml.
+  private const val CHIP_TEXT_SP = 11f
+  private const val CHIP_PADDING = 6
+  private const val DOT_CHIP_START = 16 // 5 + the dot's 8 + 3
+  private const val DOT_CHIP_END = 5
+  private const val CHIP_GAP = 3
+  private const val BESIDE_CHIPS = 20 + 33 // the widget's padding, and → with its margin
 
   private fun dp(context: Context, v: Int) = (v * context.resources.displayMetrics.density).toInt()
 
@@ -97,7 +106,7 @@ internal object QuickAddRenderer {
       setBoolean(R.id.qa_save, "setEnabled", state.canSave)
     }
 
-  private class Chip(val text: String, val selected: Boolean, val click: PendingIntent, val dot: Int? = null)
+  private class Chip(val name: String, val text: String, val selected: Boolean, val click: PendingIntent, val dot: Int? = null)
 
   fun full(context: Context, widgetId: Int, state: WidgetState, snap: Snapshot, options: Bundle?): RemoteViews {
     val v = RemoteViews(context.packageName, R.layout.widget_quick_add)
@@ -106,7 +115,6 @@ internal object QuickAddRenderer {
     val onInk = context.getColor(R.color.budget_widget_on_ink)
     val onAccent = context.getColor(R.color.budget_widget_on_accent)
     val compact = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) ?: 0).let { it in 1 until 250 }
-    val narrow = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).let { it in 1 until 250 }
 
     // Tabs
     Tab.entries.forEachIndexed { i, tab ->
@@ -123,15 +131,18 @@ internal object QuickAddRenderer {
     val chips = ArrayList<Chip>()
     val picks = ArrayList<Pair<String, PendingIntent>>()
     var more = false
+    val paint = Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, CHIP_TEXT_SP, context.resources.displayMetrics) }
+    val textWidth = { text: String -> paint.measureText(text) }
     when (state.tab) {
       Tab.EXPENSE, Tab.INCOME -> {
         val ids = (if (state.tab == Tab.EXPENSE) snap.expenseChips else snap.incomeChips)
           .filter { id -> state.categoryChoices(snap).any { it.id == id } }
-        // A category picked with → stays visible as the first chip.
-        val picked = state.categoryId
-        val shown = if (picked != null && picked !in ids) listOf(picked) + ids else ids
-        shown.take(4).forEachIndexed { i, id ->
-          chips += Chip(name(id) ?: "", id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id), CategoryDot.color(snap.category(id)?.color, muted))
+        // The narrowest it is on this phone; else the least it can be made.
+        val width = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).takeIf { it > 0 } ?: 250
+        val room = dp(context, width - BESIDE_CHIPS).toFloat()
+        val around = dp(context, DOT_CHIP_START + DOT_CHIP_END + CHIP_GAP + 1).toFloat() // 1 for what the launcher rounds
+        ChipFit.fit(ids, state.categoryId, room, around, { name(it) ?: "" }, textWidth).forEachIndexed { i, (id, text) ->
+          chips += Chip(name(id) ?: "", text, id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id), CategoryDot.color(snap.category(id)?.color, muted))
         }
         more = true
         picks += accountChip to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
@@ -146,7 +157,7 @@ internal object QuickAddRenderer {
       }
       Tab.LOAN -> {
         LoanKind.entries.forEachIndexed { i, k ->
-          chips += Chip(k.label, k == state.loanKind, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_LOAN_KIND, k.name))
+          chips += Chip(k.label, ChipFit.lines(k.label, textWidth), k == state.loanKind, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_LOAN_KIND, k.name))
         }
         val person = state.personChoices(snap).firstOrNull { it.id == state.personId }?.name
         picks += "${person ?: "Person"} ›" to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_PERSON)
@@ -158,7 +169,7 @@ internal object QuickAddRenderer {
     }
     CHIPS.forEachIndexed { i, id ->
       val chip = chips.getOrNull(i)
-      if (chip == null || (narrow && i == 3)) {
+      if (chip == null) {
         v.setViewVisibility(CHIP_FRAMES[i], View.GONE)
       } else {
         v.setViewVisibility(CHIP_FRAMES[i], View.VISIBLE)
@@ -167,8 +178,12 @@ internal object QuickAddRenderer {
         // (Everyday, Goals): invert the dot to white there so it never disappears into the fill.
         if (chip.dot != null) v.setInt(DOTS[i], "setColorFilter", if (chip.selected) onAccent else chip.dot)
         // Room for the dot before the centred name.
-        v.setViewPadding(id, if (chip.dot == null) dp(context, 6) else dp(context, 19), 0, dp(context, 6), 0)
+        if (chip.dot == null) v.setViewPadding(id, dp(context, CHIP_PADDING), 0, dp(context, CHIP_PADDING), 0)
+        else v.setViewPadding(id, dp(context, DOT_CHIP_START), 0, dp(context, DOT_CHIP_END), 0)
         v.setTextViewText(id, chip.text)
+        v.setContentDescription(id, chip.name)
+        // If it gets narrower than it was measured, a single word ends in dots instead of breaking.
+        v.setInt(id, "setMaxLines", chip.text.lines().size)
         v.setInt(id, "setBackgroundResource", if (chip.selected) R.drawable.qa_chip_selected else R.drawable.qa_chip)
         v.setTextColor(id, if (chip.selected) onAccent else ink)
         v.setOnClickPendingIntent(id, chip.click)

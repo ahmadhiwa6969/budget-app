@@ -22,7 +22,7 @@ const config: ExpoConfig = {
     allowBackup: false,
     versionCode: 1,
     adaptiveIcon: {
-      backgroundColor: '#F6F5F1',
+      backgroundColor: '#1F7A4D',
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundImage: './assets/images/android-icon-background.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -31,8 +31,9 @@ const config: ExpoConfig = {
     // Android 13+: bill reminders (expo-notifications) need the runtime notification permission.
     permissions: ['android.permission.POST_NOTIFICATIONS'],
     // Up to Android 12 this is access to all photos. Packages declare it; the photo and file pickers do without. (WRITE_EXTERNAL_STORAGE
-    // stays: the camera asks for it up to Android 9.)
-    blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE'],
+    // stays: the camera asks for it up to Android 9.) SYSTEM_ALERT_WINDOW, drawing over other apps, comes with Expo's template for its
+    // developer tools; debug builds have it in a manifest of their own.
+    blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.SYSTEM_ALERT_WINDOW'],
   },
   web: { output: 'single', favicon: './assets/images/favicon.png' },
   plugins: [
@@ -51,7 +52,7 @@ const config: ExpoConfig = {
     ...(withCapture ? ['./modules/notification-capture/plugin/withNotificationCapture'] : []),
     // Listed for this alone: a package that is installed adds the microphone by itself. The camera is in its own manifest.
     ['expo-image-picker', { microphonePermission: false, photosPermission: false }],
-    ['expo-notifications', { icon: './assets/images/android-icon-monochrome.png', defaultChannel: 'bills' }],
+    ['expo-notifications', { icon: './assets/images/notification-icon.png', defaultChannel: 'bills' }],
   ],
   experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },
   ...(projectId ? { extra: { eas: { projectId } } } : {}),

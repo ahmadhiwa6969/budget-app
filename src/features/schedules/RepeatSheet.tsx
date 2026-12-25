@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { REPEAT_PRESETS } from '../../domain/schedule';
 import type { ScheduleRule } from '../../domain/types';
-import { Button, Chip, Sheet } from '../../ui/components';
+import { Button, Chip, LineInput, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 
 type Unit = 'day' | 'week' | 'month';
@@ -54,7 +54,7 @@ export function RepeatSheet({
           <View style={sheetStyles.section}>
             <View style={sheetStyles.row}>
               <Text style={sheetStyles.label}>Every</Text>
-              <TextInput
+              <LineInput
                 accessibilityLabel="Every"
                 value={text}
                 onChangeText={setText}
