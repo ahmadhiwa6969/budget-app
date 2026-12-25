@@ -66,19 +66,19 @@ jobs:
   phone:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: p1, screen: 1080 2340 480 1.0 }
-          - { name: p2, screen: 1080 2340 480 1.0 }
-          - { name: p3, screen: 1080 2340 480 1.0 }
-          - { name: p4, screen: 1080 2340 480 1.0 }
-          - { name: p5, screen: 1080 2340 480 1.0 }
-          - { name: p6, screen: 720 1280 320 1.5 }
-          - { name: p7, screen: 720 1280 320 1.5 }
-          - { name: p8, screen: 720 1280 320 1.5 }
+          - { name: old1, script: start-old.sh, screen: 1080 2340 480 1.0 }
+          - { name: old2, script: start-old.sh, screen: 1080 2340 480 1.0 }
+          - { name: old3, script: start-old.sh, screen: 1080 2340 480 1.0 }
+          - { name: new1, script: start-emulator.sh, screen: 1080 2340 480 1.0 }
+          - { name: new2, script: start-emulator.sh, screen: 1080 2340 480 1.0 }
+          - { name: new3, script: start-emulator.sh, screen: 1080 2340 480 1.0 }
+          - { name: new4, script: start-emulator.sh, screen: 1080 2340 480 1.0 }
+          - { name: new5, script: start-emulator.sh, screen: 720 1280 320 1.5 }
     name: phone (${{ matrix.name }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -92,7 +92,7 @@ jobs:
           sudo chmod 666 /dev/kvm
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Probe
-        run: python3 tests/device/probe_bar.py device-test.apk device-results 24 ${{ matrix.screen }}
+        run: python3 tests/device/probe_bar.py ${{ matrix.script }} device-test.apk device-results 45 ${{ matrix.screen }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
