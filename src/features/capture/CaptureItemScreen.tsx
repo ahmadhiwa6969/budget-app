@@ -1,5 +1,5 @@
-import { type Href, useNavigation, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { type Href, useRouter } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { CAPTURE_FAILED } from '../../data/captureStore';
 import { postedDate, readMessage } from '../../domain/capture/decide';
@@ -12,6 +12,7 @@ import { registerItems } from '../accounts/balances';
 import { ScreenHeader } from '../categories/ScreenHeader';
 import { screen } from '../settings/styles';
 import { useAction } from '../shared/useAction';
+import { useLeaveOnce } from '../shared/useLeaveOnce';
 import { AccountPicker } from '../transactions/AccountPicker';
 import { CategoryPicker } from '../transactions/CategoryPicker';
 import { DateRow } from '../transactions/DatePickerSheet';
@@ -41,22 +42,13 @@ export function CaptureItemScreen({ id }: { id: string }) {
   const [pressed, setPressed] = useState<string | null>(null);
   /** What the owner acted on. It stays on screen until the action failed or the screen is gone. */
   const [acted, setActed] = useState<{ item: CaptureItem; ctx: Context } | null>(null);
-  const hasLeft = useRef(false);
-  useEffect(() => {
-    hasLeft.current = false; // effects run twice in development
-    return () => void (hasLeft.current = true);
-  }, []);
-
-  // Android's back button takes the screen away before it unmounts: an action that ends just then must not go back again.
-  const navigation = useNavigation<{ addListener(type: 'beforeRemove', cb: () => void): () => void }>();
-  useEffect(() => navigation.addListener('beforeRemove', () => void (hasLeft.current = true)), [navigation]);
-
-  const leave = () => {
-    if (hasLeft.current) return;
-    hasLeft.current = true;
-    if (router.canGoBack()) router.back();
-    else router.replace('/captured' as Href);
-  };
+  // An action that ends when Back, or another screen, was quicker must not go back a second time.
+  const leave = useLeaveOnce(
+    useCallback(() => {
+      if (router.canGoBack()) router.back();
+      else router.replace('/captured' as Href);
+    }, [router]),
+  );
 
   const item = ctx?.items.find((i) => i.id === id && isOpen(i));
   const shown = acted ?? (item && ctx ? { item, ctx } : null);
