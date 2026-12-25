@@ -19,12 +19,19 @@ import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
 export type SessionUser = { id: string; email: string | null };
 
+/** What is only on this phone. `photos` is null when they couldn't be counted, which is never the same as none. */
+export type Unsent = { hasChanges: boolean; photos: number | null };
+export type AccountConflict = Unsent & { oldAccount: string };
+
 /** Thrown by signOut when local changes or photos could not be sent; retry with { force: true } to discard them. */
 export class UnsyncedChangesError extends Error {
-  /** `photos`: how many would be lost. */
-  constructor(readonly photos = 0) {
+  readonly hasChanges: boolean;
+  readonly photos: number | null;
+  constructor({ hasChanges, photos }: Unsent) {
     super("You have changes that haven't synced.");
     this.name = 'UnsyncedChangesError';
+    this.hasChanges = hasChanges;
+    this.photos = photos;
   }
 }
 
@@ -48,11 +55,13 @@ async function clearSignedOut(db: Db | null, { keepCapture = false } = {}): Prom
   await cancelAllReminders();
 }
 
-/** How many photos are only on this phone. Without the phone's files there are none. */
-const unsentPhotos = async (db: Db): Promise<number> => {
+/** Null when nothing would be lost. */
+async function findUnsent(db: Db): Promise<Unsent | null> {
+  const hasChanges = (await readOutbox(db, 1)).length > 0;
   const budgetId = await getSetting(db, KEY_BUDGET);
-  return budgetId ? countUnsentPhotos(db, budgetId).catch(() => 0) : 0;
-};
+  const photos = budgetId ? await countUnsentPhotos(db, budgetId).catch(() => null) : 0;
+  return hasChanges || photos !== 0 ? { hasChanges, photos } : null;
+}
 
 type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error'>;
 const INITIAL: State = {
@@ -80,9 +89,9 @@ export type Session = {
   retryBudget(): Promise<void>;
   /**
    * Set when a different account signs in while this device holds the previous account's
-   * unsynced changes. Resolve with eraseAndContinue() or cancelAccountSwitch().
+   * unsynced changes or photos. Resolve with eraseAndContinue() or cancelAccountSwitch().
    */
-  accountConflict: { oldAccount: string } | null;
+  accountConflict: AccountConflict | null;
   /** Wipe the previous account's data (and its unsynced changes), then continue as the new user. */
   eraseAndContinue(): Promise<void>;
   /** Sign the new user out and keep the previous account's data. */
@@ -277,13 +286,14 @@ export function SessionProvider({
       if (d) {
         const prev = await getSetting(d, KEY_USER);
         if (prev && prev !== user.id) {
-          if ((await readOutbox(d, 1)).length > 0 || (await unsentPhotos(d)) > 0) {
+          const unsent = await findUnsent(d);
+          if (unsent) {
             // Never erase another account's unsynced changes or photos without asking.
             adopted.current = null;
             pending.current = user;
             const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
             update({ user: null, budgetId: null });
-            patch({ accountConflict: { oldAccount } });
+            patch({ accountConflict: { oldAccount, ...unsent } });
             await clearSignedOut(d);
             return;
           }
@@ -424,10 +434,10 @@ export function SessionProvider({
               // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
               await syncRef.current?.stop();
               stopCapture();
-              const photos = opts?.force ? 0 : await unsentPhotos(d);
-              if (!opts?.force && (photos > 0 || (await readOutbox(d, 1)).length > 0)) {
+              const unsent = opts?.force ? null : await findUnsent(d);
+              if (unsent) {
                 syncRef.current?.start(); // still signed in: keep syncing
-                throw new UnsyncedChangesError(photos);
+                throw new UnsyncedChangesError(unsent);
               }
             }
             isSigningOut.current = true;

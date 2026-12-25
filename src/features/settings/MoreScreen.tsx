@@ -6,8 +6,9 @@ import { Button, ListRow, Sheet, useTipStore } from "../../ui/components";
 import { readAppearanceChoice } from "../../ui/appearanceStore";
 import { theme } from "../../ui/theme";
 import { useSyncStatus } from "../data";
+import { photosLost } from "../receipts/words";
 import { signOutLosses } from "../restore/sessionCopies";
-import { copiesDeleted, photosLost, RESTORE_UNSENT } from "../restore/words";
+import { copiesDeleted, RESTORE_UNSENT } from "../restore/words";
 import {
   UnsyncedChangesError,
   useSession,
@@ -70,6 +71,7 @@ export function MoreScreen() {
   const [confirm, setConfirm] = useState({
     isOpen: false,
     isUnsynced: false,
+    isForced: false,
     lines: [] as string[],
   });
   const closeConfirm = () => setConfirm((c) => ({ ...c, isOpen: false }));
@@ -99,19 +101,18 @@ export function MoreScreen() {
     try {
       const lines = isAsked ? [] : await lossLines();
       if (lines.length > 0)
-        setConfirm({ isOpen: true, isUnsynced: false, lines });
+        setConfirm({ isOpen: true, isUnsynced: false, isForced: false, lines });
       else await session.signOut({ force });
     } catch (e) {
-      if (e instanceof UnsyncedChangesError)
+      if (e instanceof UnsyncedChangesError) {
+        const photos = photosLost(e.photos);
         setConfirm({
           isOpen: true,
-          isUnsynced: true,
-          lines: [
-            ...(e.photos > 0 ? [photosLost(e.photos)] : []),
-            ...(await lossLines()),
-          ],
+          isUnsynced: e.hasChanges,
+          isForced: true,
+          lines: [...(photos ? [photos] : []), ...(await lossLines())],
         });
-      else setError(e instanceof Error ? e.message : String(e));
+      } else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -253,10 +254,14 @@ export function MoreScreen() {
             <Button
               variant="dark"
               label={
-                confirm.isUnsynced ? "Sign out and lose changes" : "Sign out"
+                confirm.isUnsynced
+                  ? "Sign out and lose changes"
+                  : confirm.isForced
+                    ? "Sign out anyway"
+                    : "Sign out"
               }
               onPress={() =>
-                void signOut({ isAsked: true, force: confirm.isUnsynced })
+                void signOut({ isAsked: true, force: confirm.isForced })
               }
             />
             <Button variant="ghost" label="Cancel" onPress={closeConfirm} />

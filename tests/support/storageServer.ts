@@ -10,6 +10,11 @@ export function storageServer(pg: TestPg) {
   const files = new Map<string, Uint8Array>();
   const state = {
     log: [] as string[],
+    /** Requests that were ended from here. As in the app, nobody hears of an answer after that. */
+    aborted: [] as string[],
+    /** How many are under way, and the most that ever were at once. */
+    open: 0,
+    maxOpen: 0,
     /** Called before each request; it can wait, throw as a lost connection does, or give another answer. */
     before: async (_what: string): Promise<Response | void> => {},
     /** Called when the server is done, before the answer arrives. */
@@ -56,7 +61,23 @@ export function storageServer(pg: TestPg) {
     const path = decodeURIComponent(url.split('/object/')[1]);
     const what = method === 'DELETE' ? `DELETE ${(JSON.parse(init.body as string).prefixes as string[]).join(' ')}` : `${method} ${path.replace(/^receipts\//, '')}`;
     state.log.push(what);
-    return (await state.before(what)) ?? (await answer(method, path, init).then(async (r) => (await state.after(what)) ?? r));
+    const { signal } = init;
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    state.maxOpen = Math.max(state.maxOpen, ++state.open);
+    const ended = new Promise<never>((_, reject) => {
+      signal?.addEventListener('abort', () => {
+        state.aborted.push(what);
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+    const work = async () => {
+      const instead = await state.before(what);
+      if (instead) return instead;
+      if (signal?.aborted) throw new Error('It never got to the server.');
+      const answered = await answer(method, path, init);
+      return (await state.after(what)) ?? answered;
+    };
+    return Promise.race([work(), ended]).finally(() => state.open--);
   };
   return {
     client: new StorageClient('http://server/storage/v1', {}, fetcher as typeof fetch),
@@ -65,7 +86,7 @@ export function storageServer(pg: TestPg) {
     fail,
     reset() {
       files.clear();
-      Object.assign(state, { log: [], before: async () => {}, after: async () => {}, isOld: false });
+      Object.assign(state, { log: [], aborted: [], open: 0, maxOpen: 0, before: async () => {}, after: async () => {}, isOld: false });
     },
   };
 }

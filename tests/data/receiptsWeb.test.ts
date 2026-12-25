@@ -4,7 +4,7 @@
 import { createMemoryRepository } from '../../src/data/memoryRepository';
 import { NOT_A_PHOTO } from '../../src/data/receiptStore';
 import { supabaseReceipts } from '../../src/data/receiptRemote';
-import { createWebReceipts, PHOTO_NOT_SENT, PHOTO_NOT_TAKEN } from '../../src/data/receiptsWeb';
+import { createWebReceipts, PHOTO_NOT_SENT, PHOTO_NOT_TAKEN, WEB_PICTURES } from '../../src/data/receiptsWeb';
 import { createServices } from '../../src/data/services';
 import { parseReceipts, RECEIPT_LIMIT_REACHED } from '../../src/domain/receipts';
 import type { BudgetSetting } from '../../src/domain/types';
@@ -74,6 +74,41 @@ test('what can’t be added is not uploaded', async () => {
   expect(server.storage.files.size).toBe(3);
 });
 
+test('a size with a fraction, as a canvas gives it, is rounded; one that is none is refused before the upload', async () => {
+  const { store, photo } = await setup();
+  expect(await store.add({ ...photo, width: 1066.67 })).toMatchObject({ width: 1067 });
+  await expect(store.add({ ...photo, width: NaN })).rejects.toThrow(NOT_A_PHOTO);
+  await expect(store.add({ ...photo, id: '../x' })).rejects.toThrow(NOT_A_PHOTO);
+  expect(server.storage.files.size).toBe(1);
+});
+
+test('the pictures that were not looked at for longest are given back to the browser, and fetched again when wanted', async () => {
+  const { store } = await setup();
+  const n = (i: number) => ID.replace(/1$/, i.toString(16));
+  const revoke = jest.spyOn(URL, 'revokeObjectURL');
+  for (let i = 1; i <= WEB_PICTURES + 1; i++) await supabaseReceipts(server.client, BUDGET, USER).upload(n(i), JPEG);
+  for (let i = 1; i <= WEB_PICTURES; i++) await store.picture(n(i));
+  const first = await store.picture(n(1));
+  expect(revoke).not.toHaveBeenCalled();
+  await store.picture(n(WEB_PICTURES + 1));
+  expect(revoke).toHaveBeenCalledTimes(1);
+  server.storage.state.log = [];
+  expect(await store.picture(n(1))).toEqual(first);
+  expect(server.storage.state.log).toEqual([]);
+  expect(await store.picture(n(2))).toMatchObject({ state: 'ready' });
+  expect(server.storage.state.log).toHaveLength(1);
+});
+
+test('stopping ends the request that is under way', async () => {
+  const { store, photo } = await setup();
+  server.storage.state.before = () => new Promise(() => {});
+  const adding = store.add(photo).catch((e: Error) => e.message);
+  while (!server.storage.state.open) await new Promise((r) => setTimeout(r, 2));
+  await store.stop();
+  expect(await adding).toBe(PHOTO_NOT_SENT);
+  expect(server.storage.state.aborted).toHaveLength(1);
+});
+
 test('removing takes the row and leaves the picture to a phone, so that it can be undone', async () => {
   const { store, photo, photos } = await setup();
   const { id } = await store.add(photo);
@@ -117,5 +152,10 @@ test('the build for tests has no server: pictures are kept in memory', async () 
   expect(await photos()).toHaveLength(1);
   expect(await store.picture(id)).toMatchObject({ state: 'ready' });
   expect(await store.picture(ID)).toEqual({ state: 'missing' });
+  for (let i = 0; i <= WEB_PICTURES; i++) {
+    const other = await store.add({ ...photo, id: ID.replace(/1$/, i.toString(16)) });
+    await store.remove(other.id);
+  }
+  expect(await store.picture(id)).toMatchObject({ state: 'ready' }); // there is no other copy
   expect(server.storage.state.log).toEqual([]);
 });

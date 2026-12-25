@@ -73,6 +73,8 @@ reviews → APK → merge to main after tests pass.
 - 4c: scheduling one of a payee's bills hides suggestions for its others (Ruling 3; could block by payee plus similar amount).
 - 4c: a `budget_settings` pull failure marks the whole sync as failed, as for every synced table: apply 0003 before the app update.
 - 4e receipts: apply 0004 (the private bucket) before the app update. Without it photos wait on the phone and nothing else is affected.
+- 4e receipts, a limit: the app can't force a photo's bytes onto the disk before the file gets its name (`expo-file-system` has no flush). If the power
+  fails, not just the app, within seconds of adding a photo, an empty file can be left. It is then shown as not uploaded, and has to be removed.
 - 4c: unpaired Money Lover transfers and repeated lending can be suggested as bills; Not a bill clears them.
 - 4c: the month review leaves out uncategorised rows without saying so, while its Ready to Assign includes them (add a "Needs a category" line).
 - 4c: on the web, a handled review card stays handled for the next account in the same browser (`review.card` survives sign-out).

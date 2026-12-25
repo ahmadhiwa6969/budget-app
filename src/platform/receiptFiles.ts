@@ -26,6 +26,8 @@ export type ReceiptFiles = {
   /** Null when it isn't on the phone. */
   uri(id: string): string | null;
   markUploaded(id: string): void;
+  /** One that is on the phone is to be uploaded once more. */
+  markWaiting(id: string): void;
   /** Both kinds. Throws when one stays. */
   delete(id: string): void;
   /** Deletes what a crash left half written. */
@@ -119,6 +121,9 @@ export function openReceiptFiles(budgetId: string): () => Promise<ReceiptFiles> 
         if (!has(waiting)) return;
         if (has(cached)) file(waiting).delete();
         else file(waiting).rename(cached);
+      },
+      markWaiting(id) {
+        if (stateOf(id) === 'cached') file(nameOf(id, 'cached')).rename(nameOf(id, 'waiting'));
       },
       delete(id) {
         for (const state of ['waiting', 'cached'] as const) if (has(nameOf(id, state))) file(nameOf(id, state)).delete();

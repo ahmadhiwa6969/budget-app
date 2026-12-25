@@ -23,6 +23,7 @@ const REMOVE_AT_ONCE = 100;
 const REFUSED = 'receipts.refused.';
 const REMOVED = 'receipts.removed.';
 const SEEN = 'receipts.seen.';
+const STRAY = 'receipts.stray.';
 type Removed = { removedAt: string; seenAt: number; isDone?: boolean };
 
 export type ReceiptQueueDeps = {
@@ -77,20 +78,11 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
   }
 
   let isStopped = false;
-  let endWaiting = () => {};
-  let stopped = new Promise<never>(() => {});
-  function arm() {
-    stopped = new Promise((_, reject) => (endWaiting = () => reject(new RemoteError('offline'))));
-    stopped.catch(() => {}); // when nobody waits for it
-  }
-  arm();
-  /** What `work` gives, unless the queue is stopped before. */
-  const untilStopped = <T>(work: Promise<T>): Promise<T> => Promise.race([work, stopped]);
+  /** Ends the request that is under way, when the queue is stopped. */
+  let ending = new AbortController();
 
-  /** Deletes from the server, and here, what the owner removed a day ago. False when there is no connection. */
-  async function sweep(isFresh: boolean): Promise<boolean> {
-    // Changes that weren't sent, those of a restore among them, may be about these very photos.
-    if (remote && (!isFresh || (await readOutbox(db, 1)).length > 0)) return true;
+  /** Deletes from the server, and then here, what the owner removed a day ago. False when there is no connection. */
+  async function sweep(): Promise<boolean> {
     const rows = await readBudgetSettings(db, budgetId, RECEIPT_PREFIX);
     // The web removes in two writes, and was cut off after the first.
     for (const row of rows) if (!row.deleted && readReceipt(row)?.removedAt) await services.finishRemoval(row.id);
@@ -105,15 +97,15 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
     }
     if (mustWait(DELETIONS)) return true;
     for (let i = 0; i < due.length && !isStopped; i += REMOVE_AT_ONCE) {
-      // Read again, for one that was given back meanwhile.
-      const removed = new Map(removedReceipts(await readBudgetSettings(db, budgetId, RECEIPT_PREFIX)).map((r) => [r.id, r.removedAt]));
-      const ids = due.slice(i, i + REMOVE_AT_ONCE).filter((id) => removed.has(id));
-      if (!ids.length) continue;
       try {
-        if (remote) await untilStopped(remote.remove(ids));
         const f = await files();
-        for (const id of ids) {
-          f.delete(id);
+        const removed = new Map(removedReceipts(rows).map((r) => [r.id, r.removedAt]));
+        // Read again, for one that was given back meanwhile. From here on the phone's copy may be the last: whatever becomes of the
+        // answer, it is kept as one that isn't on the server, and goes up again if the photo is given back.
+        const ids = await services.dropRemoved(due.slice(i, i + REMOVE_AT_ONCE), f.markWaiting);
+        if (!ids.length) continue;
+        if (remote) await remote.remove(ids, ending.signal);
+        for (const id of await services.dropRemoved(ids, f.delete)) {
           await forget(id);
           if (remote) await setSetting(db, REMOVED + id, JSON.stringify({ removedAt: removed.get(id)!, seenAt: now(), isDone: true } satisfies Removed));
         }
@@ -160,7 +152,7 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
           await refuse(next); // damaged on the phone
           continue;
         }
-        await untilStopped(remote.upload(next, bytes));
+        await remote.upload(next, bytes, ending.signal);
         f.markUploaded(next);
         await forget(next);
         changed();
@@ -194,21 +186,39 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
     }
   }
 
-  /** Files whose row was never written, because the app was closed in between. */
+  /**
+   * Deletes waiting files a day after this phone first saw that they have no living row: a restore took it away, or the app was closed
+   * before it was written. What the owner removed is left to sweep(), which knows when the server's picture is gone.
+   */
   async function dropStrays(): Promise<void> {
     const f = await files();
-    f.tidy();
-    const old = f.list().filter((x) => x.state === 'waiting' && now() - x.changedAt > KEEP_REMOVED_MS);
-    if (!old.length) return;
-    const rows = new Set((await readBudgetSettings(db, budgetId, RECEIPT_PREFIX)).map((r) => r.key.slice(RECEIPT_PREFIX.length)));
-    for (const x of old) if (!rows.has(x.id)) f.delete(x.id);
+    const waiting = f.list().filter((x) => x.state === 'waiting');
+    const since = await readSettings(db, STRAY);
+    if (!waiting.length && !since.size) return;
+    const rows = await readBudgetSettings(db, budgetId, RECEIPT_PREFIX);
+    const idOf = (r: BudgetSetting) => r.key.slice(RECEIPT_PREFIX.length);
+    const kept = new Set(rows.filter((r) => !r.deleted).map(idOf));
+    const done = await readSettings(db, REMOVED);
+    for (const { id } of removedReceipts(rows)) if (!done.has(id) || !(JSON.parse(done.get(id)!) as Removed).isDone) kept.add(id);
+    const strays = new Set(waiting.map((x) => x.id).filter((id) => !kept.has(id)));
+    for (const id of since.keys()) if (!strays.has(id)) await clearSettings(db, STRAY + id);
+    for (const id of strays) {
+      const first = Number(since.get(id) ?? Infinity);
+      if (first > now()) await setSetting(db, STRAY + id, `${now()}`);
+      else if (now() - first >= KEEP_REMOVED_MS) {
+        f.delete(id);
+        await clearSettings(db, STRAY + id);
+      }
+    }
   }
 
   async function runOnce({ isFresh = false, isUrgent = false }: RunOptions): Promise<void> {
     // Each step for itself: one that can't be done now doesn't keep the others from it.
-    await dropStrays().catch(() => {});
-    if (isStopped) return;
-    const isOnline = await sweep(isFresh).catch(() => true);
+    await files().then((f) => f.tidy()).catch(() => {});
+    // Changes that weren't sent, those of a restore among them, may be about the very photos that would be deleted.
+    const mayDelete = !remote || (isFresh && (await readOutbox(db, 1).then((o) => o.length === 0, () => false)));
+    if (mayDelete && !isStopped) await dropStrays().catch(() => {});
+    const isOnline = !mayDelete || isStopped || (await sweep().catch(() => true));
     if (isOnline && !isStopped) await uploadAll(isUrgent).catch(() => {});
     if (!isStopped) await evict().catch(() => {});
   }
@@ -246,12 +256,21 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
   const looking = new Map<string, Promise<Picture>>();
   const failed = new Map<string, { at: number; picture: Picture }>();
 
+  /** Only the order in which copies go depends on it, so a phone that is full still shows the picture. */
+  async function noteSeen(id: string): Promise<void> {
+    try {
+      const seen = Number((await getSetting(db, SEEN + id)) ?? 0);
+      if (Math.abs(now() - seen) > HOUR) await setSetting(db, SEEN + id, `${now()}`);
+    } catch {
+      /* see above */
+    }
+  }
+
   async function look(id: string): Promise<Picture> {
     const f = await files();
     const here = f.uri(id);
     if (here) {
-      const seen = Number((await getSetting(db, SEEN + id)) ?? 0);
-      if (Math.abs(now() - seen) > HOUR) await setSetting(db, SEEN + id, `${now()}`);
+      await noteSeen(id);
       return { state: 'ready', uri: here };
     }
     if (!remote) return { state: 'missing' };
@@ -262,7 +281,7 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
       return picture;
     };
     try {
-      const bytes = isStopped ? null : await untilStopped(remote.download(id));
+      const bytes = isStopped ? null : await remote.download(id, ending.signal);
       if (isStopped) return { state: 'unreachable' };
       if (!bytes) return fail({ state: 'missing' });
       await f.save(id, bytes, 'cached');
@@ -270,7 +289,7 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
       return fail({ state: 'unreachable' });
     }
     failed.delete(id);
-    await setSetting(db, SEEN + id, `${now()}`);
+    await noteSeen(id);
     await evict(id).catch(() => {});
     const uri = f.uri(id);
     return uri ? { state: 'ready', uri } : { state: 'unreachable' };
@@ -280,11 +299,12 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
     // The picture first: a row without one would look like a photo that is lost.
     async add({ transactionId, bytes, width, height, id = uuidv7() }: NewPhoto): Promise<Receipt> {
       checkPhoto(bytes);
-      await services.checkNewReceipt(transactionId, id);
+      const photo = { id, transactionId, size: bytes.length, width, height };
+      await services.checkNewReceipt(photo);
       const f = await files();
       await f.save(id, bytes, 'waiting');
       try {
-        const saved = await services.addReceipt({ id, transactionId, size: bytes.length, width, height });
+        const saved = await services.addReceipt(photo);
         changed();
         return saved;
       } catch (e) {
@@ -329,13 +349,13 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
     run,
     async stop(): Promise<void> {
       isStopped = true;
-      endWaiting();
+      ending.abort();
       await Promise.allSettled([current?.done, following?.done]);
     },
     start(): void {
       if (!isStopped) return;
       isStopped = false;
-      arm();
+      ending = new AbortController();
     },
     onChange(cb: () => void): () => void {
       listeners.add(cb);

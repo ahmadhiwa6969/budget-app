@@ -38,6 +38,14 @@ test('uploaded: the same file under another name; twice does no harm', async () 
   expect(files.list()).toMatchObject([{ id: id(1), state: 'cached', size: 10 }]);
 });
 
+test('back to waiting: the same file, to be sent once more', async () => {
+  await files.save(id(1), bytes(10), 'cached');
+  files.markWaiting(id(1));
+  files.markWaiting(id(1));
+  files.markWaiting(id(2)); // not on the phone
+  expect(files.list()).toMatchObject([{ id: id(1), state: 'waiting', size: 10 }]);
+});
+
 test('saving waits for the disk, and a photo that is there already is not written again', async () => {
   let end!: () => void;
   mockPhone.state.hold = new Promise((r) => (end = r));

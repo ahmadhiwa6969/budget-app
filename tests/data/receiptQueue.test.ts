@@ -183,6 +183,7 @@ describe('cut off anywhere', () => {
     while (!requests('POST')) await new Promise((r) => setTimeout(r, 5));
     await q.stop();
     await run;
+    expect(server.storage.state).toMatchObject({ open: 0, aborted: [expect.stringMatching(/^POST/)] });
     await q.run();
     expect(requests('POST')).toBe(1);
     online();
@@ -198,8 +199,10 @@ test('closed between the picture and its row: the file goes after a day, not at 
   await (await openReceiptFiles(BUDGET)()).save('01900000-0000-7000-8000-00000000abcd', jpeg(), 'waiting');
   await cycle();
   expect(onPhone()).toHaveLength(1);
-  clock += DAY + HOUR;
+  clock += DAY;
   await q.run();
+  expect(onPhone()).toHaveLength(1); // not after a complete sync
+  await cycle();
   expect([onPhone(), requests('POST')]).toEqual([[], 0]);
 });
 
@@ -218,6 +221,25 @@ test('the web was cut off while removing: the phone finishes it', async () => {
 });
 
 describe('a server that is not there, or says no', () => {
+  test('one that never answers: at most one request is open, however often the app syncs', async () => {
+    const { q, newPayment } = await setup();
+    for (let i = 0; i < 5; i++) await q.add({ transactionId: (await newPayment()).id, ...photo() });
+    server.storage.state.before = () => new Promise(() => {});
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask', 'Date'] });
+    for (let minute = 0; minute < 15; minute++) {
+      void q.run();
+      void q.picture('01900000-0000-7000-8000-00000000abcd');
+      await jest.advanceTimersByTimeAsync(60_000);
+      clock += 60_000;
+    }
+    const { open, maxOpen, aborted } = server.storage.state;
+    await q.stop();
+    jest.useRealTimers();
+    expect(open).toBeLessThanOrEqual(1);
+    expect(maxOpen).toBe(1);
+    expect(aborted.length).toBeGreaterThan(5);
+  });
+
   test('no connection: one request, then a wait that gets longer, up to an hour', async () => {
     const { p, q, pay } = await setup();
     await q.add({ transactionId: pay.id, ...photo() });
@@ -338,6 +360,16 @@ describe('looking at one', () => {
     offline();
     expect(await q.picture(id)).toEqual({ state: 'ready', uri: `file:///documents/receipts/${BUDGET}_${id}.waiting.jpg` });
     expect(server.storage.state.log).toEqual([]);
+  });
+
+  test('a phone that is full still shows what it has', async () => {
+    const { p, q, pay, cycle } = await setup();
+    const { id } = await q.add({ transactionId: pay.id, ...photo() });
+    await cycle();
+    p.sqlite.exec(`create trigger full before insert on settings begin select raise(fail, 'database or disk is full'); end`);
+    expect(await q.picture(id)).toMatchObject({ state: 'ready' });
+    await openReceiptFiles(BUDGET)().then((f) => f.delete(id));
+    expect(await q.picture(id)).toMatchObject({ state: 'ready' }); // fetched, and its file fitted
   });
 
   test('on another phone: not there yet, then there, asked for once', async () => {
@@ -562,6 +594,55 @@ describe('removing', () => {
     expect(onServer()).toEqual([]);
   });
 
+  test('given back while the deletion is under way: it stays on the phone and goes up again', async () => {
+    const { q, id, cycle, photos } = await uploaded();
+    await q.remove(id);
+    await cycle();
+    clock += DAY;
+    server.storage.state.before = async (what) => void (what.startsWith('DELETE') && (await q.undoRemove(id)));
+    await cycle();
+    online();
+    expect(await photos()).toHaveLength(1);
+    await cycle();
+    expect([onServer(), onPhone()]).toEqual([[`${id}.jpg`], [`${id}.jpg`]]);
+  });
+
+  test('a deletion whose answer was lost, then a backup restored: the last copy is not taken for uploaded', async () => {
+    const { p, q, id, cycle, newPayment } = await uploaded();
+    const small = queueOf(p, { cacheBytes: 60 });
+    const backup = await readBudget(p.db, BUDGET);
+    await q.remove(id);
+    await cycle(small);
+    clock += DAY;
+    server.storage.state.after = async (what) => (what.startsWith('DELETE') ? Promise.reject(new TypeError('Network request failed')) : undefined);
+    await cycle(small);
+    expect([onServer(), onPhone()]).toEqual([[], [`${id}.waiting.jpg`]]); // kept until the deletion is certain
+    server.storage.state.after = async () => {};
+    await replaceBudget(p.db, BUDGET, await readBudget(p.db, BUDGET), backup);
+    expect(await countUnsentPhotos(p.db, BUDGET)).toBe(1);
+    await cycle(small);
+    expect(onServer()).toEqual([`${id}.jpg`]);
+    await small.add({ transactionId: (await newPayment()).id, ...photo() });
+    await cycle(small);
+    expect(onServer()).toHaveLength(2);
+  });
+
+  test('a deletion whose answer was lost for days keeps the copy until it is certain', async () => {
+    const { q, id, cycle } = await uploaded();
+    await q.remove(id);
+    await cycle();
+    server.storage.state.before = async (what) => (what.startsWith('DELETE') ? Promise.reject(new TypeError('Network request failed')) : undefined);
+    for (let i = 0; i < 4; i++) {
+      clock += DAY;
+      await cycle();
+    }
+    expect(onPhone()).toEqual([`${id}.waiting.jpg`]);
+    online();
+    clock += HOUR;
+    await cycle();
+    expect([onServer(), onPhone(), requests('POST')]).toEqual([[], [], 1]);
+  });
+
   test('changes that wait to be sent hold a deletion back', async () => {
     const { p, q, id, cycle, newPayment } = await uploaded();
     await q.remove(id);
@@ -588,10 +669,9 @@ describe('a restore', () => {
     await replaceBudget(p.db, BUDGET, after, before);
     online();
     expect(await photos()).toEqual([]);
-    for (let i = 0; i < 4; i++) {
-      await cycle();
-      clock += DAY;
-    }
+    await cycle();
+    clock += DAY - HOUR;
+    await cycle();
     expect(requests('DELETE')).toBe(0);
     expect(onServer()).toEqual([`${sent.id}.jpg`]);
     expect(onPhone()).toContain(`${waiting.id}.waiting.jpg`);
@@ -599,6 +679,47 @@ describe('a restore', () => {
     await cycle();
     expect(await photos()).toHaveLength(2);
     expect(onServer()).toHaveLength(2);
+  });
+
+  test('waiting photos that it took away leave the phone after a day, counted from then and only after a complete sync', async () => {
+    const { p, q, pay, cycle, photos } = await setup();
+    const before = await readBudget(p.db, BUDGET);
+    const sent = await q.add({ transactionId: pay.id, ...photo() });
+    await cycle();
+    offline();
+    const { id } = await q.add({ transactionId: pay.id, ...photo() });
+    clock += 9 * DAY; // old already
+    await replaceBudget(p.db, BUDGET, await readBudget(p.db, BUDGET), before);
+    online();
+    await cycle();
+    clock += DAY - 1000;
+    await cycle();
+    expect(onPhone()).toContain(`${id}.waiting.jpg`);
+    clock += 1000;
+    await q.run();
+    await p.services.addTransaction({ accountId: pay.accountId, date: '2026-12-02', amount: -1 });
+    await q.run({ isFresh: true });
+    expect(onPhone()).toContain(`${id}.waiting.jpg`);
+    await cycle();
+    expect(onPhone()).toEqual([`${sent.id}.jpg`]);
+    expect([requests('DELETE'), await photos()]).toEqual([0, []]);
+  });
+
+  test('restored back in between, the day begins again', async () => {
+    const { p, q, pay, cycle } = await setup();
+    const before = await readBudget(p.db, BUDGET);
+    server.storage.state.before = async () => server.storage.fail(403, 'AccessDenied', 'x', 'x');
+    const { id } = await q.add({ transactionId: pay.id, ...photo() });
+    const after = await readBudget(p.db, BUDGET);
+    await replaceBudget(p.db, BUDGET, after, before);
+    await cycle();
+    clock += DAY / 2;
+    await replaceBudget(p.db, BUDGET, await readBudget(p.db, BUDGET), after);
+    await cycle();
+    await replaceBudget(p.db, BUDGET, await readBudget(p.db, BUDGET), before);
+    clock += DAY / 2;
+    await cycle();
+    expect(onPhone()).toEqual([`${id}.waiting.jpg`]);
   });
 
   test('of a backup that still has a removed photo: in time it is kept, later it is missing, and can be removed', async () => {

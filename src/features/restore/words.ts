@@ -12,8 +12,6 @@ export const SAME_NUMBERS = 'Both sides show the same numbers.';
 export const NO_RATE = 'Some foreign balances have no exchange rate.';
 export const RESTORE_UNSENT =
   "Your restored budget isn't uploaded completely. If you sign out now, your account keeps a mix of the old and the restored budget.";
-export const photosLost = (n: number) =>
-  n === 1 ? "1 photo of a receipt isn't uploaded yet. It will be lost." : `${count(n)} photos of receipts aren't uploaded yet. They will be lost.`;
 export const copiesDeleted = (n: number) =>
   n === 1 ? 'The copy of your budget on this phone will be deleted.' : `The ${count(n)} copies of your budget on this phone will be deleted.`;
 

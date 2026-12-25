@@ -7,7 +7,7 @@ import { createCategoryServices } from './categoryServices';
 import { createFavouriteServices } from './favouriteServices';
 import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
-import { takeReceipts } from './receiptServices';
+import { moveReceipts, removeReceiptsOf } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
@@ -249,32 +249,30 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
   }
 
   /** deleteTransaction's body, inside the caller's transaction. */
-  async function removeTransaction(tx: Repository, id: string, force = false): Promise<void> {
+  async function removeTransaction(tx: Repository, id: string, { force = false, keepsPhotos = false } = {}): Promise<void> {
     const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
     const peer = t.transferPeerId ? await tx.get<Transaction>('transactions', t.transferPeerId) : null;
     if ((t.cleared === 'reconciled' || peer?.cleared === 'reconciled') && !force)
       throw new Error(RECONCILED);
     const ids = t.transferPeerId ? [t.id, t.transferPeerId] : [t.id];
-    const photos = await takeReceipts(tx, ids);
     for (const tid of ids) {
       for (const s of await tx.list<Subtransaction>('subtransactions', { transactionId: tid }))
         await tx.softDelete('subtransactions', s.id);
       await tx.softDelete('transactions', tid);
     }
-    await photos.remove();
+    if (!keepsPhotos) await removeReceiptsOf(tx, ids);
   }
 
   /** replaceWithTransfer's body, inside the caller's transaction. */
   async function rewriteAsTransfer(tx: Repository, transactionId: string, input: AddTransferInput): Promise<Transaction[]> {
     const t = await must<Transaction>(tx, 'transactions', transactionId, 'Transaction');
     if (t.kind !== 'normal') throw new Error('Only a plain transaction can become a transfer');
-    const photos = await takeReceipts(tx, [t.id]);
-    await removeTransaction(tx, t.id);
+    await removeTransaction(tx, t.id, { keepsPhotos: true });
     // The memo goes on both legs, as for any transfer: editing one takes it from the leg the money left.
     const rows = await writeTransfer(tx, { ...input, name: input.name ?? t.name });
     // Nothing shows photos on a transfer yet, but the owner didn't remove them.
     const leg = rows.find((r) => r.kind === 'transfer' && r.accountId === t.accountId) ?? rows[0];
-    await photos.moveTo(leg.id);
+    await moveReceipts(tx, t.id, leg.id);
     // For its account this leg is the same payment, so its cleared balance stays.
     return Promise.all(
       rows.map((r) =>
@@ -416,7 +414,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
      * `force: true`. A transfer's fee row is an independent expense and is not deleted with it.
      */
     async deleteTransaction(id: string, opts?: { force?: boolean }): Promise<void> {
-      await repo.transaction((tx) => removeTransaction(tx, id, opts?.force));
+      await repo.transaction((tx) => removeTransaction(tx, id, opts));
     },
 
     addTransfer(input: AddTransferInput): Promise<Transaction[]> {

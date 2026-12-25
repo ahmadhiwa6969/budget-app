@@ -1,6 +1,7 @@
 import { budgetSettingId } from '../domain/budgetSettings';
 import { parseReceipts, readReceipt, type Receipt, RECEIPT_LIMIT, RECEIPT_LIMIT_REACHED, RECEIPT_PREFIX, receiptValue } from '../domain/receipts';
 import type { BudgetSetting, Transaction } from '../domain/types';
+import { NOT_A_PHOTO } from './receiptStore';
 import type { Repository } from './repository';
 import { must, systemCategory } from './serviceUtils';
 
@@ -25,20 +26,27 @@ async function removeRow(tx: Repository, { row, receipt }: Row): Promise<void> {
 }
 
 /**
- * The photos of payments that are about to be deleted. Read them before: on the web a transaction isn't one change, and what fails
- * then has changed nothing. Remove or move them after: a photo without its payment is a lesser loss than the other way round.
+ * The photos of payments that are deleted or replaced. Call these after that: they never throw, for on the web it can't be taken back,
+ * and a photo never stands in the way of the money. What fails leaves a photo without its payment, which nobody sees and nothing deletes.
  */
-export async function takeReceipts(tx: Repository, transactionIds: string[]) {
-  const mine = (await liveRows(tx)).filter((r) => transactionIds.includes(r.receipt.transactionId));
-  return {
-    async remove(): Promise<void> {
-      for (const r of mine) await removeRow(tx, r);
-    },
-    /** To the row that takes the payment's place. */
-    async moveTo(transactionId: string): Promise<void> {
-      for (const { row, receipt } of mine) await write(tx, row, receiptValue({ ...receipt, transactionId }));
-    },
-  };
+async function eachOf(tx: Repository, transactionIds: string[], change: (r: Row) => Promise<unknown>): Promise<void> {
+  try {
+    for (const r of await liveRows(tx)) if (transactionIds.includes(r.receipt.transactionId)) await change(r);
+  } catch {
+    // See above. The cause can hold rows.
+  }
+}
+export const removeReceiptsOf = (tx: Repository, transactionIds: string[]) => eachOf(tx, transactionIds, (r) => removeRow(tx, r));
+export const moveReceipts = (tx: Repository, from: string, to: string) =>
+  eachOf(tx, [from], ({ row, receipt }) => write(tx, row, receiptValue({ ...receipt, transactionId: to })));
+
+/** The row's key and value, checked before anything is written: on the web a write can't be taken back. */
+function rowOf({ id, transactionId, size, width, height }: NewReceipt): Pick<BudgetSetting, 'key' | 'value'> {
+  const whole = (n: number) => Math.max(n > 0 ? 1 : 0, Math.round(n));
+  const key = RECEIPT_PREFIX + id;
+  const value = receiptValue({ transactionId, size, width: whole(width), height: whole(height), addedAt: new Date().toISOString() });
+  if (!readReceipt({ key, value })) throw new Error(NOT_A_PHOTO);
+  return { key, value };
 }
 
 /** Throws, in words for the owner, when this photo can't be added to the payment. */
@@ -61,21 +69,22 @@ export function createReceiptServices(repo: Repository) {
   }
 
   return {
-    async checkNewReceipt(transactionId: string, photoId: string): Promise<void> {
-      await check(repo, transactionId, photoId);
+    /** Throws what addReceipt would throw now, for a caller that has something to do before. */
+    async checkNewReceipt(photo: NewReceipt): Promise<void> {
+      rowOf(photo);
+      await check(repo, photo.transactionId, photo.id);
     },
 
     /** The payment must be saved already. The same photo twice is one. Throws RECEIPT_LIMIT_REACHED for a fourth. */
-    addReceipt({ id, transactionId, size, width, height }: NewReceipt): Promise<Receipt> {
+    async addReceipt(photo: NewReceipt): Promise<Receipt> {
+      const { id, transactionId } = photo;
+      const { key, value } = rowOf(photo);
       return repo.transaction(async (tx) => {
         const there = await check(tx, transactionId, id);
         if (there) return there.receipt;
         const { budgetId } = await must<Transaction>(tx, 'transactions', transactionId, 'Transaction');
-        const key = RECEIPT_PREFIX + id;
-        const value = receiptValue({ transactionId, size, width, height, addedAt: new Date().toISOString() });
-        const [saved] = parseReceipts([await write(tx, { id: budgetSettingId(budgetId, key), key }, value)]);
-        if (!saved) throw new Error('This is not a photo');
-        return saved;
+        await write(tx, { id: budgetSettingId(budgetId, key), key }, value);
+        return readReceipt({ key, value })!.receipt;
       });
     },
 
@@ -92,6 +101,23 @@ export function createReceiptServices(repo: Repository) {
       await repo.transaction(async (tx) => {
         const row = await tx.get<BudgetSetting>('budget_settings', rowId);
         if (row && readReceipt(row)?.removedAt) await tx.softDelete('budget_settings', rowId);
+      });
+    },
+
+    /**
+     * Runs `drop` for each of `photoIds` that is still removed, and returns those. Nothing can give one back in between: that is a
+     * transaction as well.
+     */
+    dropRemoved(photoIds: string[], drop: (photoId: string) => void): Promise<string[]> {
+      return repo.transaction(async (tx) => {
+        const gone: string[] = [];
+        for (const id of photoIds) {
+          const found = await find(tx, id);
+          if (!found?.row.deleted || found.removedAt === null) continue;
+          drop(id);
+          gone.push(id);
+        }
+        return gone;
       });
     },
 

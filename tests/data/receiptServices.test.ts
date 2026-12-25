@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { uuidv7 } from 'uuidv7';
 import { createMemoryRepository } from '../../src/data/memoryRepository';
 import { createReceiptServices } from '../../src/data/receiptServices';
+import { NOT_A_PHOTO } from '../../src/data/receiptStore';
 import type { Repository } from '../../src/data/repository';
 import { createServices } from '../../src/data/services';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
@@ -70,6 +71,42 @@ describe.each<[string, () => Repository]>([
     await s.deleteTransaction(pay.id);
     await expect(add()).rejects.toThrow('Transaction not found');
     expect(await all()).toEqual([]);
+  });
+
+  test('sizes are stored as whole numbers; ones that are none are refused before anything is written', async () => {
+    const { repo, r, all, pay } = await setup();
+    const photo = { id: uuidv7(), transactionId: pay.id, size: 1000, width: 1066.67, height: 0.2 };
+    expect(await r.addReceipt(photo)).toMatchObject({ size: 1000, width: 1067, height: 1 });
+    expect(await all()).toHaveLength(1);
+    // As on the web, where a write can't be taken back.
+    const web = { ...repo, transaction: (fn: (x: Repository) => unknown) => fn(web) } as Repository;
+    const upsert = jest.fn(repo.upsert);
+    web.upsert = upsert as never;
+    for (const bad of [{ width: NaN }, { height: 0 }, { width: -5 }, { width: Infinity }, { height: 1e300 }, { size: 0 }, { id: 'x' }])
+      await expect(createReceiptServices(web).addReceipt({ ...photo, id: uuidv7(), ...bad })).rejects.toThrow(NOT_A_PHOTO);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  test('deleting a payment never fails for its photos, nor does replacing it; what then stays is not taken for removed', async () => {
+    const { repo, add, all, removed, s, cash, card, pay } = await setup();
+    const photo = await add();
+    const other = await s.addTransaction({ accountId: cash.id, date: '2026-12-01', amount: -5 });
+    const second = await add(other.id);
+    let isBroken = { list: true, upsert: false };
+    const web = {
+      ...repo,
+      transaction: (fn: (x: Repository) => unknown) => fn(web),
+      list: async (t: never, w: never) => (t === 'budget_settings' && isBroken.list ? Promise.reject(new Error('net')) : repo.list(t, w)),
+      upsert: async (t: never, row: never) => (t === 'budget_settings' && isBroken.upsert ? Promise.reject(new Error('net')) : repo.upsert(t, row)),
+    } as unknown as Repository;
+    const onWeb = createServices(web, () => 1);
+    await onWeb.deleteTransaction(pay.id);
+    expect(await repo.get('transactions', pay.id)).toBeNull();
+    isBroken = { list: false, upsert: true };
+    await onWeb.replaceWithTransfer(other.id, { fromAccountId: cash.id, toAccountId: card.id, amount: 5, date: '2026-12-01' });
+    expect(await repo.get('transactions', other.id)).toBeNull();
+    expect(await all()).toEqual([photo, second]);
+    expect(await removed()).toEqual([]);
   });
 
   test('removing deletes the row and says in it that the owner did; undoing gives the same photo back', async () => {

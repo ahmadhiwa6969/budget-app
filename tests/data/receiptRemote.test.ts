@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import { bytesOf, RemoteError, supabaseReceipts } from '../../src/data/receiptRemote';
+import { createSupabaseClientFor } from '../../src/platform/supabase';
 import { BUDGET, OTHER_BUDGET } from '../support/fullBudget';
 import { type PgServer, pgServer, USER } from '../support/pgServer';
 
@@ -77,6 +78,63 @@ test.each([['upload'], ['download'], ['remove']] as const)('%s has an end when n
   const run = kindOf(what === 'upload' ? remote().upload(id(1), JPEG) : what === 'download' ? remote().download(id(1)) : remote().remove([id(1)]));
   await jest.advanceTimersByTimeAsync(120_000);
   expect(await run).toBe('offline');
+  // The request itself, not only the wait for it: Android would keep it open for ever, and has room for five.
+  expect(server.storage.state.aborted).toHaveLength(1);
+  expect(server.storage.state.open).toBe(0);
+});
+
+test('one request at a time, whatever is asked for; the time of each begins with it', async () => {
+  const ends: (() => void)[] = [];
+  server.storage.state.before = () => new Promise((r) => ends.push(() => r()));
+  const r = remote();
+  const all = [r.upload(id(1), JPEG), r.download(id(2)), r.remove([id(3)]), r.download(id(4))];
+  for (let i = 0; i < 4; i++) {
+    while (ends.length <= i) await new Promise((x) => setTimeout(x, 2));
+    await new Promise((x) => setTimeout(x, 10));
+    expect(ends).toHaveLength(i + 1);
+    ends[i]();
+  }
+  await Promise.all(all);
+  expect(server.storage.state.maxOpen).toBe(1);
+});
+
+test('ended from outside: the running one is cancelled, one in line never begins, and the next can go', async () => {
+  server.storage.state.before = () => new Promise(() => {});
+  const r = remote();
+  const stop = new AbortController();
+  const runs = [kindOf(r.upload(id(1), JPEG, stop.signal)), kindOf(r.remove([id(1)], stop.signal))];
+  while (!server.storage.state.open) await new Promise((x) => setTimeout(x, 2));
+  stop.abort();
+  expect(await Promise.all(runs)).toEqual(['offline', 'offline']);
+  expect(server.storage.state.aborted).toHaveLength(1);
+  expect(server.storage.state.log).toHaveLength(1);
+  server.storage.state.before = async () => {};
+  await r.upload(id(1), JPEG);
+});
+
+test.each([401, 403, 404, 409, 413])('a page with status %s that is not from the Storage API: not reached, so nothing is taken for refused, there or gone', async (status) => {
+  server.storage.state.before = async () => new Response('<html>Sign in to this network', { status });
+  for (const p of [remote().upload(id(1), JPEG), remote().download(id(1)), remote().remove([id(1)])]) expect(await kindOf(p)).toBe('offline');
+});
+
+test('a gateway in trouble, with a page of its own: later', async () => {
+  server.storage.state.before = async () => new Response('<html>', { status: 502 });
+  expect(await kindOf(remote().upload(id(1), JPEG))).toBe('later');
+});
+
+test('the client that the app makes takes the signal as well', async () => {
+  const real = createSupabaseClientFor('http://server', 'key');
+  jest.spyOn(real.auth, 'getSession').mockResolvedValue({ data: { session: { user: { id: USER }, access_token: 't' } }, error: null } as never);
+  const seen: (AbortSignal | null | undefined)[] = [];
+  const before = globalThis.fetch;
+  globalThis.fetch = (async (_: string, init: RequestInit) => (seen.push(init.signal), new Response('[]', { status: 200 }))) as never;
+  const r = supabaseReceipts(real, BUDGET, USER);
+  await r.upload(id(1), JPEG);
+  await r.remove([id(1)]);
+  await r.download(id(1)).catch(() => {});
+  globalThis.fetch = before;
+  expect(seen).toHaveLength(3);
+  for (const s of seen) expect(s).toBeInstanceOf(AbortSignal);
 });
 
 test('nothing is asked as somebody else, or as nobody', async () => {

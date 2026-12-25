@@ -48,8 +48,8 @@ jest.mock('../../../src/platform/restoreCopies', () => ({
   ...jest.requireActual('../../../src/platform/restoreCopies'),
   documentsFolder: async () => mockDisk.folder,
 }));
-let mockUnsentPhotos = 0;
-jest.mock('../../../src/data/receiptQueue', () => ({ ...jest.requireActual('../../../src/data/receiptQueue'), countUnsentPhotos: async () => mockUnsentPhotos }));
+let mockUnsentPhotos: number | null = 0;
+jest.mock('../../../src/data/receiptQueue', () => ({ ...jest.requireActual('../../../src/data/receiptQueue'), countUnsentPhotos: async () => mockUnsentPhotos ?? Promise.reject(new Error('EIO /data')) }));
 const mockPick = jest.fn();
 jest.mock('../../../src/platform/pickBackup', () => ({ pickBackup: (onChosen: () => Promise<void>) => mockPick(onChosen) }));
 
@@ -741,16 +741,30 @@ describe('the copies', () => {
     await waitFor(() => expect(copies()).toEqual([]));
   });
 
-  test('signing out with photos that are not uploaded says how many', async () => {
-    mockUnsentPhotos = 2;
+  test.each<[number | null, string]>([
+    [1, "1 photo of a receipt isn't uploaded yet. It will be lost."],
+    [2, "2 photos of receipts aren't uploaded yet. They will be lost."],
+    [null, "Budget couldn't check whether all photos of receipts are uploaded. Some may be lost."],
+  ])('signing out with %s photos that are not uploaded says so', async (n, line) => {
+    mockUnsentPhotos = n;
     await open('/more', { cloud: true, after: allSent });
+    await press('Sign out');
+    await screen.findByTestId('sign-out-sheet');
+    expect(signOutSheet().getByText('Sign out?')).toBeTruthy(); // all changes were sent
+    expect(signOutSheet().getByText(line)).toBeTruthy();
+    expect(mockClient.auth.signOut).not.toHaveBeenCalled();
+    await press('Sign out anyway');
+    await waitFor(() => expect(screen).toHavePathname('/sign-in'));
+  });
+
+  test('with unsent changes as well, it says both', async () => {
+    mockUnsentPhotos = 2;
+    await open('/more', { cloud: true });
     await press('Sign out');
     await screen.findByTestId('sign-out-sheet');
     expect(signOutSheet().getByText("You have changes that haven't synced. Sign out and lose them?")).toBeTruthy();
     expect(signOutSheet().getByText("2 photos of receipts aren't uploaded yet. They will be lost.")).toBeTruthy();
-    expect(mockClient.auth.signOut).not.toHaveBeenCalled();
-    await press('Sign out and lose changes');
-    await waitFor(() => expect(screen).toHavePathname('/sign-in'));
+    expect(signOutSheet().getByRole('button', { name: 'Sign out and lose changes' })).toBeTruthy();
   });
 
   test('signing out while a restored budget is not uploaded completely says so', async () => {

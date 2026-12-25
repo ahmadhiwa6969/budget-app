@@ -1,4 +1,4 @@
-import { isJpeg, type Receipt, RECEIPT_MAX_BYTES } from '../domain/receipts';
+import { isJpeg, RECEIPT_MAX_BYTES, type Receipt } from '../domain/receipts';
 
 export const NOT_A_PHOTO = "This photo can't be used. Try another one.";
 export const PHOTO_TOO_BIG = 'This photo is too big. Try another one.';
@@ -10,7 +10,7 @@ export const PHOTO_TOO_BIG = 'This photo is too big. Try another one.';
 export type UploadState = 'waiting' | 'refused' | 'phone-only';
 /** `missing`: neither here nor on the server, perhaps not uploaded yet by the phone that took it. `unreachable`: try again later. */
 export type Picture = { state: 'ready'; uri: string } | { state: 'missing' } | { state: 'unreachable' };
-/** A JPEG of at most RECEIPT_MAX_BYTES. The same `id` twice is one photo, for a try that is repeated. */
+/** A JPEG of at most RECEIPT_MAX_BYTES; a width or height with a fraction is rounded. The same `id` twice is one photo, for a try that is repeated. */
 export type NewPhoto = { transactionId: string; bytes: Uint8Array; width: number; height: number; id?: string };
 
 export type RunOptions = {

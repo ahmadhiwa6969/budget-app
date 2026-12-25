@@ -395,14 +395,6 @@ const damages: [string, (f: Json) => void][] = [
   ['a favourite without an account', (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(FAVOURITE_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), accountId: 'x' }); }],
   ['a favourite with a payee that is no id', (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(FAVOURITE_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), payeeId: 'x' }); }],
   ['a favourite with a category that is no id', (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(FAVOURITE_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), categoryId: 'x' }); }],
-  ...(
-    [
-      ['a photo that cannot be read', { size: 'big' }],
-      ['a photo of a payment that is no id', { transactionId: 'x' }],
-      ['a photo added at no time', { addedAt: '2026' }],
-      ['a photo removed at no time', { removedAt: '2026' }],
-    ] as const
-  ).map(([name, change]): [string, (f: Json) => void] => [name, (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), ...change }); }]),
   ['a dismissed bill with another answer', (f) => { f.budget_settings.find((s) => s.key.startsWith(BILL_DISMISSED_PREFIX))!.value = 'l'; }],
 ];
 
@@ -737,6 +729,36 @@ describe('a file of another budget', () => {
     expect(photo).toEqual({ ...old, id: photo.id, transactionId: moved.rows.transactions[backup.rows.transactions.findIndex((t) => t.id === old.transactionId)].id });
     expect(photo.id).not.toBe(old.id);
     expect(photo.transactionId).not.toBe(old.transactionId);
+  });
+
+  test.each<[string, object | string]>([
+    ['a size in words', { size: 'big' }],
+    ['a width with a fraction', { width: 1066.67 }],
+    ['a payment that is no id', { transactionId: 'x' }],
+    ['no time', { addedAt: '2026' }],
+    ['a removal at no time', { removedAt: '2026' }],
+    ['no JSON', '{"v":1'],
+    ['a value of nothing', 'null'],
+  ])('a photo with %s does not spoil the backup: it is left out and counted', async (_, change) => {
+    const good = await readBackup(text);
+    const file = changed((f) => {
+      const s = f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!;
+      s.value = typeof change === 'string' ? change : JSON.stringify({ ...JSON.parse(s.value), ...change });
+    });
+    for (const to of [BUDGET, OTHER_BUDGET]) {
+      const { backup, leftOut } = await remapBackup(await readBackup(file), to);
+      expect(leftOut).toBe(1);
+      expect(backup.rows.budget_settings).toHaveLength(good.rows.budget_settings.length - 1);
+      expect(backup.rows.transactions).toHaveLength(good.rows.transactions.length);
+    }
+  });
+
+  test.each<[string, (s: Json[string]) => void]>([
+    ['key is no id', (s) => Object.assign(s, { key: `${RECEIPT_PREFIX}x`, id: budgetSettingId(BUDGET, `${RECEIPT_PREFIX}x`) })],
+    ['row has the id of another key', (s) => void (s.key = `${s.key.slice(0, -1)}9`)],
+  ])('so is a photo whose %s', async (_, change) => {
+    const file = changed((f) => change(f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!));
+    expect((await readBackup(file)).leftOut).toBe(1);
   });
 
   test('a photo of a newer version is no damage, but is left out of another budget', async () => {

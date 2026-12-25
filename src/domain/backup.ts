@@ -425,19 +425,25 @@ function parseJson(text: string): unknown {
 }
 
 function isSetting(s: BudgetSetting): boolean {
+  if (s.key.startsWith(RECEIPT_PREFIX)) return true; // see isBadReceipt
   if (s.id !== budgetSettingId(s.budgetId, s.key)) return false;
   if (s.key.startsWith(BILL_DISMISSED_PREFIX)) return s.value === '1';
-  const isReceipt = s.key.startsWith(RECEIPT_PREFIX);
-  if (!isReceipt && !s.key.startsWith(FAVOURITE_PREFIX)) return true; // of a newer app, which this one leaves alone as well
+  if (!s.key.startsWith(FAVOURITE_PREFIX)) return true; // of a newer app, which this one leaves alone as well
   const value = parseJson(s.value);
   if (!isObject(value)) return false;
   if (value.v !== 1) return isPositive(value.v);
-  if (isReceipt) {
-    const found = readReceipt(s);
-    return found !== null && isUuid(found.receipt.transactionId) && isInstant(found.receipt.addedAt) && orNull(isInstant)(found.removedAt);
-  }
   const [f] = parseFavourites([s]);
   return f !== undefined && isUuid(f.accountId) && orNull(isUuid)(f.payeeId) && orNull(isUuid)(f.categoryId);
+}
+
+/** The row of a photo that can't be used. It is no reason to refuse a budget, so such a row is left out. */
+function isBadReceipt(s: BudgetSetting): boolean {
+  if (!s.key.startsWith(RECEIPT_PREFIX)) return false;
+  if (s.id !== budgetSettingId(s.budgetId, s.key)) return true;
+  const value = parseJson(s.value);
+  if (isObject(value) && value.v !== 1) return !isPositive(value.v); // of a newer app
+  const found = readReceipt(s);
+  return !found || !isUuid(found.receipt.transactionId) || !isInstant(found.receipt.addedAt) || !orNull(isInstant)(found.removedAt);
 }
 
 // ---------- The rows together ----------
@@ -519,10 +525,11 @@ async function checkTogether(rows: BackupRows, pause: Pause): Promise<Loose> {
 
 /**
  * The settings as the server takes them. Half an emoji can be replaced: that breaks no JSON, and the id of a setting is made
- * from its key as if it had been. Without a character 0 the id would belong to another key, so such a setting is left out.
+ * from its key as if it had been. Without a character 0 the id would belong to another key, so such a setting is left out, as is a
+ * photo that can't be used.
  */
 const cleanSettings = (settings: BudgetSetting[]): BudgetSetting[] =>
-  settings.filter((s) => !`${s.key}${s.value}`.includes('\0')).map((s) => ({ ...s, key: cleanText(s.key), value: cleanText(s.value) }));
+  settings.filter((s) => !isBadReceipt(s) && !`${s.key}${s.value}`.includes('\0')).map((s) => ({ ...s, key: cleanText(s.key), value: cleanText(s.value) }));
 
 /**
  * The budget that the app uses, of the rows in `budgets`. There are more when the app was set up, failed to remember the new

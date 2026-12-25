@@ -114,7 +114,7 @@ test('a photo is sent when a sync run has ended, not without a connection', asyn
   await syncEnds('offline');
   expect(mockServer.upload).not.toHaveBeenCalled();
   await syncEnds('error'); // the rows have a problem; the pictures needn't wait for it
-  expect(mockServer.upload).toHaveBeenCalledWith(out.photos![0].id, JPEG);
+  expect(mockServer.upload).toHaveBeenCalledWith(out.photos![0].id, JPEG, expect.any(AbortSignal));
   await waitFor(() => expect(out.photos![0].upload).toBeNull());
   expect(supabaseReceipts).toHaveBeenLastCalledWith(expect.anything(), BUDGET, 'u1');
 });
@@ -188,7 +188,7 @@ describe('the end of a session', () => {
     mockServer.upload.mockRejectedValue(new RemoteError('offline'));
     const refusal = await out.session.signOut().catch((e) => e);
     expect(refusal).toBeInstanceOf(UnsyncedChangesError);
-    expect(refusal.photos).toBe(1);
+    expect(refusal).toMatchObject({ photos: 1, hasChanges: false });
     expect(client.auth.signOut).not.toHaveBeenCalled();
     expect(files()).toHaveLength(1);
     mockServer.upload.mockResolvedValue(undefined);
@@ -204,12 +204,49 @@ describe('the end of a session', () => {
   test('a server that never answers does not hold a sign-out for ever', async () => {
     const { out } = await mount(fakeSupabase({ user: ME }), testDeviceDb(mine, withPhoto));
     await screen.findByText('ready');
-    mockServer.upload.mockReturnValue(new Promise(() => {}));
+    mockServer.upload.mockImplementation(
+      (_id: string, _bytes: Uint8Array, stop: AbortSignal) => new Promise((_, reject) => stop.addEventListener('abort', () => reject(new RemoteError('offline')))),
+    );
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
     const refusal = out.session.signOut().catch((e) => e);
     await jest.advanceTimersByTimeAsync(20_000);
     jest.useRealTimers();
     expect((await refusal).photos).toBe(1);
+  });
+
+  /** The folder is there, but can't be read. */
+  const breakFolder = () => jest.spyOn((mockPhone.fs as any).Directory.prototype, 'list').mockImplementation(() => {
+    throw new Error('EIO');
+  });
+
+  test('photos that can’t be counted are not taken for none: signing out asks, and goes on by force', async () => {
+    const client = fakeSupabase({ user: ME });
+    const { out } = await mount(client, testDeviceDb(mine, withPhoto));
+    await screen.findByText('ready');
+    const broken = breakFolder();
+    const refusal = await out.session.signOut().catch((e) => e);
+    expect(refusal).toMatchObject({ name: 'UnsyncedChangesError', photos: null, hasChanges: false });
+    expect(client.auth.signOut).not.toHaveBeenCalled();
+    broken.mockRestore();
+    expect(files()).toHaveLength(1);
+    await act(() => out.session.signOut({ force: true }));
+    await flush();
+    expect([out.session.user, files()]).toEqual([null, []]);
+  });
+
+  test('nor when another account signs in: nothing is erased without an answer', async () => {
+    const driver = testDeviceDb(mine, withPhoto);
+    await driver.open(); // the files of the seed are written before the folder breaks
+    driver.open.mockResolvedValueOnce(driver.opened[0]);
+    const broken = breakFolder();
+    const { out } = await mount(fakeSupabase({ user: OTHER }), driver);
+    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'me@example.com', photos: null, hasChanges: false }));
+    expect(driver.destroy).not.toHaveBeenCalled();
+    broken.mockRestore();
+    expect(files()).toHaveLength(1);
+    await act(() => out.session.eraseAndContinue());
+    await flush();
+    expect(files()).toEqual([]);
   });
 
   test('an ended session keeps the pictures, and the same account finds them again', async () => {
@@ -230,7 +267,7 @@ describe('the end of a session', () => {
   test('another account is asked before unsent photos go, though all rows were sent', async () => {
     const driver = testDeviceDb(mine, withPhoto);
     const { out } = await mount(fakeSupabase({ user: OTHER }), driver);
-    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'me@example.com' }));
+    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'me@example.com', photos: 1, hasChanges: false }));
     expect(files()).toHaveLength(1);
     await act(() => out.session.eraseAndContinue());
     await flush();
