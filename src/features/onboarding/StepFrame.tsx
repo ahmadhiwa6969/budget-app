@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Button, KeyboardScrollView, KeyboardSpace } from '../../ui/components';
+import { Button, KeyboardScrollView, KeyboardSpace, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 
 export const STEP_COUNT = 6;
@@ -27,16 +27,18 @@ export function StepFrame({
   nextDisabled?: boolean;
   error?: string | null;
 }) {
+  // Too little room for all of it while typing: Android would scroll to the field, and cut the top off.
+  const { isTight } = useScreenKeyboard();
   return (
     <KeyboardSpace style={styles.root}>
-      <KeyboardScrollView contentContainerStyle={styles.body}>
-        <Text style={styles.progress}>{`Step ${step} of ${STEP_COUNT}`}</Text>
-        <View style={styles.dots}>
+      <KeyboardScrollView contentContainerStyle={[styles.body, isTight && styles.tightBody]}>
+        <Text style={[styles.progress, isTight && styles.hidden]}>{`Step ${step} of ${STEP_COUNT}`}</Text>
+        <View style={[styles.dots, isTight && styles.hidden]}>
           {Array.from({ length: STEP_COUNT }, (_, i) => (
             <View key={i} style={[styles.dot, i < step && styles.dotOn]} />
           ))}
         </View>
-        <Text accessibilityRole="header" style={styles.title}>
+        <Text accessibilityRole="header" style={[styles.title, isTight && styles.tightTitle]}>
           {title}
         </Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
@@ -80,6 +82,9 @@ export const stepStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.bg },
   body: { padding: theme.space(5), paddingTop: theme.space(10) },
+  tightBody: { paddingTop: theme.space(3), paddingBottom: theme.space(2) },
+  tightTitle: { marginTop: 0 },
+  hidden: { display: 'none' },
   progress: { fontFamily: theme.font.medium, fontSize: 13, color: theme.color.muted },
   dots: { flexDirection: 'row', gap: theme.space(1.5), marginTop: theme.space(2) },
   dot: { height: 4, flex: 1, borderRadius: 2, backgroundColor: theme.color.line },

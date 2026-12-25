@@ -45,6 +45,7 @@ import { NameStep } from '../../src/features/onboarding/NameStep';
 import { RateStep } from '../../src/features/onboarding/RateStep';
 import { SessionProvider } from '../../src/features/session';
 import { KeyboardSpace, Sheet } from '../../src/ui/components';
+import { theme } from '../../src/ui/theme';
 
 const show = (height = KEYBOARD) =>
   act(async () => {
@@ -676,5 +677,44 @@ describe('a saved payment on a small screen', () => {
     for (const node of [screen.getByRole('tab', { name: 'Income' }), screen.getByRole('button', { name: 'Flag' })]) expect(isIn(node, scroller())).toBe(false);
     expect(screen.getByRole('header', { name: 'Edit transaction' })).toBeTruthy();
     expect(keyHeight()).toBe(56);
+  });
+});
+
+describe('onboarding while typing', () => {
+  const nameStep = () => alone(() => <NameStep name="Home" onChange={noop} onBack={noop} onNext={noop} />);
+
+  test('on a small screen the step makes room, and is back when the keyboard closes', async () => {
+    await nameStep();
+    expect(screen.getByText('Step 2 of 6')).toBeVisible();
+    await show();
+    expect(screen.getByText('Step 2 of 6', { includeHiddenElements: true })).not.toBeVisible();
+    expect(screen.getByRole('header', { name: 'Name your budget' })).toBeVisible();
+    await hide();
+    expect(screen.getByText('Step 2 of 6')).toBeVisible();
+  });
+
+  test('with room for it the step stays', async () => {
+    mockDims = { ...mockDims, height: 780 };
+    await nameStep();
+    await show();
+    expect(screen.getByText('Step 2 of 6')).toBeVisible();
+  });
+});
+
+describe('labels with large text', () => {
+  test("the Add screen's tabs stay on one line", async () => {
+    await addTab('/add')();
+    for (const name of ['Expense', 'Income', 'Transfer', 'Loan'])
+      expect(within(await screen.findByRole('tab', { name })).getByText(name).props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true, maxFontSizeMultiplier: 1.2 });
+  });
+
+  test('so do the tabs at the bottom, in the colour of their state', async () => {
+    mockDims = { ...mockDims, fontScale: 1.5 };
+    await open(() => '/plan');
+    for (const [name, color] of [['Plan', theme.color.accent], ['Accounts', theme.color.muted]]) {
+      const label = screen.getByText(name);
+      expect(label.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true, maxFontSizeMultiplier: 1.3 });
+      expect(StyleSheet.flatten(label.props.style)).toMatchObject({ color, fontSize: 13 });
+    }
   });
 });

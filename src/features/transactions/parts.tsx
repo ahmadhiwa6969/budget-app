@@ -32,7 +32,10 @@ export function ModeTabs({ mode, allowed, onChange }: { mode: AddMode; allowed: 
             onPress={() => onChange(m.mode)}
             style={[styles.tab, selected && styles.tabSelected]}
           >
-            <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{m.label}</Text>
+            {/* Four words side by side: large text grows only as far as they fit, all to the same size. */}
+            <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={[styles.tabText, selected && styles.tabTextSelected]}>
+              {m.label}
+            </Text>
           </Pressable>
         );
       })}
