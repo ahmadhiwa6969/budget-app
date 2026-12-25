@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { supabaseFetch } from './limitedFetch';
 
 type AuthStorage = {
   getItem(key: string): Promise<string | null>;
@@ -63,6 +64,7 @@ export function createSupabaseClientFor(url: string, anonKey: string): SupabaseC
       // PKCE: OAuth redirects carry a `code` that the app exchanges for a session (native and web).
       flowType: 'pkce',
     },
+    global: { fetch: supabaseFetch(url, anonKey) },
   });
 }
 

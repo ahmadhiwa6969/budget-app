@@ -32,7 +32,7 @@ export function fromDb<T>(row: Row): T {
 }
 
 function check<D>(res: { data: D; error: { message: string } | null }): D {
-  if (res.error) throw new Error(res.error.message);
+  if (res.error) throw new Error(res.error.message.replace(/^AbortError: /, '')); // these are words for the owner (limitedFetch.ts)
   return res.data;
 }
 

@@ -50,7 +50,7 @@ const RATE_REFRESH_MS = 3_600_000;
 const WEB_REFETCH_MS = 60_000;
 /** Synced device, back in the foreground: auto-enter runs anyway if no sync run starts within this. */
 const RESUME_SYNC_WAIT_MS = 10_000;
-/** A restore waits this long for new rates, which it can do without: requests have no time limit of their own on Android. */
+/** A restore waits this long for new rates, which it can do without: the request for them has no time limit of its own. */
 const SETTLE_RATES_MS = 8_000;
 /** A sign-out waits this long for the photos that aren't uploaded, and then says how many there are. */
 const SEND_PHOTOS_MS = 20_000;

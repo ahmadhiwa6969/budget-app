@@ -12,11 +12,12 @@ export const COPY_FAILED = "Your present budget couldn't be saved first, so noth
 export const RESTORE_FAILED = "Your budget couldn't be replaced, so nothing was changed.";
 
 /**
- * How long a sync may take: the phone sets no limit itself when a server stops answering. The first can have much to send and to
- * fetch, and more time goes by unnoticed since it can be left; the two just before the replacement have next to nothing to do.
+ * How long a restore waits for a sync. One whose server stops answering ends by itself before that, after 30 s of silence, and says
+ * that it is offline; the next begins anew. The first can have much to send and to fetch, and more time goes by unnoticed since it can
+ * be left; the two just before the replacement have next to nothing to do.
  */
 const FIRST_SYNC_MS = 60_000;
-const LAST_SYNC_MS = 30_000;
+const LAST_SYNC_MS = 45_000;
 
 /** What a restore needs from the app. `useRestoreDeps` gives it; null where restore doesn't work (the web). */
 export type RestoreDeps = {

@@ -43,6 +43,8 @@ export async function pgServer() {
     pulls: [] as string[],
     /** A push that this returns a message for is refused, as by a server in trouble. */
     refuse: (_table: string, _rows: Row[]): string | null => null,
+    /** A push that this is true for is stored, but its answer is lost. */
+    loseAnswer: (_table: string, _rows: Row[]): boolean => false,
     /** Called before each push. */
     onPush: async () => {},
     reset() {
@@ -52,6 +54,7 @@ export async function pgServer() {
       net.pullsLeft = Infinity;
       net.pulls = [];
       net.refuse = () => null;
+      net.loseAnswer = () => false;
       net.onPush = async () => {};
     },
   };
@@ -68,9 +71,15 @@ export async function pgServer() {
   const client = {
     storage: storage.client,
     auth: { getSession: async () => ({ data: { session: { user: { id: USER } } }, error: null }) },
-    rpc: (name: string, args: Row) => run(`select ${name}($1, $2) as j`, [args.p_id, args.p_name]),
+    rpc: (name: string, args: Row) => {
+      const answer = run(`select ${name}($1, $2) as j`, [args.p_id, args.p_name]);
+      return Object.assign(answer, { abortSignal: () => answer });
+    },
     from: (table: string) => ({
       upsert: (rows: Row[]) => ({
+        abortSignal() {
+          return this;
+        },
         select: async () => {
           await net.onPush();
           if (net.pushesLeft <= 0) return OFFLINE;
@@ -85,12 +94,13 @@ export async function pgServer() {
             [JSON.stringify(rows)],
           );
           if (res.error) net.refused.push(`${table}: ${res.error.message}`);
-          return res;
+          return net.loseAnswer(table, rows) ? OFFLINE : res;
         },
       }),
       select: () => {
         const conds: string[] = [];
         const q: any = {
+          abortSignal: () => q,
           eq: (c: string, v: string) => (conds.push(`${c} = '${v}'`), q),
           gt: (c: string, v: string) => (conds.push(`${c} > '${v}'`), q),
           in: (c: string, ids: string[]) => (conds.push(`${c} in (${ids.map((i) => `'${i}'`)})`), q),
