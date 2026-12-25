@@ -42,9 +42,14 @@ adb shell "
   settings put secure stylus_handwriting_enabled 0
   settings put global hide_error_dialogs 0
   svc power stayon true
-  cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
   cmd connectivity airplane-mode enable
 "
 # The first minutes after a start are busy.
 timeout 300 adb shell 'am wait-for-broadcast-idle >/dev/null; while [ "$(cut -d. -f1 /proc/loadavg)" -ge 3 ]; do sleep 2; done; cat /proc/loadavg'
+# Only now: while the launcher starts, this switch can leave its bar (the window "Taskbar") twice as high as what is drawn of it, until the
+# launcher starts anew. The invisible half takes the presses on what an app has at its lower edge.
+timeout 60 adb shell '
+  cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+  until dumpsys input | grep " Taskbar, id" | grep -q "touchableRegion=\["; do sleep 1; done
+'
 adb shell 'getprop ro.build.version.release; wm size; wm density'
