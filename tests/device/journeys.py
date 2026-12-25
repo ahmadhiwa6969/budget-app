@@ -45,15 +45,6 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     p.see("Welcome", seconds=60)
     shot("welcome")
     p.tap("Continue")
-    # Rarely (4 times in some 150 starts) the app doesn't react to this first press, and why isn't known. `first_start` fails then. The other
-    # journeys are about something else: they say so in the log, keep a picture and press again.
-    if p.name != "first_start":
-        try:
-            p.see("Budget name", seconds=10)
-        except Failed:
-            print(f"NOTE  {p.name}: the first press on Continue had no effect", flush=True)
-            p.shot("FIRST-PRESS-LOST")
-            p.tap("Continue")
     step = p.see("Step 2 of 6").box
     p.field("Budget name")
     p.write("Test home")

@@ -52,6 +52,17 @@ def _box(text: str) -> Box:
     return tuple(map(int, re.findall(r"-?\d+", text)))  # type: ignore[return-value]
 
 
+def window_at(dump: str, x: int, y: int) -> str:
+    """The name of the window that gets a touch at this place, from `dumpsys input`: the first one in front that takes touches there.
+    What the dump calls RecentQueue says nothing about that: it has every touch, whoever got it."""
+    for name, config, region in re.findall(r"^ +\d+: name=(.*?), id=\d+, .*?inputConfig=([^,]*), .*?touchableRegion=(\S+), ", dump, re.M):
+        if not re.search(r"NOT_TOUCHABLE|NOT_VISIBLE|\bSPY\b", config):
+            for left, top, right, bottom in re.findall(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", region):
+                if int(left) <= x < int(right) and int(top) <= y < int(bottom):
+                    return name
+    return "nothing"
+
+
 def _node(e: ET.Element) -> Node:
     get = lambda name: e.get(name, "")
     return Node(
@@ -166,8 +177,26 @@ class Phone:
         if node.package == APP and (cover := self.is_free(node)):
             raise Failed(f"{node.text or node.desc or node.id!r} at {node.box} is under {cover}")
         x, y = node.center
+        if node.package == APP:
+            self.reaches(node, x, y)
         self.sh(f"input swipe {x} {y} {x} {y} 80")  # as long as a finger stays
         return node
+
+    def reaches(self, node: Node, x: int, y: int) -> None:
+        """Another window over the one that was read, which may be invisible, would take the press: it says nothing about the app then."""
+        # The app's, or the launcher's: a widget's views stand in that one, and have the app's name all the same.
+        window = _node(ET.fromstring(self.xml)).children[0].package
+        taker = ""
+
+        def is_clear() -> bool:
+            nonlocal taker
+            taker = window_at(self.sh("dumpsys input"), x, y)
+            return window in taker
+
+        try:
+            self.until(is_clear, "", seconds=5)  # a window that is just closing
+        except Failed:
+            raise Failed(f"A press on {node.text or node.desc or node.id!r} at {x}, {y} would go to another window: {taker!r}") from None
 
     def scroll_to(self, what: What, **where) -> Node:
         """Swipes up in the largest list, until it is on the screen, whole and free."""
