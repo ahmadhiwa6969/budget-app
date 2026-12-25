@@ -124,6 +124,8 @@ function ReadyShell() {
   return (
     <>
       <View
+        // Always a view of its own. Else a cover would move the whole app into a new one: perhaps the crash seen once behind the app lock (not proven).
+        collapsable={false}
         style={{ flex: 1 }}
         importantForAccessibility={cover ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={!!cover}

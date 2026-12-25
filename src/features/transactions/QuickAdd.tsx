@@ -254,7 +254,8 @@ function Editor({
       {photos.drafts.length > 0 && (mode === 'transfer' || mode === 'loan') ? (
         <Text style={[styles.photoNote, hidden]}>Photos aren't saved with a transfer or loan.</Text>
       ) : null}
-      <View style={styles.body} pointerEvents={touch}>
+      {/* Always a view of its own, so that a save doesn't move the whole form into a new one. */}
+      <View collapsable={false} style={styles.body} pointerEvents={touch}>
         {mode === 'transfer' ? (
           <TransferForm common={common} />
         ) : mode === 'loan' ? (

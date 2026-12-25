@@ -90,6 +90,20 @@ test('so does every other screen outside the tabs (search)', async () => {
   expect(reserved(await screen.findByLabelText('Search payee, memo, category, account or amount'), 'paddingBottom', BOTTOM)).toBe(BOTTOM);
 });
 
+test('covering the app never moves it into a view that was not there before', async () => {
+  await open('/plan');
+  let around: any = await screen.findByRole('button', { name: 'Add transaction' });
+  while (around && around.props.importantForAccessibility === undefined) around = around.parent;
+  expect(around.props).toMatchObject({ importantForAccessibility: 'auto', collapsable: false });
+});
+
+test('nor does saving move the form', async () => {
+  await open('/add');
+  let around: any = await screen.findByLabelText('Payee');
+  while (around && around.props.pointerEvents === undefined) around = around.parent;
+  expect(around.props).toMatchObject({ pointerEvents: 'auto', collapsable: false });
+});
+
 test('the tabs are not padded twice: the tab bar has the inset', async () => {
   await open('/plan');
   const add = await screen.findByRole('button', { name: 'Add transaction' });
