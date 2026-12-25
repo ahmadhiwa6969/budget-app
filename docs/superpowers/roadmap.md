@@ -43,6 +43,12 @@ reviews → APK → merge to main after tests pass.
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
+- 4g widget, large system text (calculated, not seen): from about 1.5 times, a long word ends in dots though its neighbour is short; the row of chips
+  is 30 dp high, so a second line may be cut.
+- 4g widget, a phone set to a right-to-left language: the dot may lie on the name. (Arabic and Kurdish names on an English phone are fine.)
+- 4g: pasting text with a line break into the middle of a note probably moves the cursor to the end.
+- 4g: tests/features/insets.test.tsx failed twice on a cold Jest cache (a route that is waited for), never on a warm one.
+- 4g needs a device check: a swipe that starts on Rate scrolls; the widget at the owner's own text size.
 - 4e restore: a budget whose backup is over 50 MB (about 80,000 transactions) can't be restored, nor replaced, since the copy made first has the
   same limit. The export says so.
 - 4f: a full batch of 200 rows on a line that sends less than about 1000 characters a second is ended and begun again each time, so it never gets

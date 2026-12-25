@@ -15,8 +15,11 @@ grep -q "applicationId 'app.budget.personal.devicetest'" android/app/build.gradl
 mkdir -p "$(dirname "$out")"
 cp android/app/build/outputs/apk/release/app-release.apk "$out"
 
-# In the program itself: nothing of the live project.
-if unzip -p "$out" assets/index.android.bundle | grep -aqE '[a-z]{20}\.supabase\.co|eyJhbGciOi'; then
+# In the program itself: nothing of the live project. (From a file: grep -q ends a pipe early, which pipefail takes for "not found".)
+bundle="$(mktemp)"
+unzip -p "$out" assets/index.android.bundle > "$bundle"
+[ -s "$bundle" ]
+if grep -aqE '[a-z]{20}\.supabase\.co|eyJhbGciOi' "$bundle"; then
   echo "The test build names a Supabase project." >&2
   rm "$out"
   exit 1

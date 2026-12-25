@@ -52,7 +52,7 @@ const config: ExpoConfig = {
     ...(withCapture ? ['./modules/notification-capture/plugin/withNotificationCapture'] : []),
     // Listed for this alone: a package that is installed adds the microphone by itself. The camera is in its own manifest.
     ['expo-image-picker', { microphonePermission: false, photosPermission: false }],
-    ['expo-notifications', { icon: './assets/images/android-icon-monochrome.png', defaultChannel: 'bills' }],
+    ['expo-notifications', { icon: './assets/images/notification-icon.png', defaultChannel: 'bills' }],
   ],
   experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },
   ...(projectId ? { extra: { eas: { projectId } } } : {}),

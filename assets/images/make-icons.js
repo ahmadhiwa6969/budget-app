@@ -18,6 +18,7 @@ const jobs = [
   ['android-icon-foreground.png',512,svg(colour)],
   ['android-icon-background.png',512,svg(`<rect width="108" height="108" fill="${G}"/>`)],
   ['android-icon-monochrome.png',432,svg(mono('#fff'))],
+  ['notification-icon.png',96,svg(mono('#fff'),'25 25 58 58')],
   ['splash-icon.png',512,svg(mono(G),'27 27 54 54')],
   ['favicon.png',48,svg(`<rect x="22" y="22" width="64" height="64" rx="14" fill="${G}"/>`+colour,'22 22 64 64')],
 ];
