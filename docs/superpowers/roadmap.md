@@ -31,13 +31,25 @@ reviews → APK → merge to main after tests pass.
   `Unfinished payment · 47,250` with Continue and Discard, for a day. Its prepared photos come back too. Only on the phone, never synced.
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
+- 4f Sync that never hangs, and small repairs (**not yet checked on a phone**). A request without an answer ends after 30 seconds, and the sync
+  tries again by itself. A paperclip in the register marks a payment with a photo; Edit can be used with large text on a small screen; an export
+  says when it is too big to restore. On the web, saving again after a lost answer leaves no half split, no wrong rate and no second payment.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
-- 4e restore: a backup over 50 MB is refused, so a budget of about 80,000 transactions or more can export a file that it can't restore. Say so at export time.
-  The copy made first has the same limit, so such a budget can't be replaced either.
+- 4f: the request for the live rates (`fx.ts`) has no time limit; one that hangs stops their refresh until the app is started again.
+- 4f, web only: a new transfer or loan whose answer was lost is written a second time when it is saved again. An expense or income isn't.
+- 4f: on a dead line a large upload ends after up to about two minutes, not 30 seconds: how much of it was sent can't be seen.
+- 4f: when the app starts with an expired login and the server doesn't answer, it shows the sign-in screen until the connection is back (as before).
+- 4f needs a device check:
+  1. On a very weak connection, or on a Wi-Fi without internet, sync: within about a minute it says offline. With a good connection again it syncs by itself.
+  2. The same at sign-in: a message comes, and trying again works. The owner is never signed out by a bad connection.
+  3. First sync of the whole budget on mobile data: it isn't cut off.
+  4. Register: the paperclip is on the payments with a photo, and TalkBack says `has a photo`. A long register scrolls as smoothly as before.
+  5. The largest font size: open a payment, scroll to its photos, change something and save.
+  6. Payments to check: press Save, then Back at once. It goes back one screen only.
 - 4e restore: the phone's file picker copies the whole file before the app can check its size. The app can't force a copy to the disk (no fsync).
 - 4e restore: rows that another device wrote offline arrive after the restore; with a clock ahead its edits can win. Devices with an older app
   version treat every deleted occurrence of a schedule as entered. A web tab with an open form keeps its old rows.
@@ -46,8 +58,6 @@ reviews → APK → merge to main after tests pass.
 - 4e restore: after restoring into another budget, importing the same Money Lover file again adds its rows twice.
 - 4e restore: a session that ends by itself with unsent changes saves a copy, and that can push out the oldest of the 3 (never one of a restore
   that isn't uploaded yet).
-- Sync: a request that never gets an answer has no time limit, and later runs join it. Restore gives up waiting, but a new try then only waits for the
-  same run until the connection breaks or the app is closed. A limit on the sync's own requests would end that.
 - 4e restore: a file shared from the app stays in its cache until an export at least an hour later, or the sign-out.
 - 4e restore needs a device check:
   1. Export, save the file to Downloads and to Drive, change something, and restore from each. The numbers are those of the file.
@@ -98,13 +108,8 @@ reviews → APK → merge to main after tests pass.
      it: it is still locked, and after unlocking the form is there, or the card.
   9. The widget's + after swiping the app away during a payment: the line is there before the first key.
   10. The largest font size.
-- 4d: `CaptureItemScreen` listens to `beforeRemove`, which this version of the router never sends, so its guard against going back twice after
-  the phone's Back does nothing. Not seen to go wrong; check it with a slow action and Back.
 - 4e receipts: no zoom in the viewer; the see-through part of a PNG turns black; what the camera needs keeps the old permission to write files
   on Android 9 and older only.
-- 4e receipts: with text at twice the size on a 360x640 screen, the Edit form has no room left between Flag and Save, so its fields and photos can't
-  be reached. The same without photos; seen only in a browser.
-- 4e receipts: a register row doesn't show that it has a photo.
 - 4e receipts need a device check:
   1. Take a photo on a new payment: Android asks for the camera only then. Save: the photo shows on the phone and on the web, the right way up.
   2. A photo taken at 200 megapixels, one in HEIF format, and one held sideways. Each appears within a few seconds, and the app doesn't close.
@@ -128,8 +133,7 @@ reviews → APK → merge to main after tests pass.
 - Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that the keyboard doesn't cover Save in Add person, that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
 - 4e: Plan's category search shows its matches below the banners and Coming up, so on a small screen they need a scroll.
 - 4e: tapping Fee while typing can move the form twice (about a third of a second); lists keep their scroll after the keyboard.
-- 4e favourites, web only: Back has nowhere to go after a reload on the Favourites screen; a split can get its parts twice
-  after a failed schedule followed by a half-failed save (both by reading only).
+- 4e favourites, web only: Back has nowhere to go after a reload on the Favourites screen (by reading only).
 - 4e full-screen keyboard needs a device check (Samsung; layout only simulated in a browser so far):
   1. Add expense/income, transfer, loan, schedule, category edit, rates, onboarding name and rate, sign in/up: tap each field.
      It stays visible, and Save (or Continue, Sign in) can be reached with the keyboard open.
@@ -163,8 +167,6 @@ reviews → APK → merge to main after tests pass.
 - 4e splits: with the largest text on a 360x640 phone one or two parts show at a time; the list scrolls.
 - 4e splits: when only the payment of another device's change has arrived, and not yet its parts, saving that payment here takes the split for
   damaged and writes the old parts again, over the other device's.
-- Web only: a payment's split or new rate is written, but the reply is lost. `Don't split` and Save then leave a split without parts; for a payment
-  without a split, putting the old rate back and saving isn't written. Opening it again shows what is stored.
 - 4e splits need a device check:
   1. Split 47,250 over two categories: category, amount, category, Rest, Done, Save. No system keyboard opens except to search a category.
   2. Three parts, the state and the whole keypad are above the navigation bar; with six parts the list scrolls under the finger.
