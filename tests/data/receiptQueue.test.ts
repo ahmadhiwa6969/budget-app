@@ -6,7 +6,8 @@ import { phoneFiles } from '../support/phoneFiles';
 let mockPhone = phoneFiles();
 jest.mock('../../src/platform/nativeFiles', () => ({ loadFileSystem: async () => mockPhone.fs }));
 
-import { countUnsentPhotos, createReceiptQueue, NOT_A_PHOTO, PHOTO_TOO_BIG, type ReceiptQueue } from '../../src/data/receiptQueue';
+import { countUnsentPhotos, createReceiptQueue } from '../../src/data/receiptQueue';
+import { NOT_A_PHOTO, PHOTO_TOO_BIG, type ReceiptStore } from '../../src/data/receiptStore';
 import { supabaseReceipts } from '../../src/data/receiptRemote';
 import { readBudget, replaceBudget } from '../../src/data/restore';
 import { setSetting } from '../../src/data/sqliteRepository';
@@ -33,7 +34,7 @@ beforeEach(async () => {
 afterEach(() => jest.restoreAllMocks());
 afterAll(() => server.close());
 
-const queueOf = (p: Phone, more: Partial<Parameters<typeof createReceiptQueue>[0]> = {}): ReceiptQueue =>
+const queueOf = (p: Phone, more: Partial<Parameters<typeof createReceiptQueue>[0]> = {}): ReceiptStore =>
   createReceiptQueue({ db: p.db, repo: p.repo, budgetId: BUDGET, openFiles: openReceiptFiles(BUDGET), remote: supabaseReceipts(server.client, BUDGET, USER), now: () => clock, ...more });
 
 async function setup() {

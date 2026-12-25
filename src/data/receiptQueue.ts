@@ -1,25 +1,13 @@
 import { uuidv7 } from 'uuidv7';
-import { isJpeg, isPhotoId, parseReceipts, readReceipt, type Receipt, RECEIPT_MAX_BYTES, RECEIPT_PREFIX, removedReceipts } from '../domain/receipts';
+import { isJpeg, isPhotoId, parseReceipts, readReceipt, type Receipt, RECEIPT_PREFIX, removedReceipts } from '../domain/receipts';
 import type { BudgetSetting, Transaction } from '../domain/types';
 import { openReceiptFiles, type ReceiptFiles } from '../platform/receiptFiles';
 import { type ReceiptRemote, RemoteError } from './receiptRemote';
 import { createReceiptServices } from './receiptServices';
+import { checkPhoto, type NewPhoto, type Picture, type ReceiptStore, type RunOptions, type UploadState } from './receiptStore';
 import type { Repository } from './repository';
 import { clearSettings, type Db, getSetting, notifyEach, readBudgetSettings, readOutbox, readRows, readSettings, setSetting } from './sqliteRepository';
 import { KEY_BUDGET_CREATED } from './sync/syncEngine';
-
-export const NOT_A_PHOTO = "This photo can't be used. Try another one.";
-export const PHOTO_TOO_BIG = 'This photo is too big. Try another one.';
-
-/**
- * Why a photo is not on the server: `waiting` goes up by itself; `refused` by the server, tried again once a day or by retry();
- * `phone-only`: there is no account.
- */
-export type UploadState = 'waiting' | 'refused' | 'phone-only';
-/** `missing`: neither here nor on the server, perhaps not uploaded yet by the phone that took it. `unreachable`: try again later. */
-export type Picture = { state: 'ready'; uri: string } | { state: 'missing' } | { state: 'unreachable' };
-/** A JPEG of at most RECEIPT_MAX_BYTES. The same `id` twice is one photo, for a try that is repeated. */
-export type NewPhoto = { transactionId: string; bytes: Uint8Array; width: number; height: number; id?: string };
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -47,13 +35,6 @@ export type ReceiptQueueDeps = {
   now?: () => number;
   cacheBytes?: number;
 };
-export type RunOptions = {
-  /** The last sync got and sent everything. Only then are pictures deleted from the server. */
-  isFresh?: boolean;
-  /** Don't wait for the time of the next try, except for what was refused. */
-  isUrgent?: boolean;
-};
-
 /** The photos that exist for the owner: neither removed nor on a payment that is gone. */
 async function wantedPhotos(db: Db, budgetId: string): Promise<Map<string, Receipt>> {
   const all = parseReceipts(await readBudgetSettings(db, budgetId, RECEIPT_PREFIX));
@@ -74,7 +55,7 @@ export async function countUnsentPhotos(db: Db, budgetId: string): Promise<numbe
  * The photos of a phone. The list of what is to be uploaded is the folder itself (receiptFiles.ts), and what is to be deleted from the
  * server is in the rows, so there is nothing to lose when the app is closed. Nothing here is logged: it would name photos.
  */
-export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now = Date.now, cacheBytes = CACHE_BYTES }: ReceiptQueueDeps) {
+export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now = Date.now, cacheBytes = CACHE_BYTES }: ReceiptQueueDeps): ReceiptStore {
   const services = createReceiptServices(repo);
   const listeners = new Set<() => void>();
   const changed = () => notifyEach(listeners);
@@ -244,7 +225,6 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
     return mine.done;
   }
 
-  /** One at a time. A call during a run joins it, or follows it when it asks for more. Never throws. */
   function run(options: RunOptions = {}): Promise<void> {
     if (isStopped) return Promise.resolve();
     if (!current) return start(options);
@@ -297,10 +277,9 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
   }
 
   return {
-    /** Saves the picture, then its row. When it throws, the photo isn't there, and the message is for the owner. */
+    // The picture first: a row without one would look like a photo that is lost.
     async add({ transactionId, bytes, width, height, id = uuidv7() }: NewPhoto): Promise<Receipt> {
-      if (!isJpeg(bytes)) throw new Error(NOT_A_PHOTO);
-      if (bytes.length > RECEIPT_MAX_BYTES) throw new Error(PHOTO_TOO_BIG);
+      checkPhoto(bytes);
       await services.checkNewReceipt(transactionId, id);
       const f = await files();
       await f.save(id, bytes, 'waiting');
@@ -319,11 +298,9 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
         throw e;
       }
     },
-    /** The row at once; the pictures a day later. */
     remove: (id: string): Promise<void> => services.removeReceipt(id),
     undoRemove: (id: string): Promise<void> => services.undoRemoveReceipt(id),
 
-    /** Where to show it from. Asks the server when it isn't on the phone. Never throws. */
     picture(id: string): Promise<Picture> {
       if (!isPhotoId(id)) return Promise.resolve({ state: 'missing' });
       let run = looking.get(id);
@@ -336,7 +313,6 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
       return run;
     },
 
-    /** The photos that are not on the server. */
     async uploads(): Promise<Map<string, UploadState>> {
       const waiting = (await files()).list().filter((x) => x.state === 'waiting');
       if (!waiting.length) return new Map();
@@ -345,14 +321,12 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
       return new Map(waiting.filter((x) => wanted.has(x.id)).map((x) => [x.id, stateOf(x.id)]));
     },
 
-    /** The owner asks for one that was refused. */
     async retry(id: string): Promise<void> {
       await forget(id);
       changed();
       await run({ isUrgent: true });
     },
     run,
-    /** Resolves when nothing is going on any more, without waiting for the server. Until start(), nothing begins. */
     async stop(): Promise<void> {
       isStopped = true;
       endWaiting();
@@ -363,11 +337,9 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
       isStopped = false;
       arm();
     },
-    /** Fires when uploads() may give another answer. The rows have their own (Repository.onChange). */
     onChange(cb: () => void): () => void {
       listeners.add(cb);
       return () => void listeners.delete(cb);
     },
   };
 }
-export type ReceiptQueue = ReturnType<typeof createReceiptQueue>;
