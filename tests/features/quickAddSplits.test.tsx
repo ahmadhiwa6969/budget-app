@@ -602,6 +602,28 @@ describe('an existing split', () => {
     });
   });
 
+  test('on the phone, new parts that were written before the approval failed can be put back, also after another failure', async () => {
+    const w = await edit((w, id) => w.s.updateTransaction(id, { approved: false }));
+    const down = () => Promise.reject(new Error('disk full'));
+    const category = async (name: string) => {
+      await press(/^Category, Split/);
+      await pick(1, name);
+      await press('Done');
+    };
+    jest.spyOn(w.s, 'approveTransaction').mockImplementationOnce(down);
+    await category('Rent');
+    await press('Save changes');
+    await screen.findByText('disk full');
+    const replace = jest.spyOn(w.s, 'replaceSplits').mockImplementationOnce(down);
+    await press('Save changes');
+    await screen.findByText('disk full');
+    expect(replace).toHaveBeenCalledTimes(1);
+    await category('Groceries');
+    await press('Save changes');
+    await closed();
+    expect((await partsOf(w.repo)).map((p) => p.categoryId).sort()).toEqual([w.cat('Groceries'), w.cat('Fuel')].sort());
+  });
+
   test('parts that add up in dollars but not in dinars get their dinars back when the payment is saved', async () => {
     const w = await edit((w, id) => alter(w, id, 1, { amountIqd: -8_000 }));
     expect(button('Category, Split (2)')).toBeTruthy();

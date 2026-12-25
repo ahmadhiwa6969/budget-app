@@ -1,11 +1,12 @@
-import type { Repository } from '../../src/data/repository';
+import type { Repository, TableName } from '../../src/data/repository';
 
 /**
  * A repository as the web has it: without transactions, on a connection that can go. Write number `cut.at` fails, before it reached
  * the server or, with `isWritten`, after it: then only its answer is lost. While `cut.isDown`, nothing can be read or written.
+ * The next write reaches the server only when `cut.held` ends.
  */
 export function piecemeal(repo: Repository) {
-  const cut = { at: Infinity, isWritten: false, n: 0, isDown: false };
+  const cut = { at: Infinity, isWritten: false, n: 0, isDown: false, held: null as Promise<void> | null };
   const answer = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A) => {
     if (cut.isDown) throw new Error('no answer');
     return fn(...a);
@@ -13,6 +14,18 @@ export function piecemeal(repo: Repository) {
   const write = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
     answer(async (...a: A) => {
       const isCut = ++cut.n === cut.at;
+      const { held } = cut;
+      cut.held = null;
+      if (held) {
+        const asked = Date.now();
+        await held;
+        // The server drops a row that is older than what it has by then (lww_guard).
+        const [table, rows] = a as unknown as [TableName, { id: string }[]];
+        if (Array.isArray(rows)) {
+          const stored = await Promise.all(rows.map((r) => repo.getIncludingDeleted<{ updatedAt: string }>(table, r.id)));
+          a[1] = rows.filter((_, i) => !stored[i] || Date.parse(stored[i].updatedAt) <= asked);
+        }
+      }
       if (isCut && !cut.isWritten) throw new Error('no answer');
       const r = await fn(...a);
       if (isCut) throw new Error('no answer');

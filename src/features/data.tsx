@@ -595,11 +595,24 @@ export function useBudget(month: string): MonthView | null {
  * table again. They cover every month, so they stay while another month's view loads; null until first loaded.
  */
 export function useBudgetWithRows(month: string): { view: MonthView | null; transactions: Transaction[] | null } {
+  const { error, view, transactions } = useBudgetOrRetry(month);
+  if (error) throw error;
+  return { view, transactions };
+}
+
+/** useBudgetWithRows for a form, which must not give way to an error screen: `error` is set while nothing could be read yet. */
+export function useBudgetOrRetry(month: string): {
+  view: MonthView | null;
+  transactions: Transaction[] | null;
+  error: Error | null;
+  retry(): void;
+} {
   const repo = useRepo();
   const [loaded, setLoaded] = useState<{ repo: Repository; view: MonthView; transactions: Transaction[] } | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const lastRead = useRef<{ repo: Repository; rows: Parameters<typeof computeBudget>[0] } | null>(null);
-  if (error) throw error;
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
     let alive = true;
@@ -617,6 +630,7 @@ export function useBudgetWithRows(month: string): { view: MonthView | null; tran
       if (!alive || mine !== seq) return;
       const rows = { accounts, categories, transactions, subtransactions, assignments };
       lastRead.current = { repo, rows };
+      setError(null);
       setLoaded({ repo, view: computeBudget(rows, month), transactions });
     };
     const run = () =>
@@ -644,10 +658,12 @@ export function useBudgetWithRows(month: string): { view: MonthView | null; tran
       alive = false;
       unsub();
     };
-  }, [repo, month]);
+  }, [repo, month, attempt]);
 
   return {
     view: loaded?.view.month === month ? loaded.view : null,
     transactions: loaded?.repo === repo ? loaded.transactions : null,
+    error,
+    retry,
   };
 }

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-nati
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
-import { Button, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
+import { Button, Chip, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
@@ -238,6 +238,19 @@ export function SaveBar({
           <Keypad value={digits} currency={currency} onChange={onDigits} compact={isShort} />
         </View>
       )}
+    </View>
+  );
+}
+
+/** Above the fields of a form while what is available in each category can't be read. The form works without it. */
+export function BudgetNotice({ read }: { read: { error: Error | null; retry(): void } }) {
+  if (!read.error) return null;
+  return (
+    <View style={formStyles.chipRow}>
+      <Text accessibilityLiveRegion="polite" style={formStyles.caption}>
+        Couldn't load your budget. Check your connection.
+      </Text>
+      <Chip label="Try again" onPress={read.retry} />
     </View>
   );
 }

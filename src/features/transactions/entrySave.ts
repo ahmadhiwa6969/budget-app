@@ -13,7 +13,7 @@ export type SavedRow = Pick<Transaction, 'id' | 'accountId' | 'categoryId' | 'pa
 export type Written = { row: SavedRow } & ({ left: 'schedule' } | { left: 'extras'; isFavouriteLeft: boolean });
 
 /**
- * The save of a new entry; `tries` is for all tabs, the rest for Expense and Income. It lives in the screen around the form, so a form that goes away can't take
+ * The save of all tabs: one at a time, for they share the ids in `tries`. What is `written` and `unfinished` is of Expense and Income. It lives in the screen around the form, so a form that goes away can't take
  * with it what is already written. `leave` closes the screen after a save that did everything.
  */
 export function useEntrySave(leave: () => void) {

@@ -14,7 +14,8 @@
    - Sign-in and the budget lookup say that the server didn't answer, and can be tried again.
    - The request for the live rates has the same limit; without an answer the present rates stay.
    - **A screen that was read once stays when reading it again fails** (the web reads everything again each minute). The error screen comes only when
-     nothing was ever read, so a form keeps what is typed. The next look tries again. The web has no line that says how old its data is, and gets none.
+     nothing was ever read, so a form keeps what is typed. The next look tries again. A tab of the Add
+     form that could read nothing says `Couldn't load your budget. Check your connection.` with `Try again`, and works without it. The web has no line that says how old its data is, and gets none.
 2. **After a time-out** the sync tries again with the waits that it has today; nothing in a tight loop. Restore's Try again works at once: restore waits
    100 s for each of the last two syncs and three minutes for the first. That is longer than a sync on a silent server lasts: up to 60 s to renew the login and
    30 s for a request, and for the first one also what it has to send.
@@ -29,8 +30,10 @@
    ones go. 
    - **A new entry saved again after a lost answer is there once.** Payment, both sides of a transfer, fee, schedule with what it enters, and favourite
      keep their ids for every try. What an earlier try wrote and the entry has no use for any more is taken away first, also when Expense became Transfer
-     or Loan; a new payee, or a person added in the sheet, whose name was put right goes afterwards, if nothing else uses it. After a complete
+     or Loan; a new payee, or a person added in the sheet, whose name was put right goes afterwards, if nothing refers to it (payments, parts, schedules, assignments, default categories, shortcuts and
+     favourites are looked at; if that fails, it stays). After a complete
      save the next entry gets new ids.
+   - **One save at a time per form,** across all its tabs. While one runs nothing in the form can be changed or saved, only Close works; an error or a time-out ends that.
    - The phone sends only what was changed, also when saving again: a save that fails there has written nothing.
    - **Not covered:** a form closed after a lost answer leaves what was written, which then shows in the register. The category that a payee learned from an
      earlier try stays learned. A person stays when the sheet is closed after a lost answer, a favourite when it is switched off after one. While something is taken away, a second

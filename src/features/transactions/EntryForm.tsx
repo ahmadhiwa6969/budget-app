@@ -10,7 +10,7 @@ import { effectiveRate } from '../../domain/rates';
 import { entersFirst, occurrenceId } from '../../domain/schedule';
 import type { Transaction } from '../../domain/types';
 import { Chip, KeyboardScrollView, useReveal } from '../../ui/components';
-import { useBudget, useRepo, useServices } from '../data';
+import { useBudgetOrRetry, useRepo, useServices } from '../data';
 import { ReceiptRow } from '../receipts/ReceiptRow';
 import type { Photos } from '../receipts/usePhotos';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, type RepeatDraft, scheduleOf } from '../schedules/repeatDraft';
@@ -22,7 +22,7 @@ import { DateRow } from './DatePickerSheet';
 import type { EntrySave } from './entrySave';
 import { FavouriteChips } from './FavouriteChips';
 import { dateLabel, fitDigits } from './format';
-import { AmountHeader, Card, formStyles, FormRow, LeftText, SaveBar } from './parts';
+import { AmountHeader, BudgetNotice, Card, formStyles, FormRow, LeftText, SaveBar } from './parts';
 import { PayeeField } from './PayeeField';
 import { RateRow } from './RateRow';
 import { SaveAsFavourite, useSaveAsFavourite } from './SaveAsFavourite';
@@ -75,7 +75,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const { data, edit } = common;
   const repo = useRepo();
   const services = useServices();
-  const budget = useBudget(today().slice(0, 7));
+  const budgetRead = useBudgetOrRetry(today().slice(0, 7));
+  const budget = budgetRead.view;
   const { run, busy, error } = useAction();
   const [resumed] = useState(() => (common.resumed.current?.kind === 'entry' ? common.resumed.current : null));
   const [accountId, setAccountId] = useState(resumed ? resumed.accountId : (edit?.accountId ?? common.defaultAccountId));
@@ -124,7 +125,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const canRepeat = !splits && !schedule;
   const repeat = canRepeat ? common.repeat : NO_REPEAT;
   const canSave =
-    !!account && minor > 0 && rateMilli !== null && (!splitMissing || isSplitKept) && !endsError(repeat, common.date) && !busy;
+    !!account && minor > 0 && rateMilli !== null && (!splitMissing || isSplitKept) && !endsError(repeat, common.date) && !busy && !common.save.isSaving;
   const payeeDefault = payeeNamed(data.payees, payee)?.defaultCategoryId ?? null;
   const suggested = suggestedCategories(data, payeeDefault, today());
   const selected = category ? data.categories.find((c) => c.id === category) : undefined;
@@ -255,7 +256,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         const rest = { date: common.date, name, payeeName: payee, force };
         let changed: Transaction;
         if (parts && !isSplitKept) {
-          setWriteTried(!!repo.isPiecemeal);
+          if (repo.isPiecemeal) setWriteTried(true);
           changed = await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
         } else if (parts) {
           // As they are now, not as the form opened with them: another device may have changed them meanwhile.
@@ -265,7 +266,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
             ? await services.replaceSplits(edit.id, { ...rest, amount, splits: subs })
             : await services.updateTransaction(edit.id, rest);
         } else {
-          setWriteTried(!!repo.isPiecemeal);
+          if (repo.isPiecemeal) setWriteTried(true);
           changed = await services.updateTransaction(edit.id, {
             amount,
             date: common.date,
@@ -326,6 +327,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         {!edit && !unfinished ? (
           <FavouriteChips favourites={common.favourites} mode={mode} accounts={data.accounts} onPick={fill} />
         ) : null}
+        <BudgetNotice read={budgetRead} />
         <AmountHeader digits={digits} currency={currency} name={common.name} onName={common.setName} />
         {common.repeatPreset && repeat.rule ? (
           <Text style={formStyles.caption}>Save to schedule this bill. This transaction becomes the first one.</Text>

@@ -1,9 +1,9 @@
 // A new entry on the web that is cut off at any write, then changed in any way and saved again: what is stored is the second one only.
-import { createEntryTries, type EntryTries } from '../../src/data/entryTries';
+import { createEntryTries, createPersonTries, type EntryTries } from '../../src/data/entryTries';
 import { createMemoryRepository } from '../../src/data/memoryRepository';
 import type { Repository } from '../../src/data/repository';
 import { createServices, type Services } from '../../src/data/services';
-import type { Account, Category, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
+import type { Account, Assignment, Category, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
 import { piecemeal } from '../support/piecemeal';
 
 const TODAY = '2026-12-25';
@@ -158,4 +158,84 @@ test('on the phone a failed save has written nothing: nothing is taken back, and
   await attempt(['payment'], async (isAgain) => void again.push(isAgain));
   expect(again).toEqual([false, false]);
   expect(removed).not.toHaveBeenCalled();
+});
+
+test('a second save while one runs is refused, and writes nothing; the first is not disturbed; the next one can begin', async () => {
+  const w = await world();
+  let release!: () => void;
+  w.cut.held = new Promise((ok) => (release = ok));
+  const first = KINDS.transfer(w);
+  await expect(KINDS.payment(w)).rejects.toThrow('still being saved');
+  release();
+  await first;
+  const { payments } = await stored(w);
+  expect(payments.map((p) => [JSON.parse(p).kind, JSON.parse(p).peer])).toEqual([['transfer', 'there'], ['transfer', 'there']]);
+  await KINDS.payment(w);
+  expect((await stored(w)).payments).toHaveLength(3);
+});
+
+describe('someone whose name was put right stays when anything refers to them', () => {
+  type Use = (w: World, id: string) => Promise<unknown>;
+  const tx = (w: World, more: object) =>
+    w.s.addTransaction({ accountId: w.at.bank, date: TODAY, amount: -3, ...more });
+  const favourite = (w: World, more: object) =>
+    w.s.saveFavourite({ name: 'F', mode: 'expense', amount: 1, accountId: w.at.bank, payeeId: null, categoryId: null, memo: null, ...more });
+  const schedule = { rule: { freq: 'month' as const, every: 1 }, startDate: '2027-02-01', remind: false };
+
+  const CATEGORY: Record<string, Use> = {
+    payment: (w, id) => tx(w, { categoryId: id }),
+    'part of a split': (w, id) => tx(w, { splits: [{ categoryId: id, amount: -1 }, { categoryId: w.food, amount: -2 }] }),
+    schedule: (w, id) => w.s.createSchedule({ ...schedule, accountId: w.at.bank, amount: -1, categoryId: id }, TODAY),
+    assignment: (w, id) => w.store.upsert<Assignment>('assignments', { categoryId: id, month: '2026-12', amountIqd: 5 }),
+    'default of a payee': (w, id) => w.store.upsert<Payee>('payees', { name: 'P', defaultCategoryId: id }),
+    favourite: (w, id) => favourite(w, { categoryId: id }),
+  };
+  const ACCOUNT: Record<string, Use> = {
+    transfer: (w, id) => w.s.addTransfer({ fromAccountId: id, toAccountId: w.at.bank, amount: 1, date: TODAY }),
+    'schedule from it': (w, id) => w.s.createSchedule({ ...schedule, accountId: id, transferAccountId: w.at.bank, amount: -1 }, TODAY),
+    'schedule to it': (w, id) => w.s.createSchedule({ ...schedule, accountId: w.at.bank, transferAccountId: id, amount: -1 }, TODAY),
+    shortcut: (w, id) => w.s.saveShortcut({ name: 'S', fromAccountId: w.at.bank, toAccountId: id, amount: null, fee: null }),
+    favourite: (w, id) => favourite(w, { accountId: id }),
+  };
+  const add = (w: World, table: 'categories' | 'accounts', id: string, name: string) =>
+    table === 'accounts'
+      ? w.s.createAccount({ id, name, type: 'liability', currency: 'IQD', startingBalance: 0 })
+      : w.store.get<Category>('categories', w.food).then((c) => w.s.createCategory({ id, groupId: c!.groupId, name }));
+  async function putRight(table: 'categories' | 'accounts', use?: Use) {
+    const w = await world();
+    const attempt = createPersonTries(w.repo);
+    let old = '';
+    await expect(attempt(async (id) => { await add(w, table, (old = id), 'Aly'); throw new Error('no answer'); })).rejects.toThrow('no answer');
+    await use?.(w, old);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await attempt(async (id) => (await add(w, table, id, 'Ali two')).id);
+    warn.mockRestore();
+    return (await w.store.get(table, old)) !== null;
+  }
+  test('unused: they go', async () => {
+    expect([await putRight('categories'), await putRight('accounts')]).toEqual([false, false]);
+  });
+  test.each(Object.keys(CATEGORY))('Lent to: %s', async (k) => expect(await putRight('categories', CATEGORY[k])).toBe(true));
+  test.each(Object.keys(ACCOUNT))('I owe: %s', async (k) => expect(await putRight('accounts', ACCOUNT[k])).toBe(true));
+  test.each(['subtransactions', 'budget_settings'])('when %s cannot be read', async (table) => {
+    const isKept = await putRight('categories', async (w) => {
+      const { list } = w.repo;
+      w.repo.list = ((t: never, where: never) => (t === table ? Promise.reject(new Error('no answer')) : list(t, where))) as Repository['list'];
+    });
+    expect(isKept).toBe(true);
+  });
+
+  test.each<[string, Use]>([
+    ['favourite', (w, id) => favourite(w, { payeeId: id })],
+    ['schedule', (w) => w.s.createSchedule({ ...schedule, accountId: w.at.bank, amount: -1, payeeName: 'Bakery' }, TODAY)],
+  ])('a payee: %s', async (_name, use) => {
+    const w = await world();
+    Object.assign(w.cut, { at: 2, isWritten: true, n: 0 });
+    await expect(KINDS.payment(w)).rejects.toThrow('no answer');
+    w.cut.at = Infinity;
+    const { id } = (await w.store.list<Payee>('payees')).find((p) => p.name === 'Bakery')!;
+    await use(w, id);
+    await KINDS['another payee and account'](w);
+    expect(await w.store.get('payees', id)).not.toBeNull();
+  });
 });

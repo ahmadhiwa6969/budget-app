@@ -34,7 +34,8 @@ reviews → APK → merge to main after tests pass.
 - 4f Sync that never hangs, and small repairs (**not yet checked on a phone**). A request without an answer ends after 30 seconds, and the sync
   tries again by itself. A paperclip in the register marks a payment with a photo; Edit can be used with large text on a small screen; an export
   says when it is too big to restore. On the web, saving again after a lost answer leaves no half split, no wrong rate
-  and no second payment, transfer, loan or schedule, and a lost connection doesn't close an open form.
+  and no second payment, transfer, loan or schedule, and a lost connection doesn't close an open form
+  or a tab of it. One save runs at a time per form.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.

@@ -189,6 +189,121 @@ test('its favourite is there once', async () => {
   expect(await amounts()).toEqual([-5000]);
 });
 
+describe('one save at a time', () => {
+  /** The next write waits for the end of it. */
+  const hold = () => {
+    let release!: () => void;
+    web.cut.held = new Promise((ok) => (release = ok));
+    return async () =>
+      act(async () => {
+        release();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+  };
+  /** Taps without waiting for what they start: that ends only when the answer comes. */
+  const tap = (name: string, times = 1) => {
+    const { onClick } = screen.getByRole('button', { name }).props;
+    return act(async () => {
+      for (let i = 0; i < times; i++) onClick({ stopPropagation: () => {}, persist: () => {}, nativeEvent: {} });
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  };
+  /** As an owner does who sees nothing happen. */
+  const tryOn = async (name: string, save: string) => {
+    await tab(name);
+    const other = screen.queryByRole('button', { name: save });
+    if (other) await fireEvent.press(other);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  };
+  const toBank = () => fireEvent.press(within(screen.getByTestId('to-accounts')).getByRole('button', { name: 'Bank' }));
+  const kinds = async () => (await payments()).map((t) => [t.kind, t.amount]).sort();
+  const pair = [['transfer', -5000], ['transfer', 5000]];
+
+  test('a transfer, then the Expense tab', async () => {
+    await mount({ mode: 'transfer' });
+    await type('5', '000');
+    await toBank();
+    const release = hold();
+    await tap('Save transfer');
+    expect(screen.getByRole('button', { name: 'Save transfer' })).toBeDisabled();
+    await tryOn('Expense', 'Save expense');
+    await release();
+    await closed();
+    expect(await kinds()).toEqual(pair);
+  });
+
+  test('a loan, then the Expense tab', async () => {
+    await mount({ mode: 'loan', loan: 'borrowed' }, { before: async () => void (await seed.createAccount({ name: 'Ali', type: 'liability', currency: 'IQD', startingBalance: 0 })) });
+    await type('5', '000');
+    await press('Ali');
+    const release = hold();
+    await tap('Save loan');
+    await tryOn('Expense', 'Save expense');
+    await release();
+    await closed();
+    expect(await kinds()).toEqual(pair);
+  });
+
+  test('an expense, then the Transfer tab', async () => {
+    await mount();
+    await type('5', '000');
+    const release = hold();
+    await tap('Save expense');
+    await tryOn('Transfer', 'Save transfer');
+    await release();
+    await closed();
+    expect(await kinds()).toEqual([['normal', -5000]]);
+  });
+
+  test('a double tap', async () => {
+    await mount({ mode: 'transfer' });
+    await type('5', '000');
+    await toBank();
+    const release = hold();
+    await tap('Save transfer', 2);
+    await release();
+    await closed();
+    expect(await kinds()).toEqual(pair);
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  test('a transfer that failed, also after a wait, lets the other tabs save', async () => {
+    await mount({ mode: 'transfer' });
+    await type('5', '000');
+    await toBank();
+    const release = hold();
+    Object.assign(web.cut, { at: 1, isWritten: true, n: 0 });
+    await tap('Save transfer');
+    await release();
+    await screen.findByText('no answer');
+    web.cut.at = Infinity;
+    await tab('Expense');
+    await press('Save expense');
+    await closed();
+    expect(await kinds()).toEqual([['normal', -5000]]);
+  });
+});
+
+test.each([['Transfer', 'transfer'], ['Loan', 'loan']])('the %s tab opened while the line is down: it says so, and the form stays', async (name) => {
+  await mount();
+  await type('5', '000');
+  await loseAnswer('Save expense');
+  web.cut.isDown = true;
+  await tab(name);
+  expect(await screen.findByText("Couldn't load your budget. Check your connection.")).toBeTruthy();
+  expect(screen.getByTestId('amount')).toHaveTextContent('5,000');
+  await press('Try again');
+  expect(await screen.findByText("Couldn't load your budget. Check your connection.")).toBeTruthy();
+  await tab('Expense');
+  expect(await screen.findByText("Couldn't load your budget. Check your connection.")).toBeTruthy();
+  web.cut.isDown = false;
+  await press('Try again');
+  await waitFor(() => expect(screen.queryByText("Couldn't load your budget. Check your connection.")).toBeNull());
+  await press('Save expense');
+  await closed();
+  expect(await amounts()).toEqual([-5000]);
+});
+
 describe('the change of a payment', () => {
   const ID = '01a2ad5a-0000-7000-8000-000000000001';
   const captured = async () => {
