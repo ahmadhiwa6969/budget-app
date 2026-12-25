@@ -74,8 +74,7 @@ jobs:
           - { name: files, screen: 1080 2340 480 1.0, journeys: permissions photos backup }
           - { name: system, screen: 1080 2340 480 1.0, journeys: app_lock widget }
           - { name: small, screen: 720 1280 320 1.5, journeys: small_phone }
-          - { name: probe1, screen: 1080 2340 480 1.0, journeys: probe_first }
-          - { name: probe2, screen: 1080 2340 480 1.0, journeys: probe_first }
+          - { name: probe1, screen: 720 1280 320 1.5, journeys: probe_install }
     name: phone (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4

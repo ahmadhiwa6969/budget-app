@@ -200,7 +200,11 @@ class Phone:
 
     def home(self) -> None:
         self.sh("input keyevent KEYCODE_HOME")
-        self.until(lambda: self.front() != APP, "The app is still in front")
+        self.left()
+
+    def left(self) -> None:
+        """Between two windows none is in front: that isn't enough."""
+        self.until(lambda: self.front() not in ("", APP), "The app is still in front")
 
     # ---------- The app ----------
 

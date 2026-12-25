@@ -234,7 +234,7 @@ def photos(p: Phone) -> None:
     p.shot("camera-photo")
     p.tap("Add another photo")
     p.tap("Choose a photo")
-    p.until(lambda: p.front() != APP, "Android's picker doesn't open")
+    p.left()
     p.see(re.compile("^Photo taken"))
     p.shot("picker")
     p.tap(re.compile("^Photo taken"))
@@ -401,11 +401,9 @@ def app_lock(p: Phone) -> None:
         paper = p.colour(540, 1900)
         equal("The form shows through the cover", [p.colour(75, 340), p.colour(100, 1308)], [paper, paper])
         p.back()
-        p.until(lambda: p.front() != APP, "Back doesn't leave the app")
+        p.left()
         p.shot("left")
         p.open()
-        p.see("Budget is locked")
-        p.tap("Unlock")
         p.see(re.compile("^Unlock Budget$"))
         p.keyboard()
         p.sh(f"input text {PIN}")
@@ -469,42 +467,29 @@ def small_phone(p: Phone) -> None:
     p.shot("form")
 
 
-def probe_first(p: Phone) -> None:
-    """Temporary: the first return of a fresh process to the locked app."""
-    make_budget(p)
-    tab(p, "More")
-    p.tap(p.scroll_to("App lock"))
-    p.tap("Immediately")
-    p.back()
-    p.sh(f"locksettings set-pin {PIN}")
-
-    def unlock() -> None:
-        p.see(re.compile("^Unlock Budget$"), seconds=60)
-        p.keyboard()
-        p.sh(f"input text {PIN}")
-        p.sh("input keyevent KEYCODE_ENTER")
-
-    crashes = 0
+def probe_install(p: Phone) -> None:
+    """Temporary: is the first press lost at the first start after an installation?"""
     began = time.monotonic()
-    times = 0
+    i = 0
     while time.monotonic() - began < 660:
-        times += 1
-        p.sh(f"am force-stop {APP}")
+        i += 1
+        p.adb("uninstall", APP)
+        p.adb("install", sys.argv[1], timeout=300)
         p.open()
-        unlock()
-        new_payment(p, "47250")
-        pid = p.pid()
-        p.home()
-        p.open()
-        time.sleep(1.5)
-        if p.pid() != pid:
-            crashes += 1
-            print("PROBE crash in", times, flush=True)
-    print(f"PROBE first return: {crashes} crashes in {times}", flush=True)
-    p.sh(f"locksettings clear --old {PIN}")
+        p.see("Welcome", seconds=60)
+        p.shot(f"w{i}")
+        p.tap("Continue")
+        for press in range(1, 5):
+            try:
+                p.see("Budget name", seconds=5)
+                break
+            except Failed:
+                p.shot(f"lost{i}-{press}")
+                p.tap("Continue")
+        print("PROBE install", i, "worked at press", press, flush=True)
 
 
-JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, probe_first)}
+JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, probe_install)}
 
 
 def run(name: str, out: Path) -> bool:
