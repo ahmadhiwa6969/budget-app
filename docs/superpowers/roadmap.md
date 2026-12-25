@@ -90,6 +90,9 @@ reviews → APK → merge to main after tests pass.
   5. Leave the camera open for more than a minute, with the app lock on: the form and the photo are still there after unlocking.
   6. Remove a photo and undo it. The phone's Back closes the viewer first, then the form.
   7. In Android's page of the app, Permissions lists the camera and notifications, but no microphone, photos or files.
+- 4e receipts, from the final review: a picker that never answers when Android destroys only the activity (a restart cures it); Undo while another photo
+  is prepared can give a fourth, which is refused; closing the form during a save can lose a failing photo without a word; `Try again` when only Done
+  is left; WRITE_EXTERNAL_STORAGE stays up to Android 12.
 - 4e receipts, a limit: the app can't force a photo's bytes onto the disk before the file gets its name (`expo-file-system` has no flush). If the power
   fails, not just the app, within seconds of adding a photo, an empty file can be left. It is then shown as not uploaded, and has to be removed.
 - 4c: unpaired Money Lover transfers and repeated lending can be suggested as bills; Not a bill clears them.

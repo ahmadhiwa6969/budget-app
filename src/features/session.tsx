@@ -319,6 +319,7 @@ export function SessionProvider({
       }
       pending.current = null;
       hasLeftovers.current = false;
+      photosLeft.current = { tries: 0, isAccepted: false }; // this account's own sign-out asks again
       adopted.current = user.id;
       await lookUpBudget(toUser(user));
     }

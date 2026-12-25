@@ -335,6 +335,28 @@ describe('the end of a session', () => {
       expect(files()).toHaveLength(1);
     });
 
+    test('going on counts for one sign-out: the next account is told again', async () => {
+      const client = fakeSupabase({ user: ME });
+      const { out } = await mount(client, testDeviceDb(mine, budget));
+      await screen.findByText('ready');
+      mockPhone.put(`/documents/receipts/${BUDGET}_${ID}.jpg`, 'x');
+      breakPictures();
+      await act(() => out.session.signOut({ force: true }));
+      await flush();
+      await again(out);
+      await again(out);
+      expect(out.session.canLeavePhotos).toBe(true);
+      await act(() => out.session.leavePhotos());
+      await flush();
+      client.auth.signInWithPassword.mockResolvedValue({ data: { user: OTHER, session: { user: OTHER } }, error: null } as never);
+      await act(() => out.session.signIn(OTHER.email, 'x'));
+      await flush();
+      expect(out.session).toMatchObject({ user: { id: 'u2' }, error: null });
+      await act(() => out.session.signOut({ force: true }));
+      await flush();
+      expect(out.session).toMatchObject({ error: LEFT, canLeavePhotos: false });
+    });
+
     test('other data that stays is never waved through', async () => {
       const { out } = await mount(fakeSupabase({ user: ME }), testDeviceDb(mine, budget));
       await screen.findByText('ready');
