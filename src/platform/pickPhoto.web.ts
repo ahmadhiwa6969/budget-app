@@ -2,7 +2,7 @@
 import { PHOTO_TOO_BIG } from '../data/receiptStore';
 import { chooseFile } from './chooseFile';
 import type { PhotoSource, PickResult } from './pickPhoto';
-import { PHOTO_UNREADABLE, shrinkPhoto } from './shrinkPhoto';
+import { PHOTO_UNREADABLE, type PreparedPhoto, shrinkPhoto } from './shrinkPhoto';
 
 /** `onOpen`: a file is chosen. A browser may never say that none was. Throws only words for the owner. */
 export async function pickPhoto(_source: PhotoSource, onOpen: () => void): Promise<PickResult> {
@@ -20,5 +20,15 @@ export async function pickPhoto(_source: PhotoSource, onOpen: () => void): Promi
   }
 }
 
-/** The browser has no files to delete. */
+/** The browser has no files to delete, and keeps no unfinished payment. */
 export async function deletePhotoTemps(): Promise<void> {}
+export function forgetPicker(): void {}
+export const photoFileName = (uri: string) => uri;
+export function keepPhotoTemps(_names: string[]): void {}
+export async function keepOnlyPhotoTemps(_names: string[]): Promise<void> {}
+export async function openPhotoTemp(_photo: { file: string; width: number; height: number }): Promise<PreparedPhoto | null> {
+  return null;
+}
+export async function pendingPhoto(): Promise<PreparedPhoto | null> {
+  return null;
+}

@@ -13,15 +13,17 @@ const REPEATS: BillFreq[] = ['week', 'month', 'year'];
 
 /**
  * Quick add (modal). Deep-linkable: budgetapp://add?mode=transfer&accountId=…, or mode=loan with the choice
- * in `loan` (lent, repaid, borrowed, paidBack). `id` opens edit mode, with Repeat preset by `repeat`.
+ * in `loan` (lent, repaid, borrowed, paidBack). `id` opens edit mode, with Repeat preset by `repeat`; `draft` goes on with the
+ * unfinished payment.
  */
 export default function AddRoute() {
-  const { mode, loan, accountId, id, repeat } = useLocalSearchParams<{
+  const { mode, loan, accountId, id, repeat, draft } = useLocalSearchParams<{
     mode?: string;
     loan?: string;
     accountId?: string;
     id?: string;
     repeat?: string;
+    draft?: string;
   }>();
   return (
     <DataGate>
@@ -31,6 +33,7 @@ export default function AddRoute() {
         accountId={accountId}
         id={id}
         repeat={REPEATS.find((r) => r === repeat)}
+        isResumed={draft === '1'}
       />
     </DataGate>
   );

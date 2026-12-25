@@ -192,6 +192,7 @@ describe('a new payment', () => {
     const w = await mount();
     await choose();
     await screen.findByRole('button', { name: 'Photo' });
+    await press('Close'); // gone in another way, it stays for the unfinished payment (draft.test.tsx)
     await close();
     await flush();
     expect(mockPhone.names()).toEqual([]);
@@ -305,7 +306,7 @@ describe('a new payment', () => {
     await screen.findByRole('button', { name: 'Photo' });
     const { open, wait } = gate();
     const real = w.s.addTransaction;
-    jest.spyOn(w.s, 'addTransaction').mockImplementationOnce((x) => wait.then(() => real(x)));
+    jest.spyOn(w.s, 'addTransaction').mockImplementationOnce((...x) => wait.then(() => real(...x)));
     await tap('Save expense');
     await close();
     await open();
