@@ -39,7 +39,9 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     shot = p.shot if shots else lambda name: None
     p.wipe()
     p.open(waits=not shots)
-    shot("start-screen")
+    if shots:
+        p.until(lambda: p.front() in ("Splash", APP), "The app doesn't start")
+        p.shot("start-screen")
     p.see("Welcome", seconds=60)
     shot("welcome")
     p.tap("Continue")
@@ -473,6 +475,13 @@ def widget(p: Phone) -> None:
     p.see(id="qa_amount")
     p.shot("placed")
     chips(p)
+    p.tap("Loan", id="qa_tab_3")
+    for name in ("Got paid back", "Borrowed", "Paid back"):
+        p.reads_whole(p.see(name))
+    p.shot("loan")
+    p.tap("Expense", id="qa_tab_0")
+    p.tap("Generator")
+    p.shot("chosen-chip")
     for d in "12500":
         p.tap(p.see(id=f"qa_key_{d}"))
     p.see("IQD 12,500", id="qa_amount")
