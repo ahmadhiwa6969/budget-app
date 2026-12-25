@@ -52,4 +52,22 @@ class ChipFitTest {
     assertEquals(listOf("r" to "Rent"), fit("r", null, 40f))
     assertEquals(listOf("g" to "…"), fit("g", null, 2f))
   }
+
+  @Test
+  fun oneLineIsAsLargeAsTheLongestNameAllows() {
+    assertEquals(13f, ChipFit.oneLine(13f, widest = 50f, room = 60f))
+    assertEquals(10f, ChipFit.oneLine(13f, widest = 78f, room = 60f), 0.01f)
+  }
+
+  @Test
+  fun thePicksLeaveTheAmountItsRoom() {
+    val card = ChipFit.Pick("Qi Card", " · IQD")
+    val person = ChipFit.Pick("Person")
+    // One unit a letter, and 2 around each.
+    fun shown(room: Int, vararg picks: ChipFit.Pick) = ChipFit.picks(picks.toList(), room.toFloat(), 2f) { it.length.toFloat() }
+    assertEquals(listOf("Person ›", "Qi Card · IQD ›"), shown(27, person, card))
+    // The currency also stands before the amount, so it goes first; then the longest names end in dots, not the short ones.
+    assertEquals(listOf("Person ›", "Qi Card ›"), shown(26, person, card))
+    assertEquals(listOf("Ali ›", "Qi C… ›", "Elec… ›"), shown(25, ChipFit.Pick("Ali"), card, ChipFit.Pick("Electricity")))
+  }
 }

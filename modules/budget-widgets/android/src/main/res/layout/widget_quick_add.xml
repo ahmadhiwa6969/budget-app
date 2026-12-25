@@ -83,12 +83,17 @@
       <TextView android:id="@+id/qa_pick_0" style="@style/BudgetWidgetPick" android:text="Cash · IQD ›" />
       <TextView android:id="@+id/qa_pick_1" style="@style/BudgetWidgetPick" android:visibility="gone" />
       <TextView android:id="@+id/qa_pick_2" style="@style/BudgetWidgetPick" android:visibility="gone" />
+      <!-- A long amount gets smaller: without its first digits it would be another one. -->
       <TextView
         android:id="@+id/qa_amount"
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:layout_weight="1"
         android:layout_marginStart="6dp"
+        android:autoSizeMaxTextSize="22sp"
+        android:autoSizeMinTextSize="10dp"
+        android:autoSizeStepGranularity="1dp"
+        android:autoSizeTextType="uniform"
         android:ellipsize="start"
         android:fontFeatureSettings="tnum"
         android:gravity="end|center_vertical"

@@ -52,10 +52,16 @@
           android:textSize="12sp" />
       </LinearLayout>
     </LinearLayout>
+    <!-- A long amount gets smaller, and never ends in dots. Such a text needs a fixed height. -->
     <TextView
       android:id="@+id/bal_amount"
       android:layout_width="match_parent"
-      android:layout_height="wrap_content"
+      android:layout_height="27sp"
+      android:autoSizeMaxTextSize="20sp"
+      android:autoSizeMinTextSize="10dp"
+      android:autoSizeStepGranularity="1dp"
+      android:autoSizeTextType="uniform"
+      android:gravity="center_vertical"
       android:ellipsize="end"
       android:fontFeatureSettings="tnum"
       android:maxLines="1"

@@ -26,6 +26,7 @@ internal object QuickAddRenderer {
   const val STALLED = "Couldn't start saving — open Budget to finish"
 
   private val TABS = intArrayOf(R.id.qa_tab_0, R.id.qa_tab_1, R.id.qa_tab_2, R.id.qa_tab_3)
+  private val TAB_NAMES = listOf("Expense", "Income", "Transfer", "Loan")
   private val CHIP_FRAMES = intArrayOf(R.id.qa_chipf_0, R.id.qa_chipf_1, R.id.qa_chipf_2, R.id.qa_chipf_3)
   private val DOTS = intArrayOf(R.id.qa_dot_0, R.id.qa_dot_1, R.id.qa_dot_2, R.id.qa_dot_3)
   private val CHIPS = intArrayOf(R.id.qa_chip_0, R.id.qa_chip_1, R.id.qa_chip_2, R.id.qa_chip_3)
@@ -54,9 +55,18 @@ internal object QuickAddRenderer {
   private const val DOT_CHIP_START = 16 // 5 + the dot's 8 + 3
   private const val DOT_CHIP_END = 5
   private const val CHIP_GAP = 3
-  private const val BESIDE_CHIPS = 20 + 33 // the widget's padding, and → with its margin
+  private const val PADDING = 20
+  private const val BESIDE_CHIPS = PADDING + 33 // → with its margin
+  private const val TAB_TEXT_SP = 13f
+  private const val TAB_PADDING = 6 // so that the names don't touch each other
+  private const val PICK_TEXT_SP = 12f
+  private const val AROUND_PICK = 16 + 4 + 1 // its padding and margin, and 1 for what the launcher rounds
+  private const val AMOUNT = 70 + 6 // "IQD 250,000" at its smallest, and the margin
 
   private fun dp(context: Context, v: Int) = (v * context.resources.displayMetrics.density).toInt()
+
+  private fun textPaint(context: Context, sp: Float) =
+    Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics) }
 
   private fun code(widgetId: Int, slot: Int) = widgetId * SLOTS + slot
 
@@ -117,22 +127,30 @@ internal object QuickAddRenderer {
     val onAccent = context.getColor(R.color.budget_widget_on_accent)
     val compact = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) ?: 0).let { it in 1 until 250 }
 
-    // Tabs
+    // The narrowest it is on this phone; else the least it can be made.
+    val width = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).takeIf { it > 0 } ?: 250
+
+    // Tabs: large text grows only as far as the longest name stays whole.
+    val tabPaint = textPaint(context, TAB_TEXT_SP)
+    val tabRoom = dp(context, (width - PADDING) / Tab.entries.size - TAB_PADDING).toFloat()
+    val tabSize = ChipFit.oneLine(tabPaint.textSize, TAB_NAMES.maxOf { tabPaint.measureText(it) }, tabRoom)
     Tab.entries.forEachIndexed { i, tab ->
       val on = tab == state.tab
       v.setInt(TABS[i], "setBackgroundResource", if (on) R.drawable.qa_tab_selected else 0)
       v.setTextColor(TABS[i], if (on) onInk else muted)
+      v.setTextViewText(TABS[i], TAB_NAMES[i])
+      v.setTextViewTextSize(TABS[i], TypedValue.COMPLEX_UNIT_PX, tabSize)
       v.setOnClickPendingIntent(TABS[i], action(context, widgetId, SLOT_TAB + i, QuickAddActionReceiver.ACTION_TAB, tab.name))
     }
 
     // Chip row and picks
     val name = { id: String? -> snap.category(id)?.name }
     val account = snap.account(state.accountId)
-    val accountChip = account?.let { "${it.name} · ${it.currency} ›" } ?: "Account ›"
+    val accountChip = account?.let { ChipFit.Pick(it.name, " · ${it.currency}") } ?: ChipFit.Pick("Account")
     val chips = ArrayList<Chip>()
-    val picks = ArrayList<Pair<String, PendingIntent>>()
+    val picks = ArrayList<Pair<ChipFit.Pick, PendingIntent>>()
     var more = false
-    val paint = Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, CHIP_TEXT_SP, context.resources.displayMetrics) }
+    val paint = textPaint(context, CHIP_TEXT_SP)
     // Every chip the same, also those with one line.
     val chipSize = ChipFit.textSize(paint.textSize, paint.descent() - paint.ascent(), dp(context, CHIP_HEIGHT).toFloat())
     paint.textSize = chipSize
@@ -141,8 +159,6 @@ internal object QuickAddRenderer {
       Tab.EXPENSE, Tab.INCOME -> {
         val ids = (if (state.tab == Tab.EXPENSE) snap.expenseChips else snap.incomeChips)
           .filter { id -> state.categoryChoices(snap).any { it.id == id } }
-        // The narrowest it is on this phone; else the least it can be made.
-        val width = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).takeIf { it > 0 } ?: 250
         val room = dp(context, width - BESIDE_CHIPS).toFloat()
         val around = dp(context, DOT_CHIP_START + DOT_CHIP_END + CHIP_GAP + 1).toFloat() // 1 for what the launcher rounds
         ChipFit.fit(ids, state.categoryId, room, around, { name(it) ?: "" }, textWidth).forEachIndexed { i, (id, text) ->
@@ -153,10 +169,10 @@ internal object QuickAddRenderer {
       }
       Tab.TRANSFER -> {
         // In the picks row, so the status line (over the chip row) never hides the accounts.
-        picks += "From ${account?.name ?: "…"} ›" to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
-        picks += "To ${snap.account(state.toAccountId)?.name ?: "…"} ›" to picker(context, widgetId, SLOT_PICK + 1, PickerActivity.FIELD_TO_ACCOUNT)
+        picks += ChipFit.Pick("From ${account?.name ?: "…"}") to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
+        picks += ChipFit.Pick("To ${snap.account(state.toAccountId)?.name ?: "…"}") to picker(context, widgetId, SLOT_PICK + 1, PickerActivity.FIELD_TO_ACCOUNT)
         if (state.categoryRequired) {
-          picks += "${name(state.categoryId) ?: "Category"} ›" to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
+          picks += ChipFit.Pick(name(state.categoryId) ?: "Category") to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
         }
       }
       Tab.LOAN -> {
@@ -164,10 +180,10 @@ internal object QuickAddRenderer {
           chips += Chip(k.label, ChipFit.lines(k.label, textWidth), k == state.loanKind, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_LOAN_KIND, k.name))
         }
         val person = state.personChoices(snap).firstOrNull { it.id == state.personId }?.name
-        picks += "${person ?: "Person"} ›" to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_PERSON)
+        picks += ChipFit.Pick(person ?: "Person") to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_PERSON)
         picks += accountChip to picker(context, widgetId, SLOT_PICK + 1, PickerActivity.FIELD_ACCOUNT)
         if (state.loanKind == LoanKind.BORROWED || state.loanKind == LoanKind.PAID_BACK) {
-          picks += "${name(state.categoryId) ?: "Category"} ›" to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
+          picks += ChipFit.Pick(name(state.categoryId) ?: "Category") to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
         }
       }
     }
@@ -196,18 +212,22 @@ internal object QuickAddRenderer {
     }
     v.setViewVisibility(R.id.qa_chip_more, if (more) View.VISIBLE else View.GONE)
     if (more) v.setOnClickPendingIntent(R.id.qa_chip_more, picker(context, widgetId, SLOT_CHIP + 4, PickerActivity.FIELD_CATEGORY))
+    // The amount comes first: it is never cut for a name.
+    val pickPaint = textPaint(context, PICK_TEXT_SP)
+    val pickRoom = dp(context, width - PADDING - AMOUNT).toFloat()
+    val pickTexts = ChipFit.picks(picks.map { it.first }, pickRoom, dp(context, AROUND_PICK).toFloat()) { pickPaint.measureText(it) }
     PICKS.forEachIndexed { i, id ->
       val pick = picks.getOrNull(i)
       v.setViewVisibility(id, if (pick == null) View.GONE else View.VISIBLE)
       if (pick != null) {
-        v.setTextViewText(id, pick.first)
+        v.setTextViewText(id, pickTexts[i])
+        v.setContentDescription(id, pick.first.name + pick.first.extra)
         v.setOnClickPendingIntent(id, pick.second)
       }
     }
 
     // Amount, keypad, Save
     v.setTextViewText(R.id.qa_amount, amountText(state, snap))
-    v.setTextViewTextSize(R.id.qa_amount, TypedValue.COMPLEX_UNIT_SP, if (compact) 18f else 22f)
     KEYS.forEachIndexed { i, (id, key) ->
       v.setOnClickPendingIntent(id, action(context, widgetId, SLOT_KEY + i, QuickAddActionReceiver.ACTION_KEY, key))
       v.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 20f)
