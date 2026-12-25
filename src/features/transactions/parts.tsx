@@ -1,9 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
-import { Button, Chip, closeKeyboard, Keypad, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
+import { Button, Chip, closeKeyboard, Keypad, LineInput, useKeypadTarget, useScreenKeyboard } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
 import { plainAmount } from './format';
@@ -83,7 +83,7 @@ export function AmountHeader({
         </View>
       </Pressable>
       {onName ? (
-        <TextInput
+        <LineInput
           accessibilityLabel="Name / note"
           value={name}
           onChangeText={onName}
@@ -155,12 +155,12 @@ export function NameRow({
 }: {
   value: string;
   onChange: (s: string) => void;
-  field?: Pick<React.ComponentProps<typeof TextInput>, 'onFocus' | 'onBlur'>;
+  field?: Pick<React.ComponentProps<typeof LineInput>, 'onFocus' | 'onBlur'>;
 }) {
   return (
     <View style={styles.nameRow}>
       <Text style={styles.switchLabel}>Name</Text>
-      <TextInput
+      <LineInput
         accessibilityLabel="Name"
         value={value}
         onChangeText={onChange}

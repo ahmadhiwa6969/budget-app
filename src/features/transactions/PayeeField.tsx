@@ -1,7 +1,7 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Payee, Transaction } from '../../domain/types';
-import { Chip, useReveal } from '../../ui/components';
+import { Chip, LineInput, useReveal } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { matchPayees } from './useQuickAddDefaults';
 
@@ -26,7 +26,7 @@ export function PayeeField({
     <View {...block} style={styles.wrap}>
       <View style={styles.row}>
         <Text style={styles.label}>Payee</Text>
-        <TextInput
+        <LineInput
           accessibilityLabel="Payee"
           value={value}
           onChangeText={onChange}
