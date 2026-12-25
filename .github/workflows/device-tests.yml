@@ -116,8 +116,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: update, screen: 1080 2340 480 1.0, journeys: update }
           - { name: capture, screen: 1080 2340 480 1.0, journeys: capture }
+          - { name: chaos, screen: 1080 2340 480 1.0, journeys: chaos }
           - { name: days, screen: 1080 2340 480 1.0, journeys: everyday bill }
           - { name: looks, screen: 1080 2340 480 1.0, journeys: looks }
     name: phone (${{ matrix.name }})

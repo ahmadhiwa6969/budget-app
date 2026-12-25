@@ -192,7 +192,9 @@ def bill(p: Phone) -> None:
         p.see(re.compile("^Internet — IQD 25,000 today"))
         p.shot("reminder")
         p.tap(re.compile("^Internet — IQD 25,000 today"))
-        p.see("Delete schedule", seconds=60)
+        p.see("Schedule", seconds=60)
+        p.see("25,000", id="amount")
+        p.scroll_to("Delete schedule")
         p.shot("opened")
         # Entered by opening the app on its day, and the next one is a month later.
         p.gone("Next: Today")

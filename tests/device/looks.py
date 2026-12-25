@@ -63,13 +63,26 @@ def looks(p: Phone) -> None:
     place_widget(p, "Quick add")
     p.see(id="qa_amount")
     p.shot("quick-add")
-    for name in ("Expense", "Income", "Transfer", "Loan"):
+    for name in ("Income", "Transfer", "Loan"):
         p.reads_whole(p.see(name))
+    p.reads_whole(p.see(id="qa_amount"))
+    p.reads_whole(p.see("Qi Card · IQD ›", id="qa_pick_0"))
     chips(p)
     p.tap("Loan", id="qa_tab_3")
+    p.see("Person ›")
+    p.reads_whole(p.see("Expense"))
     for name in ("Got paid back", "Borrowed", "Paid back"):
         p.reads_whole(p.see(name), is_full=True)
     p.shot("quick-add-loan")
+    p.reads_whole(p.see(id="qa_amount"))
+    # The most that stands beside the amount.
+    p.tap("Paid back")
+    p.see("Category ›")
+    for key in ("2", "5", "0", "000"):
+        p.tap(key, id=f"qa_key_{key}")
+    p.see("IQD 250,000", id="qa_amount")
+    p.shot("quick-add-paid-back")
+    p.reads_whole(p.see(id="qa_amount"))
 
 
 def height(box: tuple[int, int, int, int]) -> int:

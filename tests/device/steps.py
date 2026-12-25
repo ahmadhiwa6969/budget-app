@@ -118,8 +118,14 @@ def payments(p: Phone, balance: int) -> list[str]:
     tab(p, "Accounts")
     p.tap(f"{ACCOUNT}, {money(balance)}")
     p.see(re.compile(re.escape(money(balance))), id="register-balance")
-    p.see(re.compile(f"^Starting balance.*, {money(START)}, "))
-    return [n.desc for n in p.find(re.compile(r", −[\d,]+, balance"))]
+    first, spent = re.compile(f"^Starting balance.*, {money(START)}, "), re.compile(r", −[\d,]+, balance")
+    p.see(spent) if balance != START else p.see(first)
+    rows = [n.desc for n in p.find(spent)]
+    if not p.find(first):
+        p.scroll_to(first)
+        rows += [n.desc for n in p.find(spent) if n.desc not in rows]
+        p.scroll_back()
+    return rows
 
 
 def names(rows: list[str]) -> list[str]:
