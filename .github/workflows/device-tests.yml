@@ -1,0 +1,98 @@
+name: Device tests
+
+# A virtual phone checks the app: builds a test APK and drives it on an Android emulator (tests/device/).
+# Everything it makes is public. It gets no secret and no setting of the live project, and it publishes no release.
+# Start it by hand (Actions → "Device tests" → "Run workflow"), or by a push to feat/** that changes the tests.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/**']
+    paths: ['tests/device/**', '.github/workflows/device-tests.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: What the APK is made of
+        id: app
+        run: echo "hash=$( { git ls-tree -r HEAD | grep -vP '\t(docs|tests|supabase|\.github)/'; cat tests/device/build.sh; } | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+      - name: The APK of an earlier run, if the app is the same
+        id: apk
+        uses: actions/cache@v4
+        with:
+          path: device-test.apk
+          key: device-test-apk-${{ steps.app.outputs.hash }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: device-test-gradle-${{ hashFiles('package-lock.json') }}
+          restore-keys: device-test-gradle-
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: npm ci
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: tests/device/build.sh device-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: device-test.apk
+          retention-days: 3
+
+  phone:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: money, screen: 1080 2340 480 1.0, journeys: first_start split_with_rest unfinished_payment }
+          - { name: files, screen: 1080 2340 480 1.0, journeys: photos backup }
+          - { name: system, screen: 1080 2340 480 1.0, journeys: app_lock widget }
+          - { name: small, screen: 720 1280 320 1.5, journeys: small_phone }
+    name: phone (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+      - name: Let the emulator use the processor (KVM)
+        run: sudo chmod 666 /dev/kvm
+      - name: Start the phone
+        run: tests/device/start-emulator.sh ${{ matrix.screen }}
+      - name: Journeys
+        run: python3 tests/device/journeys.py device-test.apk device-results ${{ matrix.journeys }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.name }}
+          path: |
+            device-results
+            emulator.log
+          retention-days: 14
