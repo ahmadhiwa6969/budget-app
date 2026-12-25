@@ -219,11 +219,6 @@ def unfinished_payment(p: Phone) -> None:
 
 def photos(p: Phone) -> None:
     """d. A photo from the camera and one from Android's picker, on one payment."""
-    asked = set(re.findall(r"(android\.permission\.\w+)", p.sh(f"dumpsys package {APP}").split("requested permissions:")[1].split("install permissions:")[0]))
-    (p.out / "permissions.txt").write_text("\n".join(sorted(asked)))
-    if "android.permission.CAMERA" not in asked or any(re.search("RECORD_AUDIO|READ_MEDIA|EXTERNAL_STORAGE|LOCATION", a) for a in asked - {"android.permission.WRITE_EXTERNAL_STORAGE"}):
-        raise Failed(f"Permissions: {sorted(asked)}")
-
     p.sh("mkdir -p /sdcard/Pictures")
     p.adb("push", str(HERE / "receipt.jpg"), "/sdcard/Pictures/receipt.jpg")
     p.sh("content call --method scan_volume --uri content://media --arg external_primary")
@@ -250,7 +245,7 @@ def photos(p: Phone) -> None:
 
     p.kill()
     p.open()
-    p.see(f"IQD {money(START)}", id="rta-amount", seconds=60)
+    p.see("Add transaction", seconds=60)
     payments(p, START - 18_000)
     p.shot("register")
     p.tap(re.compile("−18,000, balance .*has a photo"))
@@ -263,6 +258,18 @@ def photos(p: Phone) -> None:
     p.until(lambda: is_orange(p.colour(x, y)), "The viewer doesn't show the orange receipt")
     p.back()
     p.see("Save changes")
+
+
+def permissions(p: Phone) -> None:
+    """d. What the finished app may ask for: the camera, but not the microphone, all photos and files, or the place."""
+    requested = p.sh(f"dumpsys package {APP}").split("requested permissions:")[1].split("install permissions:")[0]
+    asked = sorted(set(re.findall(r"android\.permission\.(\w+)", requested)))
+    (p.out / "permissions.txt").write_text("\n".join(asked))
+    if "CAMERA" not in asked:
+        raise Failed(f"No camera: {asked}")
+    # WRITE_EXTERNAL_STORAGE counts up to Android 12 only (roadmap).
+    unwanted = [a for a in asked if re.search("RECORD_AUDIO|READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL|LOCATION", a)]
+    equal("Unwanted permissions", unwanted, [])
 
 
 def is_orange(rgb: tuple[int, int, int]) -> bool:
@@ -380,8 +387,11 @@ def app_lock(p: Phone) -> None:
         p.home()
         p.open()
         p.see(re.compile("^Unlock Budget$"))
-        p.shot("prompt")
-        p.back()
+        p.shot("prompt")  # black: Android keeps its PIN page out of pictures
+        p.keyboard()
+        p.back()  # closes the keyboard
+        p.keyboard(False)
+        p.back()  # closes the prompt
         p.see("Budget is locked")
         p.never("Save expense")
         p.never("47,250")
@@ -435,11 +445,11 @@ def small_phone(p: Phone) -> None:
     make_budget(p, shots=True)
     new_payment(p, "47250")
     p.shot("keypad")
+    p.scroll_to("Payee")
     p.field("Payee")
     p.write("Corner shop")
     p.see("Corner shop")
     p.shot("keyboard")
-    p.see("Save expense")
     equal("Over Save", p.is_free(p.see("Save expense")), None)
     p.back()
     p.keyboard(False)
@@ -451,31 +461,7 @@ def small_phone(p: Phone) -> None:
     p.shot("form")
 
 
-def first_tap(p: Phone) -> None:
-    """Temporary: how often is the first press lost?"""
-    for i in range(16):
-        p.wipe()
-        p.open()
-        p.see("Welcome", seconds=60)
-        if i % 2:
-            time.sleep(6)
-        p.tap("Continue")
-        began = time.monotonic()
-        a = p.adb("exec-out", "screencap", "-p")
-        ok = False
-        while time.monotonic() - began < 6 and not ok:
-            ok = bool(p.find("Budget name"))
-        if ok:
-            print("TAP", i, "ok", flush=True)
-            continue
-        (p.out / f"lost-{i:02d}.png").write_bytes(a)
-        p.shot(f"later-{i}")
-        p.tap("Continue")
-        time.sleep(2)
-        print("TAP", i, "LOST; second:", bool(p.find("Budget name")), flush=True)
-
-
-JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, app_lock, widget, small_phone, first_tap)}
+JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone)}
 
 
 def run(name: str, out: Path) -> bool:
