@@ -1,10 +1,11 @@
 import { CURRENCIES, CurrencyCode } from '../domain/currency';
+import { limitedFetch } from './limitedFetch';
 
 export const FX_URL = 'https://open.er-api.com/v6/latest/USD';
 
 /** rateMilli (IQD×1000 per 1 unit) by currency. {} on any failure; never throws. */
 export async function fetchLiveRates(
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch = limitedFetch,
 ): Promise<Partial<Record<CurrencyCode, number>>> {
   try {
     const res = await fetchFn(FX_URL);

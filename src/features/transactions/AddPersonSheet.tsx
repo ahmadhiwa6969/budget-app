@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { createPersonTries } from '../../data/entryTries';
 import { CURRENCIES, type CurrencyCode } from '../../domain/currency';
 import type { Account, Category } from '../../domain/types';
 import { Button, Chip, Sheet } from '../../ui/components';
@@ -29,6 +30,7 @@ export function AddPersonSheet({
   const repo = useRepo();
   const services = useServices();
   const { run, busy, error } = useAction();
+  const [attempt] = useState(() => createPersonTries(repo));
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState(initialCurrency);
   const existing = findPerson(kind, name, data);
@@ -70,7 +72,7 @@ export function AddPersonSheet({
         <Button
           label="Save"
           disabled={busy || name.trim() === ''}
-          onPress={() => run(async () => onAdded(await addPerson(repo, services, kind, name, currency)))}
+          onPress={() => run(async () => onAdded(await attempt((id) => addPerson(repo, services, kind, name, currency, id))))}
         />
       </View>
     </Sheet>

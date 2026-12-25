@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppState, Platform, Text } from 'react-native';
-import { act, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { fakeSupabase, testDeviceDb } from '../support/sessionFakes';
 
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
@@ -237,6 +237,38 @@ describe('data providers', () => {
     fail.table = null;
     await act(async () => screen.getByText('error: cannot read rates').props.onPress());
     expect(await screen.findByText('data-ready')).toBeTruthy();
+  });
+
+  test('useBudget keeps what it read last when reading it again fails, also for another month', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const fail = { table: null as string | null };
+    const out: Out = {};
+    function Months() {
+      const [month, setMonth] = React.useState(MONTH);
+      out.services = useServices();
+      const view = useBudget(month);
+      return <Text testID="month" onPress={() => setMonth('2030-01')}>{view ? `${view.month} ${view.readyToAssign}` : 'loading'}</Text>;
+    }
+    const Ready = () => (useDataReady() ? <Months /> : null);
+    await render(
+      <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+        <DataProvider repoFactory={failingList(fail)}>
+          <Ready />
+        </DataProvider>
+      </SessionProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('month')).toHaveTextContent(`${MONTH} 0`));
+    await act(async () => void (await out.services!.seedBudget('Home', [])));
+    fail.table = 'assignments';
+    await act(async () => void (await out.services!.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 5000 })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(screen.getByTestId('month')).toHaveTextContent(`${MONTH} 0`);
+    await fireEvent.press(screen.getByTestId('month'));
+    await waitFor(() => expect(screen.getByTestId('month')).toHaveTextContent('2030-01 0'));
+    fail.table = null;
+    await act(async () => void (await out.services!.createAccount({ name: 'Bank', type: 'cash', currency: 'IQD', startingBalance: 1000 })));
+    await waitFor(() => expect(screen.getByTestId('month')).toHaveTextContent('2030-01 6000'));
+    warn.mockRestore();
   });
 
   test('useBudget throws its load error to the nearest error boundary', async () => {

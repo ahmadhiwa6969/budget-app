@@ -8,6 +8,8 @@ export type TransferInput = {
   id?: string;
   /** Id of the to-side row; generated when omitted. */
   peerId?: string;
+  /** Id of the fee's row; generated when omitted. */
+  feeId?: string;
   from: Account;
   to: Account;
   /** Minor units, from-account currency, > 0. */
@@ -107,7 +109,7 @@ export function buildTransfer(input: TransferInput): Transaction[] {
   if (fee > 0) {
     rows.push({
       ...common,
-      id: uuidv7(),
+      id: input.feeId ?? uuidv7(),
       accountId: from.id,
       amount: -fee,
       amountIqd: toIqd(-fee, from.currency, fromRate),

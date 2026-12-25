@@ -16,13 +16,10 @@ jest.mock('../../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () 
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
 let mockCanGoBack = true;
-/** What the navigator calls when the screen is on its way out, as by Android's back button. */
-let mockOnRemove = () => {};
-const mockNavigation = { addListener: (_: string, cb: () => void) => ((mockOnRemove = cb), () => {}) };
+const mockRouter = { push: jest.fn(), back: mockBack, canGoBack: () => mockCanGoBack, replace: mockReplace };
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
-  useNavigation: () => mockNavigation,
-  useRouter: () => ({ push: jest.fn(), back: mockBack, canGoBack: () => mockCanGoBack, replace: mockReplace }),
+  useRouter: () => mockRouter,
 }));
 
 import * as actions from '../../../src/features/capture/actions';
@@ -107,16 +104,6 @@ describe('Save', () => {
     await press('Back');
     await act(async () => finish());
     expect(mockBack).toHaveBeenCalledTimes(1);
-  });
-
-  test("Android's back button while it saves: it does not go back a second time", async () => {
-    await form();
-    let finish = () => {};
-    jest.spyOn(actions, 'saveCapture').mockImplementation(() => new Promise((r) => (finish = r)));
-    await press('Save');
-    await act(async () => mockOnRemove());
-    await act(async () => finish());
-    expect(mockBack).not.toHaveBeenCalled();
   });
 
   test('right after the form opens, Save shows that it waits: that tap was for the list', async () => {

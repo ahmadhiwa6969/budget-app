@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { getSetting, setSetting } from '../../src/data/sqliteRepository';
 import type { Repository } from '../../src/data/repository';
 import type { Services } from '../../src/data/services';
+import { MAX_BACKUP_BYTES } from '../../src/domain/backup';
 import { effectiveRate } from '../../src/domain/rates';
 import type { RateEntry } from '../../src/domain/types';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
@@ -17,8 +18,10 @@ import { testDeviceDb } from '../support/sessionFakes';
 
 const mockFetchLive = jest.fn(async (): Promise<Record<string, number>> => ({}));
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: (...a: unknown[]) => (mockFetchLive as any)(...a) }));
+let mockJson: string | null = null;
 jest.mock('../../src/platform/export', () => ({
   ...jest.requireActual('../../src/platform/export'),
+  exportJson: async (repo: never) => mockJson ?? jest.requireActual('../../src/platform/export').exportJson(repo),
   shareFile: jest.fn(async () => undefined),
 }));
 
@@ -206,6 +209,25 @@ describe('export screen', () => {
     expect(csvName).toMatch(/^transactions-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(csvMime).toBe('text/csv');
     expect(csv.split('\r\n')[0]).toBe('\uFEFFDate,Account,Payee,Category group,Category,Memo,Amount,Currency,Amount IQD,Transfer account,Approved');
+  });
+
+  // What a restore counts is bytes: an Arabic letter has two.
+  test.each([
+    ['one byte too many', 'a'.repeat(MAX_BACKUP_BYTES + 1), true],
+    ['the most that can be restored', 'a'.repeat(MAX_BACKUP_BYTES), false],
+    ['Arabic text', 'ب'.repeat(MAX_BACKUP_BYTES / 2 + 1), true],
+    ['the most Arabic text', 'ب'.repeat(MAX_BACKUP_BYTES / 2), false],
+  ])('a backup that is too big to restore is still given, and says so: %s', async (_, json, isTooBig) => {
+    mockJson = json;
+    try {
+      await mount(async () => undefined, () => <ExportScreen />);
+      await fireEvent.press(await screen.findByRole('button', { name: 'Export budget (JSON)' }));
+      expect(await screen.findByText(/^Exported budget-/)).toBeTruthy();
+      expect(shareFile).toHaveBeenCalledTimes(1);
+      expect(screen.queryAllByText(/over 50 MB, so Budget can't restore it/)).toHaveLength(isTooBig ? 1 : 0);
+    } finally {
+      mockJson = null;
+    }
   });
 
   test('a failing share shows the error', async () => {

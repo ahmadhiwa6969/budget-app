@@ -11,6 +11,7 @@ import { draftStore } from '../data/draftStore';
 import { countUnsentPhotos } from '../data/receiptQueue';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
+import { toOwner } from '../platform/limitedFetch';
 import { supabase } from '../platform/supabase';
 import { forgetPhotoTemps } from '../platform/pickPhoto';
 import { cancelAllReminders } from '../platform/notifications';
@@ -270,7 +271,7 @@ export function SessionProvider({
       // RLS returns only the signed-in user's own membership rows.
       // Ordered, so every device picks the same (oldest: uuidv7 ids sort by creation) budget.
       const { data, error } = await client.from('budget_members').select('budget_id').order('budget_id').limit(1);
-      if (error) throw new Error(error.message);
+      if (error) throw toOwner(error);
       const id: string | null = (data as { budget_id: string }[] | null)?.[0]?.budget_id ?? null;
       if (id && d) {
         await setSetting(d, KEY_BUDGET, id);
@@ -405,7 +406,7 @@ export function SessionProvider({
 
       async signIn(email, password) {
         const { data, error } = await requireClient().auth.signInWithPassword({ email: email.trim(), password });
-        if (error) throw new Error(error.message);
+        if (error) throw toOwner(error);
         await adopt(data.user);
       },
 
@@ -416,7 +417,7 @@ export function SessionProvider({
           // Web: the confirmation link returns to the app (with its base path), not to the Site URL.
           ...(native ? {} : { options: { emailRedirectTo: webAppUrl(window.location.origin) } }),
         });
-        if (error) throw new Error(error.message);
+        if (error) throw toOwner(error);
         if (!data.session) return { confirmEmail: true };
         await adopt(data.user);
         return { confirmEmail: false };
@@ -430,7 +431,7 @@ export function SessionProvider({
             provider: 'google',
             options: { redirectTo: webAppUrl(window.location.origin) },
           });
-          if (error) throw new Error(error.message);
+          if (error) throw toOwner(error);
           return;
         }
         const redirectTo = makeRedirectUri({ scheme: 'budgetapp', path: 'auth' });
@@ -438,7 +439,7 @@ export function SessionProvider({
           provider: 'google',
           options: { redirectTo, skipBrowserRedirect: true },
         });
-        if (error) throw new Error(error.message);
+        if (error) throw toOwner(error);
         const res = await WebBrowser.openAuthSessionAsync(data.url!, redirectTo);
         if (res.type !== 'success') return; // cancelled or dismissed
         const params = Linking.parse(res.url).queryParams ?? {};
@@ -447,7 +448,7 @@ export function SessionProvider({
         const code = params.code;
         if (typeof code !== 'string') throw new Error('Google sign-in did not return a code.');
         const ex = await c.auth.exchangeCodeForSession(code);
-        if (ex.error) throw new Error(ex.error.message);
+        if (ex.error) throw toOwner(ex.error);
         await adopt(ex.data.user);
       },
 
@@ -494,7 +495,7 @@ export function SessionProvider({
           await setSetting(d, KEY_BUDGET, id);
         } else {
           const { error } = await requireClient().rpc('create_budget', { p_id: id, p_name: name.trim() });
-          if (error) throw new Error(error.message);
+          if (error) throw toOwner(error);
         }
         patch({ budgetId: id });
         return id;

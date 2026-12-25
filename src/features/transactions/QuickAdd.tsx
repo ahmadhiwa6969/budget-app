@@ -1,7 +1,8 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { today } from '../../data/serviceUtils';
 import type { BillFreq } from '../../domain/bills';
 import type { CurrencyCode } from '../../domain/currency';
@@ -30,6 +31,9 @@ import { TransferForm } from './TransferForm';
 import { UnfinishedRow } from './UnfinishedPayment';
 import { useDraftKeeper } from './useDraftKeeper';
 import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuickAddDefaults';
+
+/** A saved payment has one more row above its fields: with less height than this, next to nothing would be left for them. */
+const isShortFor = (height: number, fontScale: number) => height < 600 + 100 * fontScale;
 
 /**
  * The add screen: Expense / Income / Transfer / Loan, or edit mode for `id` (from the register).
@@ -159,6 +163,34 @@ function Editor({
     putDigits(d);
   };
   const { unlessSaving } = save;
+  const allowed: AddMode[] = save.unfinished ? [mode] : !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
+  // Nothing can be changed while a save runs. Close still works.
+  const touch = save.isSaving ? 'none' : 'auto';
+  // Hidden, not removed: the flag and an approval error keep their state.
+  const hidden = useScreenKeyboard().isTight && styles.hidden;
+  const { height, fontScale } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  const isShort = edit !== undefined && isShortFor(height - top - bottom, fontScale);
+  const above = (
+    <>
+      <View style={hidden} pointerEvents={touch}>
+        <ModeTabs
+          mode={mode}
+          allowed={allowed}
+          onChange={unlessSaving((m) => {
+            if (m === 'transfer' || m === 'loan' || mode === 'transfer' || mode === 'loan') resumedForm.current = null;
+            setMode(m);
+          })}
+        />
+      </View>
+      {edit ? (
+        <View style={[styles.flagRow, hidden]}>
+          <FlagToggle tx={edit} />
+          {!edit.approved ? <ApproveChip tx={edit} /> : null}
+        </View>
+      ) : null}
+    </>
+  );
   const common: FormCommon = {
     data,
     favourites,
@@ -189,6 +221,7 @@ function Editor({
     keeper,
     resumed: resumedForm,
     emptyCurrency: resumed?.emptyCurrency ?? null,
+    above: isShort ? <View style={styles.above}>{above}</View> : null,
     onDone,
   };
   const isTyped = digits !== '' || name !== '' || date !== startDate || repeat.rule !== null;
@@ -204,14 +237,9 @@ function Editor({
   useEffect(() => {
     if (!isOpening) keeper.photos(picked.map((p) => draftPhotoOf(p, p.id)));
   }, [keeper, picked, isOpening]);
-  const allowed: AddMode[] = save.unfinished ? [mode] : !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
-  // Nothing can be changed while a save runs. Close still works.
-  const touch = save.isSaving ? 'none' : 'auto';
-  // Hidden, not removed: the flag and an approval error keep their state.
-  const hidden = useScreenKeyboard().isTight && styles.hidden;
   return (
     <KeyboardSpace testID="quick-add" style={styles.root}>
-      <Header title={edit ? 'Edit transaction' : 'Add'} onClose={close} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
+      <Header title={isShort ? 'Edit' : edit ? 'Edit transaction' : 'Add'} onClose={close} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
       {!edit && !resumed && !isTyped && !picked.length ? (
         <View style={hidden}>
           <UnfinishedRow
@@ -222,22 +250,7 @@ function Editor({
           />
         </View>
       ) : null}
-      <View style={hidden} pointerEvents={touch}>
-        <ModeTabs
-          mode={mode}
-          allowed={allowed}
-          onChange={unlessSaving((m) => {
-            if (m === 'transfer' || m === 'loan' || mode === 'transfer' || mode === 'loan') resumedForm.current = null;
-            setMode(m);
-          })}
-        />
-      </View>
-      {edit ? (
-        <View style={[styles.flagRow, hidden]}>
-          <FlagToggle tx={edit} />
-          {!edit.approved ? <ApproveChip tx={edit} /> : null}
-        </View>
-      ) : null}
+      {isShort ? null : above}
       {photos.drafts.length > 0 && (mode === 'transfer' || mode === 'loan') ? (
         <Text style={[styles.photoNote, hidden]}>Photos aren't saved with a transfer or loan.</Text>
       ) : null}
@@ -380,6 +393,7 @@ function Header({ title, onClose, right }: { title: string; onClose: () => void;
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.surface },
   hidden: { display: 'none' },
+  above: { marginHorizontal: -theme.space(4) }, // the form's own padding
   body: { flex: 1, marginTop: theme.space(3) },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: theme.space(2), paddingTop: theme.space(3), paddingBottom: theme.space(2) },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

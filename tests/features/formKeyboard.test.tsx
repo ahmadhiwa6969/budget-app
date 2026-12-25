@@ -55,7 +55,7 @@ const hide = () =>
     DeviceEventEmitter.emit('keyboardDidHide', { endCoordinates: { height: 0, screenX: 0, screenY: 640, width: 360 } });
   });
 
-const ids: Record<'account' | 'category' | 'schedule' | 'favourite', string> = { account: '', category: '', schedule: '', favourite: '' };
+const ids: Record<'account' | 'category' | 'schedule' | 'favourite' | 'payment', string> = { payment: '', account: '', category: '', schedule: '', favourite: '' };
 let hasFavourite = false;
 const seed = async (db: any) => {
   const repo = createSqliteRepository(db, 'b1');
@@ -65,6 +65,7 @@ const seed = async (db: any) => {
   await s.createAccount({ name: 'Bank', type: 'card', currency: 'IQD', startingBalance: 0 });
   ids.account = cash.id;
   ids.category = (await repo.list<Category>('categories')).find((c) => c.name === 'Groceries')!.id;
+  ids.payment = (await s.addTransaction({ accountId: cash.id, date: today(), amount: -7_000, categoryId: ids.category })).id;
   await s.saveShortcut({ name: 'Top up', fromAccountId: cash.id, toAccountId: cash.id, amount: 1000, fee: null });
   if (hasFavourite)
     ids.favourite = (await s.saveFavourite({ name: 'Taxi', mode: 'expense', amount: 3000, accountId: cash.id, payeeId: null, categoryId: null, memo: null })).id;
@@ -132,7 +133,7 @@ function below(node: any): number {
 
 const setOS = (os: string) => jest.replaceProperty(Platform, 'OS', os as typeof Platform.OS);
 beforeEach(() => {
-  mockDims = { ...mockDims, width: 360, height: 640 };
+  mockDims = { ...mockDims, width: 360, height: 640, fontScale: 1 };
   setOS('android');
   hasFavourite = false;
 });
@@ -639,4 +640,41 @@ test('the web is untouched', async () => {
   const before = shown();
   await show();
   expect(shown()).toBe(before);
+});
+
+describe('a saved payment on a small screen', () => {
+  const openSaved = async () => {
+    await open(() => `/add?id=${ids.payment}`);
+    await screen.findByRole('button', { name: 'Save changes' });
+  };
+  const isIn = (node: any, ancestor: any) => {
+    for (let p = node; p; p = p.parent) if (p === ancestor) return true;
+    return false;
+  };
+  const scroller = () => {
+    let node: any = screen.getByLabelText('Name / note');
+    while (node && node.type !== 'RCTScrollView') node = node.parent;
+    return node;
+  };
+  const keyHeight = () => (StyleSheet.flatten(within(screen.getByTestId('keypad')).getByRole('button', { name: '1' }).props.style) as any).height;
+
+  test('the tabs, Flag and Approve scroll with the fields, so that there is room between the title and Save', async () => {
+    mockDims = { ...mockDims, fontScale: 2 };
+    await openSaved();
+    for (const node of [screen.getByRole('tab', { name: 'Income' }), screen.getByRole('button', { name: 'Flag' }), screen.getByRole('button', { name: 'Receipt, Add a photo' })])
+      expect(isIn(node, scroller())).toBe(true);
+    expect(isIn(screen.getByRole('button', { name: 'Save changes' }), scroller())).toBe(false);
+    expect(screen.getByRole('header', { name: 'Edit' })).toBeTruthy(); // the whole title would take two lines
+    expect(keyHeight()).toBe(46);
+    await fireEvent.press(screen.getByRole('tab', { name: 'Income' }));
+    expect(screen.getByRole('tab', { name: 'Income' })).toBeSelected();
+  });
+
+  test('with room for them they stay above the fields', async () => {
+    mockDims = { ...mockDims, width: 390, height: 844 };
+    await openSaved();
+    for (const node of [screen.getByRole('tab', { name: 'Income' }), screen.getByRole('button', { name: 'Flag' })]) expect(isIn(node, scroller())).toBe(false);
+    expect(screen.getByRole('header', { name: 'Edit transaction' })).toBeTruthy();
+    expect(keyHeight()).toBe(56);
+  });
 });

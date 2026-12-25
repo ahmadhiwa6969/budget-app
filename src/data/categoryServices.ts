@@ -23,6 +23,8 @@ import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable,
 const SYSTEM_KEYS = SYSTEM_CATEGORIES.map((c) => c.systemKey);
 
 export type CategoryInput = {
+  /** Caller-chosen; generated when omitted. */
+  id?: string;
   groupId: string;
   name: string;
   icon?: string | null;
@@ -32,6 +34,8 @@ export type CategoryInput = {
 export type CategoryPatch = Partial<Pick<Category, 'groupId' | 'name' | 'icon' | 'color' | 'target' | 'hidden' | 'sort'>>;
 
 export type CreateAccountInput = {
+  /** Caller-chosen; generated when omitted. */
+  id?: string;
   name: string;
   type: Account['type'];
   currency: CurrencyCode;
@@ -183,6 +187,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
         await assertFreeName(tx, input.groupId, name);
         const look = defaultLook(name, group.name);
         return tx.upsert<Category>('categories', {
+          ...(input.id ? { id: input.id } : {}),
           groupId: input.groupId,
           name,
           sort: await nextSort(tx, 'categories', { groupId: input.groupId }),
@@ -232,6 +237,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       return repo.transaction(async (tx) => {
         const rateMilli = amount !== 0 ? rateFor(input.currency) : 0;
         const account = await tx.upsert<Account>('accounts', {
+          ...(input.id ? { id: input.id } : {}),
           name: input.name.trim(),
           type: input.type,
           currency: input.currency,

@@ -25,12 +25,16 @@ type Row = Record<string, any>;
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error';
 export type SyncResult = { status: SyncStatus; pushed: number; pulled: number; error?: unknown };
 
+/**
+ * The server. Each request ends by itself when the server is silent (platform/limitedFetch.ts), and at once with `stop`; either
+ * way it counts as a network failure.
+ */
 export interface RemoteStore {
   /**
    * Upsert rows by id. The server keeps the newer updatedAt; rows it kept instead of ours come
    * back in rejectedNewer. Throws TypeError on network failure, an Error with `code` otherwise.
    */
-  push(table: TableName | string, rows: Row[]): Promise<{ rejectedNewer: Row[]; applied?: Row[] }>;
+  push(table: TableName | string, rows: Row[], stop?: AbortSignal): Promise<{ rejectedNewer: Row[]; applied?: Row[] }>;
   /**
    * Rows changed since cursor (opaque; null = from the beginning). `more` means another page
    * is available right away; the cursor is safe to persist after every page.
@@ -38,9 +42,10 @@ export interface RemoteStore {
   pullSince(
     table: TableName | string,
     cursor: string | null,
+    stop?: AbortSignal,
   ): Promise<{ rows: Row[]; cursor: string | null; more?: boolean }>;
   /** Make sure the budget exists remotely (and the caller is a member). Idempotent. */
-  ensureBudget?(name: string): Promise<void>;
+  ensureBudget?(name: string, stop?: AbortSignal): Promise<void>;
 }
 
 /**
@@ -83,17 +88,15 @@ function check(res: PgRes) {
  * page within the overlap window still makes progress).
  */
 export function supabaseRemote(client: SupabaseClient, budgetId: string): RemoteStore {
+  const until = <Q extends { abortSignal(stop: AbortSignal): Q }>(query: Q, stop?: AbortSignal) => (stop ? query.abortSignal(stop) : query);
   return {
-    async ensureBudget(name) {
-      check((await client.rpc('create_budget', { p_id: budgetId, p_name: name })) as PgRes);
+    async ensureBudget(name, stop) {
+      check((await until(client.rpc('create_budget', { p_id: budgetId, p_name: name }), stop)) as PgRes);
     },
 
-    async push(table, rows) {
+    async push(table, rows, stop) {
       if (!rows.length) return { applied: [], rejectedNewer: [] };
-      const res = (await client
-        .from(table)
-        .upsert(rows.map(toDb), { onConflict: 'id' })
-        .select()) as PgRes;
+      const res = (await until(client.from(table).upsert(rows.map(toDb), { onConflict: 'id' }), stop).select()) as PgRes;
       check(res);
       const sent = new Map(rows.map((r) => [r.id as string, isoMs(r.updatedAt)]));
       const applied: Row[] = [];
@@ -106,9 +109,9 @@ export function supabaseRemote(client: SupabaseClient, budgetId: string): Remote
       return { applied, rejectedNewer };
     },
 
-    async pullSince(table, cursor) {
+    async pullSince(table, cursor, stop) {
       const [ts, afterId] = cursor ? cursor.split('|') : [null, undefined];
-      let q = client.from(table).select('*').eq('budget_id', budgetId);
+      let q = until(client.from(table).select('*'), stop).eq('budget_id', budgetId);
       if (ts && afterId) {
         q = q.or(
           `server_updated_at.gt."${ts}",and(server_updated_at.eq."${ts}",id.gt.${afterId})`,
@@ -154,6 +157,7 @@ export type SyncEngineDeps = {
 export type SyncEngine = {
   syncNow(): Promise<SyncResult>;
   start(): void;
+  /** Also ends a run in flight, as offline. What the server still answers to it is not written: the database may be another account's soon. */
   stop(): void;
   status$: { subscribe(cb: (s: SyncStatus) => void): () => void };
   readonly status: SyncStatus;
@@ -200,11 +204,32 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   };
 
   let inflight: Promise<SyncResult> | null = null;
+  /** Of the run in flight. */
+  let ending = new AbortController();
   let assignmentCursorReset = false;
   let started = false;
   let debounce: ReturnType<typeof setTimeout> | null = null;
   let interval: ReturnType<typeof setInterval> | null = null;
   let unsubs: (() => void)[] = [];
+
+  /** One request of the run in flight. When the run is ended nobody waits for the answer, and one that comes late is dropped. */
+  async function ask<T>(request: (stop: AbortSignal) => Promise<T>): Promise<T> {
+    const stop = ending.signal;
+    const mustRun = () => {
+      if (stop.aborted) throw new TypeError('Network request aborted: the sync was stopped.');
+    };
+    mustRun();
+    let onStop = () => {};
+    const stopped = new Promise<void>((resolve) => (onStop = resolve));
+    stop.addEventListener('abort', onStop);
+    try {
+      const answer = await Promise.race([request(stop), stopped]);
+      mustRun();
+      return answer as T;
+    } finally {
+      stop.removeEventListener('abort', onStop);
+    }
+  }
 
   // ---- pull
 
@@ -215,7 +240,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const rows: Row[] = [];
     let cursor = (await getSetting(db, `sync.cursor.${table}`)) || null;
     for (;;) {
-      const page = await remote.pullSince(table, cursor);
+      const page = await ask((stop) => remote.pullSince(table, cursor, stop));
       rows.push(...page.rows);
       const moved = page.cursor !== cursor;
       cursor = page.cursor;
@@ -228,7 +253,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     let cursor = (await getSetting(db, key)) || null; // '' = reset
     let pulled = 0;
     for (;;) {
-      const page = await remote.pullSince(table, cursor);
+      const page = await ask((stop) => remote.pullSince(table, cursor, stop));
       if (page.rows.length) {
         await applyRemote(db, table, page.rows, { accept: acceptRemote });
         pulled += page.rows.length;
@@ -243,10 +268,11 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   // ---- push
 
   async function ensureBudget(): Promise<void> {
-    if (!remote.ensureBudget) return;
+    const { ensureBudget: ensure } = remote;
+    if (!ensure) return;
     if ((await getSetting(db, KEY_BUDGET_CREATED)) === '1') return;
     const [budget] = await readRows(db, 'budgets', [deps.budgetId]);
-    await remote.ensureBudget(budget?.name ?? DEFAULT_BUDGET_NAME);
+    await ask((stop) => ensure.call(remote, budget?.name ?? DEFAULT_BUDGET_NAME, stop));
     await setSetting(db, KEY_BUDGET_CREATED, '1');
   }
 
@@ -285,7 +311,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const live = mine.filter((r) => !r.deleted);
     for (const part of [deleted, live]) {
       if (!part.length) continue;
-      const { rejectedNewer } = await remote.push(table, part);
+      const { rejectedNewer } = await ask((stop) => remote.push(table, part, stop));
       if (!rejectedNewer.length) continue;
       if (table !== 'scheduled_transactions') {
         await applyRemote(db, table, rejectedNewer, { accept: acceptRemote });
@@ -391,6 +417,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   // ---- run
 
   async function run(): Promise<SyncResult> {
+    ending = new AbortController();
     setStatus('syncing');
     const errors: unknown[] = [];
     let pushed = 0;
@@ -474,6 +501,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   function stop() {
     started = false;
+    ending.abort();
     for (const u of unsubs) u();
     unsubs = [];
     if (debounce) clearTimeout(debounce);

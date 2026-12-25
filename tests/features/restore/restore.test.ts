@@ -120,11 +120,11 @@ describe('a sync that never answers', () => {
   };
   beforeEach(() => jest.useFakeTimers({ now: NOW, doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick'] }));
 
-  test('at the start: it ends after a minute', async () => {
+  test('at the start: it ends after three minutes', async () => {
     const a = await app();
     a.deps.sync.syncNow = jest.fn(never);
     const preparing = prepareRestore(a.deps, a.text);
-    expect(await passing(preparing, 59_000)).toBe('waits');
+    expect(await passing(preparing, 179_000)).toBe('waits');
     expect(await passing(preparing, 1_500)).toBe(RESTORE_SYNC_FAILED);
     expect(a.deps.settle).not.toHaveBeenCalled();
   });
@@ -141,7 +141,7 @@ describe('a sync that never answers', () => {
     syncNow.mockClear();
     const asked = jest.fn(async () => {});
     const replacing = r.replace(asked);
-    expect(await passing(replacing, 29_000)).toBe('waits');
+    expect(await passing(replacing, 99_000)).toBe('waits');
     expect(await passing(replacing, 1_500)).toBe(RESTORE_SYNC_FAILED);
     answer({ status: 'idle' });
     expect(await passing(replacing, 60_000)).toBe(RESTORE_SYNC_FAILED);
@@ -153,6 +153,17 @@ describe('a sync that never answers', () => {
     await r.replace();
     expect(await a.repo.list('transactions')).toHaveLength(2);
     expect(copiesOf(a)).toHaveLength(1);
+  });
+
+  test('just before the replacement, a server that stops answering: the sync ends first, so the words are about the connection, and Try again works at once', async () => {
+    const a = await app();
+    const r = await prepareRestore(a.deps, a.text);
+    await r.copy();
+    const syncNow = a.deps.sync.syncNow as jest.Mock;
+    // As the sync does at the longest: the login takes 60 s to renew, then a request is silent for 30 s (limitedFetch.ts). With the moment that the run needs around the request.
+    syncNow.mockImplementationOnce(() => new Promise((ok) => setTimeout(() => ok({ status: 'offline' }), 90_500)));
+    expect(await passing(r.replace(), 91_000)).toBe(RESTORE_OFFLINE);
+    expect(await passing(r.replace(), 0)).toBe('done');
   });
 
   test('given up while it waits: the copy goes, and an answer that comes then starts nothing', async () => {

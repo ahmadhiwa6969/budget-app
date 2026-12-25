@@ -1,3 +1,4 @@
+import { uuidv7 } from 'uuidv7';
 import { billSettingKey, budgetSettingId } from '../domain/budgetSettings';
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
@@ -25,6 +26,8 @@ export type AddTransactionInput = {
   time?: string | null;
   amount: number;
   payeeName?: string | null;
+  /** The id of the payee when it is a new one; generated when omitted. */
+  newPayeeId?: string;
   categoryId?: string | null;
   name?: string | null;
   splits?: SplitInput[];
@@ -55,6 +58,8 @@ export type TransactionPatch = Partial<
   force?: boolean;
   /** Finds (case-insensitive) or creates the payee, like addTransaction; '' or null clears it. Overrides payeeId. */
   payeeName?: string | null;
+  /** The payment is shown as one that isn't split. A try to split it whose answer was lost (web) is taken back: give its category too. */
+  isUnsplit?: boolean;
 };
 
 /**
@@ -71,6 +76,8 @@ export type AddTransferInput = {
   id?: string;
   /** Caller-chosen id of the to-side row; generated when omitted. */
   peerId?: string;
+  /** Caller-chosen id of the fee's row; generated when omitted. */
+  feeId?: string;
   fromAccountId: string;
   toAccountId: string;
   amount: number;
@@ -93,7 +100,7 @@ export type AddTransferInput = {
  * Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the
  * current name; `categoryId` omitted keeps the current category while the transfer still has an "I owe" side.
  */
-export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'approved' | 'scheduleId' | 'categorySource'> & {
+export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'feeId' | 'approved' | 'scheduleId' | 'categorySource'> & {
   force?: boolean;
 };
 
@@ -128,7 +135,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
   const rateFor = makeRateFor(getRate);
 
   /** Find a payee by case-insensitive trimmed name, creating it if needed; learn a manual category. */
-  async function resolvePayee(tx: Repository, name: string, categoryId: string | null): Promise<Payee> {
+  async function resolvePayee(tx: Repository, name: string, categoryId: string | null, newId?: string): Promise<Payee> {
     const trimmed = name.trim();
     const existing = (await tx.list<Payee>('payees')).find((p) => norm(p.name) === norm(trimmed));
     if (existing) {
@@ -136,7 +143,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         return tx.upsert<Payee>('payees', { ...editable(existing), defaultCategoryId: categoryId });
       return existing;
     }
-    return tx.upsert<Payee>('payees', { name: trimmed, defaultCategoryId: categoryId });
+    // Only on the web can the id help (entryTries.ts). On the phone it could be that of a payee that was saved with another name.
+    return tx.upsert<Payee>('payees', { ...(tx.isPiecemeal && newId ? { id: newId } : {}), name: trimmed, defaultCategoryId: categoryId });
   }
 
   /** A transfer category must exist and cannot be Rate change (Ready to Assign is fine: borrowed money is income). */
@@ -157,16 +165,19 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     if (sum !== amount) throw new Error(`Split amounts (${sum}) must equal the amount (${amount})`);
   }
 
-  /** `stored`: the parts there are now. The ones given again keep their row, the others are deleted. */
+  /**
+   * `stored`: the parts there are now. The ones given again keep their row, the others are deleted. On the web a save can end between
+   * any two writes, so the parts come before the row that becomes a split, and new ones before the old ones go: a split always has
+   * parts. Parts of a row that isn't split count for nothing.
+   */
   async function writeSplits(
     tx: Repository,
-    t: Transaction,
+    t: Pick<Transaction, 'id' | 'rateMilli' | 'amountIqd'>,
     currency: CurrencyCode,
     splits: SplitInput[],
     stored: Subtransaction[] = [],
   ): Promise<void> {
     const was = splits.map((s) => stored.find((old) => old.id === s.id));
-    for (const old of stored) if (!was.includes(old)) await tx.softDelete('subtransactions', old.id);
     // The same money keeps its dinar values, also when another device rounded them another way.
     const isSameMoney =
       splits.length === stored.length &&
@@ -181,6 +192,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       if (old && (Object.keys(next) as (keyof typeof next)[]).every((k) => old[k] === next[k])) continue;
       await tx.upsert<Subtransaction>('subtransactions', { ...(old ? editable(old) : {}), transactionId: t.id, ...next });
     }
+    for (const old of stored) if (!was.includes(old)) await tx.softDelete('subtransactions', old.id);
   }
 
   async function learnPayee(tx: Repository, payeeId: string, categoryId: string): Promise<void> {
@@ -204,9 +216,14 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     const approved = input.approved ?? true;
     // The category of an automatic captured row is a guess, so the payee does not learn it.
     const learned = categorySource === 'captured' && !approved ? null : categoryId;
-    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned) : null;
-    const t = await tx.upsert<Transaction>('transactions', {
-      ...(input.id ? { id: input.id } : {}),
+    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned, input.newPayeeId) : null;
+    const id = input.id ?? uuidv7();
+    if (splits) {
+      const stored = input.id ? await tx.list<Subtransaction>('subtransactions', { transactionId: id }) : []; // an earlier try's
+      await writeSplits(tx, { id, rateMilli, amountIqd }, account.currency, splits, stored);
+    }
+    return tx.upsert<Transaction>('transactions', {
+      id,
       accountId: account.id,
       date: input.date,
       time: input.time ?? null,
@@ -225,8 +242,6 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       flag: null,
       scheduleId: input.scheduleId ?? null,
     });
-    if (splits) await writeSplits(tx, t, account.currency, splits);
-    return t;
   }
 
   /** addTransfer's body, inside the caller's transaction. */
@@ -326,7 +341,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
      * edits; use updateTransfer for the rest.
      */
     async updateTransaction(id: string, patch: TransactionPatch): Promise<Transaction> {
-      const { force, payeeName, ...given } = patch;
+      const { force, payeeName, isUnsplit, ...given } = patch;
       // An explicitly undefined field means "unchanged", not "clear".
       const changes = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) as typeof given;
       if (changes.date !== undefined) assertDate(changes.date);
@@ -335,6 +350,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.transaction(async (tx) => {
         const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
         if (t.cleared === 'reconciled' && !force) throw new Error(RECONCILED);
+        if (isUnsplit && t.kind === 'split') t.kind = 'normal';
         if (t.kind === 'transfer') {
           const locked = TRANSFER_LOCKED.filter((k) => changes[k] !== undefined);
           if (locked.length) throw new Error(`Cannot change ${locked.join(', ')} of a transfer row; edit the transfer with updateTransfer`);
@@ -368,7 +384,10 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           next.categorySource = 'manual';
           if (changes.categoryId && next.payeeId) await learnPayee(tx, next.payeeId, changes.categoryId);
         }
-        return tx.upsert<Transaction>('transactions', next);
+        const saved = await tx.upsert<Transaction>('transactions', next);
+        if (isUnsplit)
+          for (const s of await tx.list<Subtransaction>('subtransactions', { transactionId: id })) await tx.softDelete('subtransactions', s.id);
+        return saved;
       });
     },
 
@@ -396,7 +415,10 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
             : input.payeeName?.trim()
               ? (await resolvePayee(tx, input.payeeName, null)).id
               : null;
-        const parent = await tx.upsert<Transaction>('transactions', {
+        const amountIqd = toIqd(input.amount, account.currency, rateMilli);
+        const stored = await tx.list<Subtransaction>('subtransactions', { transactionId: t.id });
+        await writeSplits(tx, { id: t.id, rateMilli, amountIqd }, account.currency, input.splits, stored);
+        return tx.upsert<Transaction>('transactions', {
           ...editable(t),
           date: input.date ?? t.date,
           time: input.time !== undefined ? input.time : t.time,
@@ -407,11 +429,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           categorySource: 'manual',
           amount: input.amount,
           rateMilli,
-          amountIqd: toIqd(input.amount, account.currency, rateMilli),
+          amountIqd,
         });
-        const stored = await tx.list<Subtransaction>('subtransactions', { transactionId: t.id });
-        await writeSplits(tx, parent, account.currency, input.splits, stored);
-        return parent;
       });
     },
 

@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
+import { createEntryTries } from '../../data/entryTries';
 import type { Transaction } from '../../domain/types';
+import { useRepo } from '../data';
 
 /** What of a payment is shown and used once it is saved. */
 export type SavedRow = Pick<Transaction, 'id' | 'accountId' | 'categoryId' | 'payeeId' | 'name' | 'amount' | 'date' | 'time' | 'rateMilli'>;
@@ -11,16 +13,19 @@ export type SavedRow = Pick<Transaction, 'id' | 'accountId' | 'categoryId' | 'pa
 export type Written = { row: SavedRow } & ({ left: 'schedule' } | { left: 'extras'; isFavouriteLeft: boolean });
 
 /**
- * The save of the Expense and Income form. It lives in the screen around the form, so a form that goes away can't take
+ * The save of all tabs: one at a time, for they share the ids in `tries`. What is `written` and `unfinished` is of Expense and Income. It lives in the screen around the form, so a form that goes away can't take
  * with it what is already written. `leave` closes the screen after a save that did everything.
  */
 export function useEntrySave(leave: () => void) {
   /** Set by the save itself as soon as a row is written; what a retry goes by. */
   const written = useRef<Written | null>(null);
+  const repo = useRepo();
+  const [tries] = useState(() => createEntryTries(repo));
   const isLocked = useRef(false);
   const [state, setState] = useState<{ isSaving: boolean; unfinished: Written | null }>({ isSaving: false, unfinished: null });
   return {
     written,
+    tries,
     /** True until the save has failed; after one that did everything the screen closes, so it stays true. */
     isSaving: state.isSaving,
     /** What is written, once something after it has failed. */

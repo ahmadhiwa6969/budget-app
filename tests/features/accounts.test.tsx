@@ -1,6 +1,8 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import { createReceiptServices } from '../../src/data/receiptServices';
 import type { Repository } from '../../src/data/repository';
+import * as receiptRows from '../../src/domain/receipts';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
 import type { Account, Category, Transaction } from '../../src/domain/types';
@@ -203,6 +205,57 @@ describe('accounts list', () => {
 });
 
 describe('register', () => {
+  test('a payment with photos has one mark, which is read out; it comes and goes with them, and the photos are read once', async () => {
+    const ids = { cash: '', with: '', without: '', move: '' };
+    const photo = (n: number, transactionId: string) => ({ id: `01900000-0000-7000-8000-00000000000${n}`, transactionId, size: 300_000, width: 1200, height: 1600 });
+    const read = jest.spyOn(receiptRows, 'parseReceipts');
+    const { repo } = await mount(
+      async (s, repo) => {
+        ids.cash = (await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 })).id;
+        const card = await s.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 });
+        for (let i = 0; i < 40; i++) await s.addTransaction({ accountId: ids.cash, date: '2026-12-01', amount: -1, name: `n${i}` });
+        ids.with = (await s.addTransaction({ accountId: ids.cash, date: '2026-12-02', amount: -7_000, payeeName: 'Shop' })).id;
+        ids.without = (await s.addTransaction({ accountId: ids.cash, date: '2026-12-02', amount: -8_000, payeeName: 'Shop' })).id;
+        // One that became a transfer keeps its photos, but its form can't show them.
+        const move = await s.addTransaction({ accountId: ids.cash, date: '2026-12-02', amount: -9_000 });
+        const r = createReceiptServices(repo);
+        for (const p of [photo(1, ids.with), photo(2, ids.with), photo(3, move.id)]) await r.addReceipt(p);
+        const legs = await s.replaceWithTransfer(move.id, { fromAccountId: ids.cash, toAccountId: card.id, amount: 9_000, date: '2026-12-02' });
+        ids.move = legs.find((l) => l.accountId === ids.cash)!.id;
+        read.mockClear();
+      },
+      () => <RegisterScreen id={ids.cash} />,
+    );
+    const mark = (id: string) => within(screen.getByTestId(`tx-${id}`)).queryByTestId('photo-mark');
+    await waitFor(() => expect(mark(ids.with)).toBeTruthy());
+    expect(within(screen.getByTestId(`tx-${ids.with}`)).getByRole('button', { name: /^Shop, −7,000, balance [−\d,]+, has a photo$/ })).toBeTruthy();
+    expect(mark(ids.without)).toBeNull();
+    expect(mark(ids.move)).toBeNull();
+    expect(screen.queryAllByLabelText(/has a photo/)).toHaveLength(1);
+    expect(read.mock.calls.filter(([rows]) => rows.length > 0)).toHaveLength(1);
+    const r = createReceiptServices(repo);
+    await act(() => r.removeReceipt(photo(1, '').id));
+    expect(mark(ids.with)).toBeTruthy();
+    await act(() => r.removeReceipt(photo(2, '').id));
+    await waitFor(() => expect(mark(ids.with)).toBeNull());
+    read.mockRestore();
+  });
+
+  test('the register is there before the photos are, and also when they cannot be read', async () => {
+    let id = '';
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await mount(
+      async (s, repo) => {
+        id = (await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 5_000 })).id;
+        const list = repo.list.bind(repo);
+        jest.spyOn(repo, 'list').mockImplementation((async (t: any, w: any) => (t === 'budget_settings' ? Promise.reject(new Error('no')) : list(t, w))) as typeof repo.list);
+      },
+      () => <RegisterScreen id={id} />,
+    );
+    expect(await screen.findByTestId('register-balance')).toHaveTextContent('5,000');
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => jest.clearAllMocks());
 
   /** Cash: starting 100,000 (cleared), Groceries −20,000 at Carrefour, then −5,000 uncategorised. */

@@ -7,7 +7,7 @@ import { isLiabilityTransfer } from '../../domain/transfers';
 import type { TransferShortcut } from '../../domain/types';
 import { Chip, closeKeyboard, KeyboardScrollView } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useBudget, useServices } from '../data';
+import { useBudgetOrRetry, useServices } from '../data';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, scheduleOf } from '../schedules/repeatDraft';
 import { EditScheduleRow, RepeatRows } from '../schedules/RepeatRows';
 import { useAction } from '../shared/useAction';
@@ -16,7 +16,7 @@ import { CategoryPicker } from './CategoryPicker';
 import { DateRow } from './DatePickerSheet';
 import type { FormCommon } from './EntryForm';
 import { fitDigits, impliedRateLabel, minorToDigits } from './format';
-import { AmountHeader, Card, formStyles, FormRow, SaveBar, SwitchRow } from './parts';
+import { AmountHeader, BudgetNotice, Card, formStyles, FormRow, SaveBar, SwitchRow } from './parts';
 import { categoryName, openAccounts } from './useQuickAddDefaults';
 
 type Field = 'amount' | 'fee' | 'received';
@@ -29,7 +29,8 @@ type Field = 'amount' | 'fee' | 'received';
 export function TransferForm({ common }: { common: FormCommon }) {
   const { data, edit } = common;
   const services = useServices();
-  const budget = useBudget(today().slice(0, 7));
+  const budgetRead = useBudgetOrRetry(today().slice(0, 7));
+  const budget = budgetRead.view;
   const { run, busy, error } = useAction();
   const peer = edit ? data.transactions.find((t) => t.id === edit.transferPeerId) : undefined;
   const [fromRow, toRow] = edit && peer ? (edit.amount < 0 ? [edit, peer] : [peer, edit]) : [undefined, undefined];
@@ -80,6 +81,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
     (!liability || !!category) &&
     !endsError(repeat, common.date) &&
     !busy &&
+    !common.save.isSaving &&
     !saved;
   // A repeating transfer has no fee.
   const field = (target === 'received' && !cross) || (target === 'fee' && repeating) ? 'amount' : target;
@@ -107,68 +109,74 @@ export function TransferForm({ common }: { common: FormCommon }) {
     if (id === toId) setToId(null);
   };
 
+  // One save at a time for all tabs; it closes the screen.
   const save = () =>
-    run(async () => {
-      const input = {
-        fromAccountId: from!.id,
-        toAccountId: to!.id,
-        amount,
-        receivedAmount: cross ? receivedMinor : undefined,
-        date: common.date,
-        time: common.time,
-        name: common.name.trim() || null,
-        categoryId: liability ? category!.id : undefined,
-      };
-      const scheduleInput = repeat.rule
-        ? {
-            accountId: from!.id,
-            transferAccountId: to!.id,
-            categoryId: liability ? category!.id : null,
-            name: input.name,
-            amount: -amount,
-            rule: repeat.rule,
-            startDate: common.date,
-            ...endsFields(repeat.ends),
-            remind: repeat.remind ?? defaultRemind('transfer', to),
+    run(() =>
+      common.save.run(async () => {
+        const input = {
+          fromAccountId: from!.id,
+          toAccountId: to!.id,
+          amount,
+          receivedAmount: cross ? receivedMinor : undefined,
+          date: common.date,
+          time: common.time,
+          name: common.name.trim() || null,
+          categoryId: liability ? category!.id : undefined,
+        };
+        const scheduleInput = repeat.rule
+          ? {
+              accountId: from!.id,
+              transferAccountId: to!.id,
+              categoryId: liability ? category!.id : null,
+              name: input.name,
+              amount: -amount,
+              rule: repeat.rule,
+              startDate: common.date,
+              ...endsFields(repeat.ends),
+              remind: repeat.remind ?? defaultRemind('transfer', to),
+            }
+          : null;
+        if (edit) {
+          const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
+          await services.updateTransfer(edit.id, { ...input, force });
+          if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
+          // Saving an auto-entered transfer confirms both sides.
+          if (!edit.approved || (peer && !peer.approved)) await services.approveTransaction(edit.id);
+        } else {
+          if (!added.current) {
+            // A schedule enters this first occurrence itself.
+            const { ids, attempt } = common.save.tries;
+            await attempt(scheduleInput ? ['schedule'] : feeMinor ? ['payment', 'peer', 'fee'] : ['payment', 'peer'], (isAgain) =>
+              common.keeper.save(async (also) => {
+                if (scheduleInput) await services.createSchedule({ ...scheduleInput, id: ids.schedule, isAgain }, undefined, also);
+                else await services.addTransfer({ ...input, id: ids.payment, peerId: ids.peer, feeId: ids.fee, fee: feeMinor || undefined }, also);
+              }),
+            );
+            added.current = true;
           }
-        : null;
-      if (edit) {
-        const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
-        await services.updateTransfer(edit.id, { ...input, force });
-        if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
-        // Saving an auto-entered transfer confirms both sides.
-        if (!edit.approved || (peer && !peer.approved)) await services.approveTransaction(edit.id);
-      } else {
-        if (!added.current) {
-          // A schedule enters this first occurrence itself.
-          await common.keeper.save(async (also) => {
-            if (scheduleInput) await services.createSchedule(scheduleInput, undefined, also);
-            else await services.addTransfer({ ...input, fee: feeMinor || undefined }, also);
-          });
-          added.current = true;
-        }
-        if (asShortcut) {
-          try {
-            await services.saveShortcut({
-              name: `${from!.name} → ${to!.name}`,
-              fromAccountId: from!.id,
-              toAccountId: to!.id,
-              amount,
-              fee: repeating ? null : feeMinor || null, // the Fee row is hidden while repeating
-            });
-          } catch {
-            setSaved(true);
-            throw new Error("Transfer saved, but the shortcut couldn't be saved.");
+          if (asShortcut) {
+            try {
+              await services.saveShortcut({
+                name: `${from!.name} → ${to!.name}`,
+                fromAccountId: from!.id,
+                toAccountId: to!.id,
+                amount,
+                fee: repeating ? null : feeMinor || null, // the Fee row is hidden while repeating
+              });
+            } catch {
+              setSaved(true);
+              throw new Error("Transfer saved, but the shortcut couldn't be saved.");
+            }
           }
         }
-      }
-      common.onDone();
-    });
+      }),
+    );
 
   const shortcuts = edit ? [] : data.shortcuts;
   return (
     <>
       <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
+        {common.above}
         {shortcuts.length > 0 ? (
           <ScrollView testID="shortcuts" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shortcuts} keyboardShouldPersistTaps="handled">
             {shortcuts.map((s) => (
@@ -176,6 +184,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
             ))}
           </ScrollView>
         ) : null}
+        <BudgetNotice read={budgetRead} />
         <AmountHeader
           digits={digits}
           currency={fromCur}
@@ -228,6 +237,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
         digits={keypad.digits}
         currency={keypad.currency}
         onDigits={keypad.set}
+        isShort={!!common.above}
       />
       {picking ? (
         <CategoryPicker

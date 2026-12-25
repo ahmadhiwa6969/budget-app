@@ -71,6 +71,8 @@ function createStore(db: Db): DraftStore {
   const listeners = new Set<() => void>();
   const held = new Set<string>();
   const finished = new Set<string>();
+  /** The saves that run: whether they fail. */
+  const saving = new Map<string, Promise<boolean>>();
   let stored: PaymentDraft | null = null;
   let isOpen = false;
   let pass: DraftPass = {};
@@ -136,13 +138,21 @@ function createStore(db: Db): DraftStore {
     isStored: (id) => stored?.id === id,
     pass: () => pass,
     async write(draft, { pass: mine, isWanted, onlyIfFree = false, isOpening = false }) {
-      try {
-        await exclusive(db, async () => {
-          if (mine !== pass || !isWanted() || finished.has(draft.id)) return;
-          if (onlyIfFree && stored?.id !== draft.id && (await text()) !== undefined) return;
+      /** Gives the save it has to wait for, if there is one. `seen`: what was stored at the first try; another form's draft since then stays. */
+      const attempt = (seen?: PaymentDraft | null) =>
+        exclusive(db, async () => {
+          if (mine !== pass || !isWanted()) return null;
+          if (finished.has(draft.id)) return { isFailed: saving.get(draft.id), stored };
+          if (seen !== undefined && stored !== seen && stored?.id !== draft.id) return null;
+          if (onlyIfFree && stored?.id !== draft.id && (await text()) !== undefined) return null;
           const before = isOpening && stored?.id === draft.id ? stored : null;
           await put(before ? { ...draft, photos: before.photos, isPicking: before.isPicking } : draft);
+          return null;
         });
+      try {
+        // A save that fails at its COMMIT gives the database on before it knows: this write can come in between.
+        const save = await attempt();
+        if (await save?.isFailed) await attempt(save!.stored);
       } catch {
         throw new Error(DRAFT_NOT_KEPT);
       }
@@ -172,6 +182,9 @@ function createStore(db: Db): DraftStore {
     async finish(id, write) {
       if (finished.has(id)) throw new Error(ALREADY_SAVED);
       let erased: { end(): void } | undefined;
+      let ended = (_isFailed: boolean) => {};
+      saving.set(id, new Promise((r) => (ended = r)));
+      let isFailed = false;
       try {
         const result = await write(async () => {
           if (finished.has(id)) throw new Error(ALREADY_SAVED);
@@ -182,8 +195,12 @@ function createStore(db: Db): DraftStore {
         announce();
         return result;
       } catch (e) {
-        if ((e as Error)?.message !== ALREADY_SAVED) finished.delete(id);
+        isFailed = (e as Error)?.message !== ALREADY_SAVED;
+        if (isFailed) finished.delete(id);
         throw e;
+      } finally {
+        saving.delete(id);
+        ended(isFailed);
       }
     },
     async drop() {

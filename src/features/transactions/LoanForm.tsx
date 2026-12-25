@@ -6,7 +6,7 @@ import { formatMoney, parseRate } from '../../domain/money';
 import { effectiveRate } from '../../domain/rates';
 import { Chip, closeKeyboard, KeyboardScrollView } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useBudget, useRepo, useServices } from '../data';
+import { useBudgetOrRetry, useRepo, useServices } from '../data';
 import { useAction } from '../shared/useAction';
 import { AccountPicker } from './AccountPicker';
 import { AddPersonSheet } from './AddPersonSheet';
@@ -15,7 +15,7 @@ import { DateRow } from './DatePickerSheet';
 import type { FormCommon } from './EntryForm';
 import { fitDigits, impliedRateLabel } from './format';
 import { lastCategoryByLiability, lentPeople, LOAN_KINDS, type LoanKind, owePeople, owesMe, writeLoan } from './loan';
-import { AmountHeader, Card, formStyles, FormRow, SaveBar } from './parts';
+import { AmountHeader, BudgetNotice, Card, formStyles, FormRow, SaveBar } from './parts';
 import { RateRow } from './RateRow';
 import { categoryName, defaultAccountId, onBudgetAccounts } from './useQuickAddDefaults';
 
@@ -36,7 +36,8 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
   const { data } = common;
   const repo = useRepo();
   const services = useServices();
-  const budget = useBudget(today().slice(0, 7));
+  const budgetRead = useBudgetOrRetry(today().slice(0, 7));
+  const budget = budgetRead.view;
   const { run, busy, error } = useAction();
   const [resumed] = useState(() => (common.resumed.current?.kind === 'loan' ? common.resumed.current : null));
   const [kind, setKind] = useState<LoanKind>(resumed?.loan ?? initialKind);
@@ -105,7 +106,8 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
     (!cross || receivedMinor > 0) &&
     (!lentSide || rateMilli !== null) &&
     (kind !== 'paidBack' || !!category) &&
-    !busy;
+    !busy &&
+    !common.save.isSaving;
 
   const pickPerson = (id: string) => {
     if (!lentSide && id !== picks.iOwe) {
@@ -128,23 +130,28 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
     setTarget(next);
   };
 
+  // One save at a time for all tabs; it closes the screen.
   const save = () =>
-    run(async () => {
-      const loan = {
-        kind,
-        amount,
-        accountId: account!.id,
-        personId: person!.id,
-        categoryId: kind === 'paidBack' ? category!.id : undefined,
-        date: common.date,
-        time: common.time,
-        name: common.name.trim() || null,
-        rateMilli: lentSide && fromCur !== 'IQD' ? rateMilli! : undefined,
-        received: () => receivedMinor,
-      };
-      await common.keeper.save((also) => writeLoan(repo, services, loan, also));
-      common.onDone();
-    });
+    run(() =>
+      common.save.run(async () => {
+        const loan = {
+          kind,
+          amount,
+          accountId: account!.id,
+          personId: person!.id,
+          categoryId: kind === 'paidBack' ? category!.id : undefined,
+          date: common.date,
+          time: common.time,
+          name: common.name.trim() || null,
+          rateMilli: lentSide && fromCur !== 'IQD' ? rateMilli! : undefined,
+          received: () => receivedMinor,
+        };
+        const { ids, attempt } = common.save.tries;
+        await attempt(lentSide ? ['payment'] : ['payment', 'peer'], () =>
+          common.keeper.save((also) => writeLoan(repo, services, { ...loan, id: ids.payment, peerId: ids.peer }, also)),
+        );
+      }),
+    );
 
   const receivedRow = cross ? (
     <FormRow
@@ -164,6 +171,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
             <Chip key={k.kind} compact label={k.label} selected={k.kind === kind} onPress={() => pickKind(k.kind)} />
           ))}
         </View>
+        <BudgetNotice read={budgetRead} />
         <AmountHeader
           digits={digits}
           currency={fromCur}

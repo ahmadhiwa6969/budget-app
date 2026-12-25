@@ -50,7 +50,7 @@ const RATE_REFRESH_MS = 3_600_000;
 const WEB_REFETCH_MS = 60_000;
 /** Synced device, back in the foreground: auto-enter runs anyway if no sync run starts within this. */
 const RESUME_SYNC_WAIT_MS = 10_000;
-/** A restore waits this long for new rates, which it can do without: requests have no time limit of their own on Android. */
+/** A restore waits this long for new rates, which it can do without: the request for them has no time limit of its own. */
 const SETTLE_RATES_MS = 8_000;
 /** A sign-out waits this long for the photos that aren't uploaded, and then says how many there are. */
 const SEND_PHOTOS_MS = 20_000;
@@ -582,8 +582,9 @@ export const BUDGET_TABLES: TableName[] = [
 
 /**
  * The month's budget view; null while loading. Recomputes after writes (bursts coalesced).
- * If loading fails the hook throws during render, so the nearest route ErrorBoundary shows it
- * (app/(tabs)/_layout.tsx exports one); its retry remounts the screen, which loads again.
+ * If the first load fails the hook throws during render, so the nearest route ErrorBoundary shows it
+ * (app/(tabs)/_layout.tsx exports one); its retry remounts the screen, which loads again. When a later one fails,
+ * what was read last stays until the next one, for that screen may hold what the owner is typing.
  */
 export function useBudget(month: string): MonthView | null {
   return useBudgetWithRows(month).view;
@@ -594,10 +595,24 @@ export function useBudget(month: string): MonthView | null {
  * table again. They cover every month, so they stay while another month's view loads; null until first loaded.
  */
 export function useBudgetWithRows(month: string): { view: MonthView | null; transactions: Transaction[] | null } {
+  const { error, view, transactions } = useBudgetOrRetry(month);
+  if (error) throw error;
+  return { view, transactions };
+}
+
+/** useBudgetWithRows for a form, which must not give way to an error screen: `error` is set while nothing could be read yet. */
+export function useBudgetOrRetry(month: string): {
+  view: MonthView | null;
+  transactions: Transaction[] | null;
+  error: Error | null;
+  retry(): void;
+} {
   const repo = useRepo();
   const [loaded, setLoaded] = useState<{ repo: Repository; view: MonthView; transactions: Transaction[] } | null>(null);
   const [error, setError] = useState<Error | null>(null);
-  if (error) throw error;
+  const lastRead = useRef<{ repo: Repository; rows: Parameters<typeof computeBudget>[0] } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
     let alive = true;
@@ -612,16 +627,23 @@ export function useBudgetWithRows(month: string): { view: MonthView | null; tran
         repo.list<Subtransaction>('subtransactions'),
         repo.list<Assignment>('assignments'),
       ]);
-      if (alive && mine === seq)
-        setLoaded({
-          repo,
-          view: computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month),
-          transactions,
-        });
+      if (!alive || mine !== seq) return;
+      const rows = { accounts, categories, transactions, subtransactions, assignments };
+      lastRead.current = { repo, rows };
+      setError(null);
+      setLoaded({ repo, view: computeBudget(rows, month), transactions });
     };
     const run = () =>
       load().catch((e) => {
-        if (alive) setError(e instanceof Error ? e : new Error(String(e)));
+        if (!alive) return;
+        const last = lastRead.current;
+        if (last?.repo === repo) {
+          console.warn('Could not read the budget again:', e);
+          // Another month than the one that was read last: it is in the same rows.
+          setLoaded((now) =>
+            now?.repo === repo && now.view.month === month ? now : { repo, view: computeBudget(last.rows, month), transactions: last.rows.transactions },
+          );
+        } else setError(e instanceof Error ? e : new Error(String(e)));
       });
     const unsub = repo.onChange((t) => {
       if (!BUDGET_TABLES.includes(t) || queued) return;
@@ -636,10 +658,12 @@ export function useBudgetWithRows(month: string): { view: MonthView | null; tran
       alive = false;
       unsub();
     };
-  }, [repo, month]);
+  }, [repo, month, attempt]);
 
   return {
     view: loaded?.view.month === month ? loaded.view : null,
     transactions: loaded?.repo === repo ? loaded.transactions : null,
+    error,
+    retry,
   };
 }

@@ -35,6 +35,7 @@ import type {
   Transaction,
   TransferShortcut,
 } from './types';
+import { utf8Length } from './utf8';
 import { uuidv5 } from './uuid5';
 
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -42,6 +43,10 @@ export const NOT_A_BACKUP = "This file isn't a Budget backup.";
 export const BACKUP_TOO_NEW = 'This backup is from a newer version of Budget. Update the app first.';
 export const BACKUP_DAMAGED = 'This backup is damaged, so nothing was changed.';
 export const BACKUP_TOO_BIG = 'This file is too big to restore (over 50 MB).';
+
+/** Whether the file of this text is too big to restore. It counts bytes; a letter has one to three of them. */
+export const isTooBigToRestore = (text: string): boolean =>
+  text.length > MAX_BACKUP_BYTES || (text.length * 3 > MAX_BACKUP_BYTES && utf8Length(text) > MAX_BACKUP_BYTES);
 
 /** Its message is one of the four above, to be shown as it is. */
 export class BackupError extends Error {

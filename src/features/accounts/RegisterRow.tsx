@@ -19,12 +19,14 @@ export function RegisterRow({
   onToggleCleared,
   onPress,
   owed,
+  hasPhoto,
 }: {
   item: RegisterItem;
   onToggleCleared: () => void;
   onPress: () => void;
   /** Liability register: the running balance is a fact, shown in ink. */
   owed?: boolean;
+  hasPhoto?: boolean;
 }) {
   const { tx, currency } = item;
   const amount = formatMoney(tx.amount, currency);
@@ -52,7 +54,7 @@ export function RegisterRow({
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${amount}, ${detail}${pending ? `, ${pending}` : ''}`}
+        accessibilityLabel={`${item.title}, ${amount}, ${detail}${hasPhoto ? ', has a photo' : ''}${pending ? `, ${pending}` : ''}`}
         onPress={onPress}
         style={styles.body}
       >
@@ -64,6 +66,7 @@ export function RegisterRow({
             <Text style={styles.title} numberOfLines={1}>
               {item.title}
             </Text>
+            {hasPhoto ? <Feather testID="photo-mark" name="paperclip" size={13} color={theme.color.muted} /> : null}
             {pending ? (
               <Text testID={`${pending.toLowerCase()}-tag`} style={styles.tag}>
                 {pending}

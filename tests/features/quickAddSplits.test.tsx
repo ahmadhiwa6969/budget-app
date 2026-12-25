@@ -453,11 +453,13 @@ describe('an existing split', () => {
 
   describe('a save on the web that was cut off half-way', () => {
     /** The next try writes only this much of it: there is no transaction to roll it back. */
-    const cutAfter = (w: World, write: (id: string, input: Parameters<Services['replaceSplits']>[1]) => Promise<unknown>) =>
+    const cutAfter = (w: World, write: (id: string, input: Parameters<Services['replaceSplits']>[1]) => Promise<unknown>) => {
+      w.repo.isPiecemeal = true;
       jest.spyOn(w.s, 'replaceSplits').mockImplementationOnce(async (id, input) => {
         await write(id, input);
         throw new Error('Network request failed');
       });
+    };
     const failed = () => screen.findByText('Network request failed');
 
     test('after the payment: trying the new rate again gives the parts their dinars too', async () => {
@@ -529,6 +531,97 @@ describe('an existing split', () => {
         [-575, -8_625],
       ]);
     });
+  });
+
+  describe('a whole payment on the web, with the reply of its save lost', () => {
+    /** The write lands, the form is told that it failed, and the screen doesn't hear of it. */
+    const loseReply = (w: World, method: 'replaceSplits' | 'updateTransaction' | 'addTransaction') => {
+      w.repo.isPiecemeal = true;
+      const real = w.s[method].bind(w.s) as (...a: unknown[]) => Promise<unknown>;
+      const list = w.repo.list.bind(w.repo);
+      jest.spyOn(w.s, method as never).mockImplementationOnce((async (...a: unknown[]) => {
+        const old = await list<Transaction>('transactions');
+        const spy = jest
+          .spyOn(w.repo, 'list')
+          .mockImplementation(((table: never, where: never) => (table === 'transactions' && !where ? Promise.resolve(old) : list(table, where))) as never);
+        hear = () => spy.mockRestore();
+        await real(...a);
+        throw new Error('Network request failed');
+      }) as never);
+    };
+    let hear = () => {};
+    const failed = () => screen.findByText('Network request failed');
+    const whole = (more: object = {}) =>
+      mount(async (w) => ({ id: (await w.s.addTransaction({ accountId: w.usd.id, date: today(), amount: -1000, categoryId: w.cat('Fuel'), ...more })).id }));
+
+    test("splitting it, then Don't split: it is one payment again, with its category", async () => {
+      const w = await whole();
+      loseReply(w, 'replaceSplits');
+      await press('Split');
+      await press(/^Part 1, /);
+      await typePart('4');
+      await pick(2, 'Rent');
+      await press(/^Part 2, /);
+      await press('Rest · $6.00');
+      await press('Done');
+      await press('Save changes');
+      await failed();
+      await press(/^Category, Split/);
+      await press("Don't split");
+      await press('Save changes');
+      await closed();
+      hear();
+      expect(await payments(w.repo)).toMatchObject([{ kind: 'normal', categoryId: w.cat('Fuel'), amount: -1000 }]);
+      expect(await partsOf(w.repo)).toEqual([]);
+    });
+
+    test('a new rate, then the old one: the old one is written', async () => {
+      const w = await whole();
+      loseReply(w, 'updateTransaction');
+      await press(/^Rate, /);
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1400');
+      await press('Save changes');
+      await failed();
+      await fireEvent.changeText(screen.getByLabelText('Rate'), '1500');
+      await press('Save changes');
+      await closed();
+      hear();
+      expect(await payments(w.repo)).toMatchObject([{ rateMilli: 1_500_000, amountIqd: -15_000 }]);
+    });
+
+    test('a new payment: saving it again gives no second one', async () => {
+      const w = await mount();
+      loseReply(w, 'addTransaction');
+      await type('5', '000');
+      await press('Save expense');
+      await failed();
+      await press('Save expense');
+      await closed();
+      hear();
+      expect(await payments(w.repo)).toHaveLength(1);
+    });
+  });
+
+  test('on the phone, new parts that were written before the approval failed can be put back, also after another failure', async () => {
+    const w = await edit((w, id) => w.s.updateTransaction(id, { approved: false }));
+    const down = () => Promise.reject(new Error('disk full'));
+    const category = async (name: string) => {
+      await press(/^Category, Split/);
+      await pick(1, name);
+      await press('Done');
+    };
+    jest.spyOn(w.s, 'approveTransaction').mockImplementationOnce(down);
+    await category('Rent');
+    await press('Save changes');
+    await screen.findByText('disk full');
+    const replace = jest.spyOn(w.s, 'replaceSplits').mockImplementationOnce(down);
+    await press('Save changes');
+    await screen.findByText('disk full');
+    expect(replace).toHaveBeenCalledTimes(1);
+    await category('Groceries');
+    await press('Save changes');
+    await closed();
+    expect((await partsOf(w.repo)).map((p) => p.categoryId).sort()).toEqual([w.cat('Groceries'), w.cat('Fuel')].sort());
   });
 
   test('parts that add up in dollars but not in dinars get their dinars back when the payment is saved', async () => {

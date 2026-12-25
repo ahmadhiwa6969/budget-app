@@ -518,12 +518,12 @@ describe('when it fails', () => {
     expect(screen.queryByText(/couldn't be saved/)).toBeNull();
   });
 
-  test('a sync that never answers: after half a minute back on the comparison, and it can be tried again', async () => {
+  test('a sync that never answers: after 100 seconds back on the comparison, and it can be tried again', async () => {
     await ask({ cloud: true });
     mockEngine.syncNow.mockReturnValueOnce(new Promise(() => {}));
     await pressReplace();
     await screen.findByText('Syncing your budget first…');
-    await act(async () => void (await jest.advanceTimersByTimeAsync(31_000)));
+    await act(async () => void (await jest.advanceTimersByTimeAsync(101_000)));
     expect(await screen.findByText(/^Your budget couldn't be synced first/)).toBeTruthy();
     expect(screen.getByTestId('restore-compare')).toBeTruthy();
     expect(await payees()).toEqual(['Bakery', 'Kiosk']);

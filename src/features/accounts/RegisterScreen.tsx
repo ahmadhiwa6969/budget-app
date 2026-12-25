@@ -9,6 +9,7 @@ import { Button, Chip, KeyboardSpace, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useRateServices, useServices } from '../data';
 import { NameSheet } from '../categories/NameSheet';
+import { usePaymentsWithPhoto } from '../receipts/useReceipts';
 import { useRows } from '../shared/useRows';
 import { useAction } from '../shared/useAction';
 import { accountTotals, isLiability, matchesSearch, owedLabel, registerItems } from './balances';
@@ -27,6 +28,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
   const rateServices = useRateServices();
   const ledger = useLedger();
   const groups = useRows<CategoryGroup>('category_groups');
+  const withPhoto = usePaymentsWithPhoto();
   const toggle = useToggleCleared();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -117,6 +119,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
           <RegisterRow
             item={item}
             owed={owed}
+            hasPhoto={withPhoto.has(item.tx.id) && item.tx.kind !== 'transfer'} // a transfer's form shows none
             onToggleCleared={() => toggle(item.tx)}
             onPress={() => router.push(editHref(item.tx.id))}
           />
