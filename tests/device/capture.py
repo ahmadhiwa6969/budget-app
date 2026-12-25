@@ -52,6 +52,7 @@ def capture(p: Phone) -> None:
     p.sh("cmd notification post -t Bank other " + shlex.quote("You paid IQD 77,000 at Elsewhere"))
     post(p, f"Your login code is {CODE}. Don't share it.")
     post(p, f"You paid IQD 12,500 at {SHOP}")
+    heard(p, "12,500")
     p.open()
     p.see(re.compile("not kept: looked like a code"))
     p.see(re.compile("^1 not kept"))
@@ -78,6 +79,7 @@ def capture(p: Phone) -> None:
     is_live = lambda: "CaptureListenerService" in p.sh("dumpsys notification | grep -A 6 'Live notification listeners'")
     p.until(is_live, "The listener isn't connected again", seconds=90)
     post(p, f"You paid IQD 8,250 at {SHOP}")
+    heard(p, "8,250")
     p.open()
     p.tap("From your payment apps, 1 to approve", seconds=60)
     p.see("READY TO APPROVE")
@@ -109,6 +111,11 @@ def capture(p: Phone) -> None:
     leave_settings(p)
     p.never(re.compile("^From your payment apps"))
     equal("Payments at the end", len(payments(p, START - 20_750)), 2)
+
+
+def heard(p: Phone, text: str) -> None:
+    """Android passes messages on after a moment, and the app looks for them when it comes to the front."""
+    p.until(lambda: "notification_capture.xml" in kept(p, text), f"The message with {text} isn't captured")
 
 
 def open_settings(p: Phone) -> None:
