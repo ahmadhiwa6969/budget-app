@@ -223,7 +223,7 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
      * (the user just confirmed them). With `firstTransactionId`, that row is occurrence 0, and
      * repeating the call updates the same schedule (see saveFromFirst).
      */
-    async createSchedule(input: ScheduleInput, today: string = localToday()): Promise<ScheduledTransaction> {
+    async createSchedule(input: ScheduleInput, today: string = localToday(), also?: () => Promise<void>): Promise<ScheduledTransaction> {
       return repo.transaction(async (tx) => {
         const fields: ScheduleFields = {
           accountId: input.accountId,
@@ -248,7 +248,9 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
               enteredCount: 0,
               nextDate: fields.startDate,
             });
-        return (await catchUp(tx, s, today, true)).schedule;
+        const { schedule } = await catchUp(tx, s, today, true);
+        await also?.();
+        return schedule;
       });
     },
 
