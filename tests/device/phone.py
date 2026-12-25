@@ -174,9 +174,11 @@ class Phone:
 
     def keys(self, digits: str, pad: str = "keypad") -> None:
         """On one of the app's own number keypads."""
-        where = {d: self.see(d, within=pad) for d in dict.fromkeys(digits)}
+        self.see("Delete digit", within=pad)
+        screen = _node(ET.fromstring(self.xml))
         for d in digits:
-            self.tap(where[d])
+            # The lowest one: the amount above the keys can be a single digit too.
+            self.tap(max(self.find(d, within=pad, on=screen), key=lambda n: n.box[1]))
 
     def write(self, text: str) -> None:
         """Into the field that has the focus."""
