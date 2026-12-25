@@ -119,7 +119,7 @@ one or losing the present one by accident.
    Inside the transaction every live row is compared with what was copied, its time too, so a write by anyone is noticed. The app syncs once more
    just before the transaction. Messages: `Connect to the internet to restore, so this phone has your latest data first.` · `Your budget couldn't be synced
    first, so nothing was changed. Try again in a moment.` · `Your budget couldn't be replaced, so nothing was changed.`
-   The phone sets no time limit when a server stops answering, so the app does: a minute for the first sync, half a minute for each of the two just before
+   The phone sets no time limit when a server stops answering, so the app does: a minute for the first sync, 45 seconds (half a minute until Stage 4f) for each of the two just before
    the transaction. Then the message about the sync comes and nothing was changed. The run itself isn't stopped; when it ends late nothing follows from it.
    A second row in `budgets` (Ruling 5) was refused by the server at every sync, so none ended cleanly: the sync engine no longer sends it.
    The outbox carries the result; if the app closes after the commit, the next sync sends the rest.

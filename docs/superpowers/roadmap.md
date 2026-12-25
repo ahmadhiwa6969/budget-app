@@ -39,6 +39,8 @@ reviews → APK → merge to main after tests pass.
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
+- 4e restore: a budget whose backup is over 50 MB (about 80,000 transactions) can't be restored, nor replaced, since the copy made first has the
+  same limit. The export says so.
 - 4f: the request for the live rates (`fx.ts`) has no time limit; one that hangs stops their refresh until the app is started again.
 - 4f, web only: a new transfer or loan whose answer was lost is written a second time when it is saved again. An expense or income isn't.
 - 4f: on a dead line a large upload ends after up to about two minutes, not 30 seconds: how much of it was sent can't be seen.
