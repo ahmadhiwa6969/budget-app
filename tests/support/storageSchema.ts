@@ -1,6 +1,6 @@
 /**
  * A stand-in for the `storage` schema that a Supabase project has before our migrations run. Condensed from the tenant
- * migrations of github.com/supabase/storage (0002, 0007, 0008, 0013, 0014, 0016 to 0019, 0037, 0046, 0055, 0062, 0074, 0082),
+ * migrations of github.com/supabase/storage (0002, 0007, 0008, 0013, 0014, 0016 to 0019, 0046, 0055, 0062, 0074, 0082),
  * to what they leave behind for buckets and objects: columns, indexes, row security that is on without a policy, all rights
  * for `anon` and `authenticated`, and the trigger that refuses a delete made without the Storage API.
  *
