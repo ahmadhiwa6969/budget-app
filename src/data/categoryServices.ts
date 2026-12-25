@@ -15,6 +15,7 @@ import type {
   Subtransaction,
   Transaction,
 } from '../domain/types';
+import { removeReceiptsOf } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
 import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable, isInflowCategory, must, systemCategory, today } from './serviceUtils';
 
@@ -294,6 +295,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
         if (!canDeleteAccount(txs)) throw new Error(ACCOUNT_HAS_TRANSACTIONS);
         for (const t of txs) await tx.softDelete('transactions', t.id);
         await tx.softDelete('accounts', id);
+        await removeReceiptsOf(tx, txs.map((t) => t.id));
       });
     },
 

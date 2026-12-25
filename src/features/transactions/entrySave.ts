@@ -1,8 +1,14 @@
 import { useRef, useState } from 'react';
 import type { Transaction } from '../../domain/types';
 
-/** A payment that is saved although something after it failed: its schedule, or its favourite. The next save goes on from there. */
-export type Written = { row: Transaction; left: 'schedule' | 'favourite' };
+/** What of a payment is shown and used once it is saved. */
+export type SavedRow = Pick<Transaction, 'id' | 'accountId' | 'categoryId' | 'payeeId' | 'name' | 'amount' | 'date' | 'time' | 'rateMilli'>;
+
+/**
+ * A payment that is saved although something after it failed: its schedule, or an extra, which is its photos or its favourite. The
+ * next save goes on from there. The photos that are left are in usePhotos.
+ */
+export type Written = { row: SavedRow } & ({ left: 'schedule' } | { left: 'extras'; isFavouriteLeft: boolean });
 
 /**
  * The save of the Expense and Income form. It lives in the screen around the form, so a form that goes away can't take

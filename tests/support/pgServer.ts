@@ -11,6 +11,8 @@ import { createSyncEngine, supabaseRemote } from '../../src/data/sync/syncEngine
 import { rateGetter } from '../../src/domain/rates';
 import type { RateEntry } from '../../src/domain/types';
 import { startPglite } from './pglite';
+import { STORAGE_SCHEMA } from './storageSchema';
+import { storageServer } from './storageServer';
 
 export const USER = '01900000-0000-7000-8000-00000000000a';
 type Row = Record<string, any>;
@@ -24,6 +26,7 @@ export async function pgServer() {
   await pg.exec(`create schema auth; create table auth.users (id uuid primary key);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     create role authenticated; create role anon; grant usage on schema auth, public to authenticated, anon;`);
+  await pg.exec(STORAGE_SCHEMA);
   for (const f of readdirSync('supabase/migrations').sort()) await pg.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
   await pg.query('insert into auth.users (id) values ($1)', [USER]);
   await pg.save();
@@ -61,7 +64,10 @@ export async function pgServer() {
     }
   };
 
+  const storage = storageServer(pg);
   const client = {
+    storage: storage.client,
+    auth: { getSession: async () => ({ data: { session: { user: { id: USER } } }, error: null }) },
     rpc: (name: string, args: Row) => run(`select ${name}($1, $2) as j`, [args.p_id, args.p_name]),
     from: (table: string) => ({
       upsert: (rows: Row[]) => ({
@@ -117,6 +123,8 @@ export async function pgServer() {
     pg,
     client,
     net,
+    /** The files, and what happens to requests about them. */
+    storage,
     /** An empty server, with nothing but the user. */
     async restart() {
       await pg.restore();
@@ -124,6 +132,7 @@ export async function pgServer() {
       await pg.query(`select set_config('request.jwt.claim.sub', $1, false)`, [USER]);
       await pg.exec('set role authenticated');
       net.reset();
+      storage.reset();
     },
     /** The rows as the server has them, deleted ones too. */
     async rows(table: TableName): Promise<Row[]> {

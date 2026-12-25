@@ -109,6 +109,7 @@ export function FormRow({
   warning,
   onPress,
   active,
+  isAlone,
 }: {
   label: string;
   value: string;
@@ -120,6 +121,8 @@ export function FormRow({
   onPress?: () => void;
   /** The keypad writes to this row. */
   active?: boolean;
+  /** Nothing below it in its card: no line. */
+  isAlone?: boolean;
 }) {
   const target = useKeypadTarget(!!active);
   return (
@@ -129,7 +132,7 @@ export function FormRow({
       accessibilityLabel={`${label}, ${value}${warning ? `, ${warning}` : ''}`}
       disabled={!onPress}
       onPress={onPress}
-      style={[styles.row, warning ? styles.warned : undefined, active && styles.activeField]}
+      style={[styles.row, warning ? styles.warned : undefined, active && styles.activeField, isAlone && styles.alone]}
     >
       <View>
         <Text style={styles.rowLabel}>{label}</Text>
@@ -201,6 +204,7 @@ export function SaveBar({
   disabled,
   onSave,
   error,
+  note,
   digits,
   currency,
   onDigits,
@@ -209,6 +213,8 @@ export function SaveBar({
   disabled: boolean;
   onSave: () => void;
   error: string | null;
+  /** What it is waiting for. */
+  note?: string | null;
   digits: string;
   currency: CurrencyCode;
   /** Left out: no number to type, so no keypad. */
@@ -218,6 +224,11 @@ export function SaveBar({
   return (
     <View style={styles.bar}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      {note ? (
+        <Text accessibilityLiveRegion="polite" style={formStyles.caption}>
+          {note}
+        </Text>
+      ) : null}
       <Button label={label} disabled={disabled} onPress={onSave} />
       {lift > 0 || !onDigits ? null : (
         <View testID="keypad">
@@ -274,6 +285,7 @@ const styles = StyleSheet.create({
     color: theme.color.ink,
   },
   card: { borderWidth: 1, borderColor: theme.color.line, borderRadius: theme.radius.md, backgroundColor: theme.color.surface },
+  alone: { borderBottomWidth: 0 },
   row: {
     minHeight: 44,
     flexDirection: 'row',

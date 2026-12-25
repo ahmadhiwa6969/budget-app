@@ -25,11 +25,13 @@ reviews → APK → merge to main after tests pass.
   budget in the app, confirm. A copy of the present budget is kept on the phone first. Android only.
 - 4e (part): splits that are quick to enter (**not yet checked on a phone**). The app's own keypad, Rest, Split evenly and a note per part; the
   sheet and the form say what is missing. An edit keeps the notes and writes only the parts that changed.
+- 4e (part): photos of receipts (**not yet checked on a phone**). Up to 3 on an expense or income: take or choose one, open it, remove it with
+  Undo. The payment is always saved first. Made small and without place or camera details; private, synced, and kept on the phone offline.
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
 ## Next, in order
-1. **4e Quality** — attachments (receipt photo), Google sign-in.
+1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
 - 4e restore: a backup over 50 MB is refused, so a budget of about 80,000 transactions or more can export a file that it can't restore. Say so at export time.
@@ -72,6 +74,27 @@ reviews → APK → merge to main after tests pass.
 - 4c: moving the date back or choosing a shorter rhythm before saving a suggested bill enters the occurrences already due; Assign it is not checked on a phone.
 - 4c: scheduling one of a payee's bills hides suggestions for its others (Ruling 3; could block by payee plus similar amount).
 - 4c: a `budget_settings` pull failure marks the whole sync as failed, as for every synced table: apply 0003 before the app update.
+- 4e receipts: apply 0004 (the private bucket) before the app update. Without it photos wait on the phone and nothing else is affected.
+- 4e receipts: if Android closes the app while the camera is open, the typed form is lost (the photo goes with no payment). Keeping a draft of the
+  form would be the remedy. With the developer option "Don't keep activities" the camera's answer never comes until the app is restarted.
+- 4e receipts: no zoom in the viewer; the see-through part of a PNG turns black; what the camera needs keeps the old permission to write files
+  on Android 9 and older only.
+- 4e receipts: with text at twice the size on a 360x640 screen, the Edit form has no room left between Flag and Save, so its fields and photos can't
+  be reached. The same without photos; seen only in a browser.
+- 4e receipts: a register row doesn't show that it has a photo.
+- 4e receipts need a device check:
+  1. Take a photo on a new payment: Android asks for the camera only then. Save: the photo shows on the phone and on the web, the right way up.
+  2. A photo taken at 200 megapixels, one in HEIF format, and one held sideways. Each appears within a few seconds, and the app doesn't close.
+  3. Refuse the camera once, then for good: the words fit, and Open settings leads to the app's page. Choose a photo asks for nothing.
+  4. In flight mode: add a payment with a photo; it says Not uploaded yet. Online again it goes up by itself.
+  5. Leave the camera open for more than a minute, with the app lock on: the form and the photo are still there after unlocking.
+  6. Remove a photo and undo it. The phone's Back closes the viewer first, then the form.
+  7. In Android's page of the app, Permissions lists the camera and notifications, but no microphone, photos or files.
+- 4e receipts, from the final review: a picker that never answers when Android destroys only the activity (a restart cures it); Undo while another photo
+  is prepared can give a fourth, which is refused; closing the form during a save can lose a failing photo without a word; `Try again` when only Done
+  is left; WRITE_EXTERNAL_STORAGE stays up to Android 12.
+- 4e receipts, a limit: the app can't force a photo's bytes onto the disk before the file gets its name (`expo-file-system` has no flush). If the power
+  fails, not just the app, within seconds of adding a photo, an empty file can be left. It is then shown as not uploaded, and has to be removed.
 - 4c: unpaired Money Lover transfers and repeated lending can be suggested as bills; Not a bill clears them.
 - 4c: the month review leaves out uncategorised rows without saying so, while its Ready to Assign includes them (add a "Needs a category" line).
 - 4c: on the web, a handled review card stays handled for the next account in the same browser (`review.card` survives sign-out).

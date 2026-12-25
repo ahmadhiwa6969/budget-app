@@ -7,22 +7,31 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { Platform } from 'react-native';
 import { uuidv7 } from 'uuidv7';
 import { type DeviceDbDriver, deviceDbDriver } from '../data/deviceDb';
+import { countUnsentPhotos } from '../data/receiptQueue';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
 import { cancelAllReminders } from '../platform/notifications';
 import { clearCapture, stopCapture } from './capture/clear';
-import { DATA_LEFT, dropCopies, saveUnsentBudget } from './restore/sessionCopies';
+import { DATA_LEFT, dropCopies, PHOTOS_LEFT, saveUnsentBudget } from './restore/sessionCopies';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
 export type SessionUser = { id: string; email: string | null };
 
-/** Thrown by signOut when local changes could not be pushed; retry with { force: true } to discard them. */
+/** What is only on this phone. `photos` is null when they couldn't be counted, which is never the same as none. */
+export type Unsent = { hasChanges: boolean; photos: number | null };
+export type AccountConflict = Unsent & { oldAccount: string };
+
+/** Thrown by signOut when local changes or photos could not be sent; retry with { force: true } to discard them. */
 export class UnsyncedChangesError extends Error {
-  constructor() {
+  readonly hasChanges: boolean;
+  readonly photos: number | null;
+  constructor({ hasChanges, photos }: Unsent) {
     super("You have changes that haven't synced.");
     this.name = 'UnsyncedChangesError';
+    this.hasChanges = hasChanges;
+    this.photos = photos;
   }
 }
 
@@ -34,6 +43,8 @@ const KEY_BUDGET = 'budget.id';
 export const KEY_DISCOVERED = 'budget.discovered';
 const KEY_USER = 'auth.userId';
 const KEY_EMAIL = 'auth.email';
+/** So often the pictures of receipts can't be deleted before the owner may go on without that. */
+const PHOTO_TRIES = 3;
 
 /**
  * Every transition to "no signed-in user": payment capture is turned off and erased, widgets are emptied and the
@@ -46,7 +57,15 @@ async function clearSignedOut(db: Db | null, { keepCapture = false } = {}): Prom
   await cancelAllReminders();
 }
 
-type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error'>;
+/** Null when nothing would be lost. */
+async function findUnsent(db: Db): Promise<Unsent | null> {
+  const hasChanges = (await readOutbox(db, 1)).length > 0;
+  const budgetId = await getSetting(db, KEY_BUDGET);
+  const photos = budgetId ? await countUnsentPhotos(db, budgetId).catch(() => null) : 0;
+  return hasChanges || photos !== 0 ? { hasChanges, photos } : null;
+}
+
+type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error' | 'canLeavePhotos'>;
 const INITIAL: State = {
   ready: false,
   user: null,
@@ -54,6 +73,7 @@ const INITIAL: State = {
   budgetUnknown: false,
   accountConflict: null,
   error: null,
+  canLeavePhotos: false,
 };
 
 export type Session = {
@@ -72,9 +92,9 @@ export type Session = {
   retryBudget(): Promise<void>;
   /**
    * Set when a different account signs in while this device holds the previous account's
-   * unsynced changes. Resolve with eraseAndContinue() or cancelAccountSwitch().
+   * unsynced changes or photos. Resolve with eraseAndContinue() or cancelAccountSwitch().
    */
-  accountConflict: { oldAccount: string } | null;
+  accountConflict: AccountConflict | null;
   /** Wipe the previous account's data (and its unsynced changes), then continue as the new user. */
   eraseAndContinue(): Promise<void>;
   /** Sign the new user out and keep the previous account's data. */
@@ -82,6 +102,9 @@ export type Session = {
   /** A session step failed (opening the DB, adopting a user, wiping); retrySession() re-runs it. */
   error: string | null;
   retrySession(): Promise<void>;
+  /** The error is only that pictures of receipts can't be deleted, again and again: leavePhotos() goes on without that. */
+  canLeavePhotos: boolean;
+  leavePhotos(): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
   /** confirmEmail: the account was created but needs email confirmation before signing in. */
   signUp(email: string, password: string): Promise<{ confirmEmail: boolean }>;
@@ -91,7 +114,13 @@ export type Session = {
 };
 
 /** stop() stops the engine and resolves once any in-flight sync run has finished; start() resumes it. */
-type SyncBinding = { syncNow(): Promise<unknown>; stop(): Promise<void>; start(): void };
+type SyncBinding = {
+  syncNow(): Promise<unknown>;
+  /** Tries to upload the photos that wait, for a limited time. */
+  sendPhotos(): Promise<void>;
+  stop(): Promise<void>;
+  start(): void;
+};
 
 /** Infrastructure for the data layer (src/features/data.tsx); screens use useSession(). */
 export type SessionInternals = {
@@ -156,6 +185,8 @@ export function SessionProvider({
   const isSigningOut = useRef(false);
   /** A sign-out could not delete everything: its error and Retry stay until it could. */
   const hasLeftovers = useRef(false);
+  /** Pictures of receipts that couldn't be deleted: how often, and whether the owner has gone on without that. */
+  const photosLeft = useRef({ tries: 0, isAccepted: false });
   const unsubAuth = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const alive = useRef(true);
@@ -164,7 +195,7 @@ export function SessionProvider({
     const patch = (p: Partial<State>) => alive.current && setState((s) => ({ ...s, ...p }));
     /** Settle the session: clears the unknown-budget, conflict and error states. */
     const update = (s: Pick<State, 'user' | 'budgetId'> & { budgetUnknown?: boolean }) =>
-      patch({ ready: true, budgetUnknown: false, accountConflict: null, error: null, ...s });
+      patch({ ready: true, budgetUnknown: false, accountConflict: null, error: null, canLeavePhotos: false, ...s });
 
     /** Session changes run one at a time (auth events, sign-in, sign-out). */
     function serial<R>(fn: () => Promise<R>): Promise<R> {
@@ -179,7 +210,8 @@ export function SessionProvider({
         await serial(op);
       } catch (e) {
         retryOp.current = op;
-        patch({ error: e instanceof Error ? e.message : String(e) });
+        const error = e instanceof Error ? e.message : String(e);
+        patch({ error, canLeavePhotos: error === PHOTOS_LEFT });
       }
     }
 
@@ -194,7 +226,12 @@ export function SessionProvider({
 
     /** The copies of the budget and the files that were shared, which belong to the data that goes. */
     async function deleteCopies(): Promise<void> {
-      if (native && !(await dropCopies())) throw new Error(DATA_LEFT);
+      const left = native ? await dropCopies() : null;
+      const photos = photosLeft.current;
+      if (left === null) photos.tries = 0;
+      if (left === null || (left === 'photos' && photos.isAccepted)) return;
+      if (left === 'photos') photos.tries++;
+      throw new Error(left === 'photos' && photos.tries >= PHOTO_TRIES ? PHOTOS_LEFT : DATA_LEFT);
     }
 
     /**
@@ -263,13 +300,14 @@ export function SessionProvider({
       if (d) {
         const prev = await getSetting(d, KEY_USER);
         if (prev && prev !== user.id) {
-          if ((await readOutbox(d, 1)).length > 0) {
-            // Never erase another account's unsynced changes without asking.
+          const unsent = await findUnsent(d);
+          if (unsent) {
+            // Never erase another account's unsynced changes or photos without asking.
             adopted.current = null;
             pending.current = user;
             const oldAccount = (await getSetting(d, KEY_EMAIL)) ?? 'another account';
             update({ user: null, budgetId: null });
-            patch({ accountConflict: { oldAccount } });
+            patch({ accountConflict: { oldAccount, ...unsent } });
             await clearSignedOut(d);
             return;
           }
@@ -281,6 +319,7 @@ export function SessionProvider({
       }
       pending.current = null;
       hasLeftovers.current = false;
+      photosLeft.current = { tries: 0, isAccepted: false }; // this account's own sign-out asks again
       adopted.current = user.id;
       await lookUpBudget(toUser(user));
     }
@@ -331,8 +370,14 @@ export function SessionProvider({
       async retrySession() {
         const op = retryOp.current;
         retryOp.current = null;
-        patch({ error: null });
+        patch({ error: null, canLeavePhotos: false });
         if (op) await guarded(op);
+      },
+
+      async leavePhotos() {
+        if (!stateRef.current.canLeavePhotos) return;
+        photosLeft.current.isAccepted = true;
+        await session.retrySession();
       },
 
       eraseAndContinue: () =>
@@ -403,15 +448,17 @@ export function SessionProvider({
         if (!client) return; // local-only: nothing to sign out of
         const d = dbRef.current;
         if (d) await syncRef.current?.syncNow().catch(() => undefined);
+        if (d && !opts?.force) await syncRef.current?.sendPhotos();
         try {
           await serial(async () => {
             if (d) {
               // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
               await syncRef.current?.stop();
               stopCapture();
-              if (!opts?.force && (await readOutbox(d, 1)).length > 0) {
+              const unsent = opts?.force ? null : await findUnsent(d);
+              if (unsent) {
                 syncRef.current?.start(); // still signed in: keep syncing
-                throw new UnsyncedChangesError();
+                throw new UnsyncedChangesError(unsent);
               }
             }
             isSigningOut.current = true;

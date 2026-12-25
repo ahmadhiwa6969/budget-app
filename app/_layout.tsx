@@ -23,6 +23,8 @@ import {
   useSessionInternals,
   useSessionRedirect,
 } from '../src/features/session';
+import { conflictWords } from '../src/features/receipts/words';
+import { SessionError } from '../src/features/SessionError';
 import { StatusScreen } from '../src/features/StatusScreen';
 import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useWideLayout } from '../src/features/shell/useWideLayout';
@@ -73,17 +75,6 @@ function AppShell() {
   return <ReadyShell />;
 }
 
-function SessionError() {
-  const { error, retrySession } = useSession();
-  return (
-    <StatusScreen
-      title="Something went wrong"
-      body={error ?? undefined}
-      actions={[{ label: 'Retry', onPress: () => void retrySession() }]}
-    />
-  );
-}
-
 /** The routed app plus whichever full-screen cover applies; covered content is hidden from a11y. */
 function ReadyShell() {
   const insets = useSafeAreaInsets();
@@ -110,8 +101,7 @@ function ReadyShell() {
   else if (session.accountConflict)
     cover = (
       <StatusScreen
-        title={`This phone has changes from ${session.accountConflict.oldAccount} that haven't synced.`}
-        body="Sign in as that account to sync them, or erase them."
+        {...conflictWords(session.accountConflict)}
         actions={[
           { label: 'Erase', variant: 'dark', onPress: () => void session.eraseAndContinue() },
           { label: 'Cancel', variant: 'ghost', onPress: () => void session.cancelAccountSwitch() },

@@ -1,7 +1,7 @@
 import { and, type Column, eq, getTableColumns, getTableName, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
-import type { Outbox } from '../domain/types';
+import type { BudgetSetting, Outbox } from '../domain/types';
 import { ALL_TABLES, type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
 import { outbox, settings, tables } from './schema';
 
@@ -399,6 +399,14 @@ export function setSetting(db: Db, key: string, value: string): Promise<void> {
   });
 }
 
+/** Every setting whose key starts with `prefix`, by the rest of its key. */
+export function readSettings(db: Db, prefix: string): Promise<Map<string, string>> {
+  return exclusive(db, async () => {
+    const rows: { key: string; value: string }[] = await (db as any).select().from(settings).where(sql`substr(${settings.key}, 1, ${prefix.length}) = ${prefix}`);
+    return new Map(rows.map((r) => [r.key.slice(prefix.length), r.value]));
+  });
+}
+
 /** Deletes every setting whose key starts with `prefix`. */
 export function clearSettings(db: Db, prefix: string): Promise<void> {
   return exclusive(db, async () => {
@@ -415,6 +423,15 @@ export function readRows(
   if (!ids.length) return Promise.resolve([]);
   const t: any = tables[table];
   return exclusive(db, async () => await (db as any).select().from(t).where(inArray(t.id, ids)));
+}
+
+/** The synced settings of the budget whose key starts with `prefix`, including soft-deleted ones. */
+export function readBudgetSettings(db: Db, budgetId: string, prefix: string): Promise<BudgetSetting[]> {
+  const t = tables.budget_settings;
+  return exclusive(
+    db,
+    async () => await (db as any).select().from(t).where(and(eq(t.budgetId, budgetId), sql`substr(${t.key}, 1, ${prefix.length}) = ${prefix}`)),
+  );
 }
 
 const firstOfOutbox = async (db: Db, limit: number): Promise<Outbox[]> =>

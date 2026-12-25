@@ -2,11 +2,14 @@ import React from 'react';
 import { Text } from 'react-native';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { render } from '@testing-library/react-native';
+import { phoneFiles } from '../support/phoneFiles';
 import { fakeSupabase, fakeSyncEngine, testDeviceDb } from '../support/sessionFakes';
 
 let mockClient: any = null;
 let mockDriver: any = null;
 let mockEngine: any = null;
+const mockPhone = phoneFiles();
+jest.mock('../../src/platform/nativeFiles', () => ({ loadFileSystem: async () => mockPhone.fs, loadSharing: async () => ({}) }));
 
 jest.mock('../../src/platform/supabase', () => ({
   get supabase() {
@@ -244,7 +247,7 @@ describe('session', () => {
     (clearAll as jest.Mock).mockClear();
     const client = fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } });
     const out = await mount(client, testDeviceDb(OLD_ACCOUNT, unsyncedRow));
-    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'old@example.com' }));
+    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'old@example.com', hasChanges: true, photos: 0 }));
     expect(clearAll).toHaveBeenCalled(); // the conflict itself
     (clearAll as jest.Mock).mockClear();
     await act(() => out.session.cancelAccountSwitch());
@@ -449,7 +452,7 @@ describe('session', () => {
     const client = fakeSupabase({ user: { id: 'u2', email: 'new@example.com' } });
     const driver = testDeviceDb(OLD_ACCOUNT, unsyncedRow);
     const out = await mount(client, driver);
-    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'old@example.com' }));
+    await waitFor(() => expect(out.session.accountConflict).toEqual({ oldAccount: 'old@example.com', hasChanges: true, photos: 0 }));
     expect(out.session.user).toBeNull();
 
     await act(() => out.session.cancelAccountSwitch());

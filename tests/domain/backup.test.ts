@@ -16,6 +16,7 @@ import { checksumOf } from '../../src/domain/checksum';
 import { suggestMapping } from '../../src/domain/importPlan';
 import { parseMoneyLover } from '../../src/domain/moneyLover';
 import { FAVOURITE_PREFIX, parseFavourites } from '../../src/domain/favourites';
+import { parseReceipts, RECEIPT_PREFIX } from '../../src/domain/receipts';
 import { pacer } from '../../src/domain/pacer';
 import type { Account, Budget, Category, Transaction } from '../../src/domain/types';
 import { EXPORT_TABLES, exportJson } from '../../src/platform/export';
@@ -719,6 +720,50 @@ describe('a file of another budget', () => {
     const bills = moved.rows.budget_settings.map((s) => s.key).filter((k) => k.startsWith(BILL_DISMISSED_PREFIX)).sort();
     const id = (t: 'payees' | 'categories', name: string) => moved.rows[t].find((r) => r.name === name)!.id;
     expect(bills).toEqual([`month|IQD|p:${id('payees', 'Hiwa Market')}`, 'week|USD|n:غداء | مع علي', `year|IQD|c:${id('categories', 'Fuel')}`].map((k) => BILL_DISMISSED_PREFIX + k));
+  });
+
+  test('a photo stays on its payment, under a new id: its picture is in the old budget, which the new one can not read', async () => {
+    const backup = await readBackup(text);
+    const { backup: moved } = await remapBackup(backup, OTHER_BUDGET);
+    const [[old], [photo]] = [parseReceipts(backup.rows.budget_settings), parseReceipts(moved.rows.budget_settings)];
+    expect(photo).toEqual({ ...old, id: photo.id, transactionId: moved.rows.transactions[backup.rows.transactions.findIndex((t) => t.id === old.transactionId)].id });
+    expect(photo.id).not.toBe(old.id);
+    expect(photo.transactionId).not.toBe(old.transactionId);
+  });
+
+  test.each<[string, object | string]>([
+    ['a size in words', { size: 'big' }],
+    ['a width with a fraction', { width: 1066.67 }],
+    ['a payment that is no id', { transactionId: 'x' }],
+    ['no time', { addedAt: '2026' }],
+    ['a removal at no time', { removedAt: '2026' }],
+    ['no JSON', '{"v":1'],
+    ['a value of nothing', 'null'],
+  ])('a photo with %s does not spoil the backup: it is left out and counted', async (_, change) => {
+    const good = await readBackup(text);
+    const file = changed((f) => {
+      const s = f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!;
+      s.value = typeof change === 'string' ? change : JSON.stringify({ ...JSON.parse(s.value), ...change });
+    });
+    for (const to of [BUDGET, OTHER_BUDGET]) {
+      const { backup, leftOut } = await remapBackup(await readBackup(file), to);
+      expect(leftOut).toBe(1);
+      expect(backup.rows.budget_settings).toHaveLength(good.rows.budget_settings.length - 1);
+      expect(backup.rows.transactions).toHaveLength(good.rows.transactions.length);
+    }
+  });
+
+  test.each<[string, (s: Json[string]) => void]>([
+    ['key is no id', (s) => Object.assign(s, { key: `${RECEIPT_PREFIX}x`, id: budgetSettingId(BUDGET, `${RECEIPT_PREFIX}x`) })],
+    ['row has the id of another key', (s) => void (s.key = `${s.key.slice(0, -1)}9`)],
+  ])('so is a photo whose %s', async (_, change) => {
+    const file = changed((f) => change(f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!));
+    expect((await readBackup(file)).leftOut).toBe(1);
+  });
+
+  test('a photo of a newer version is no damage, but is left out of another budget', async () => {
+    const file = changed((f) => { f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!.value = '{"v":2}'; });
+    expect((await remapBackup(await readBackup(file), OTHER_BUDGET)).leftOut).toBe(1);
   });
 
   test('settings that may hold ids of an unknown kind are left out', async () => {

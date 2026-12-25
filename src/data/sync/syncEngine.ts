@@ -165,6 +165,8 @@ const PUSH_BATCH = 200;
 const DEBOUNCE_MS = 2000;
 const INTERVAL_MS = 60_000;
 const DEFAULT_BUDGET_NAME = 'My Budget';
+/** '1' once the budget exists on the server, with this user as its member. */
+export const KEY_BUDGET_CREATED = 'sync.budgetCreated';
 
 export function isNetworkError(e: unknown): boolean {
   return e instanceof TypeError && /network|fetch|timed? ?out|abort/i.test(e.message);
@@ -242,10 +244,10 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   async function ensureBudget(): Promise<void> {
     if (!remote.ensureBudget) return;
-    if ((await getSetting(db, 'sync.budgetCreated')) === '1') return;
+    if ((await getSetting(db, KEY_BUDGET_CREATED)) === '1') return;
     const [budget] = await readRows(db, 'budgets', [deps.budgetId]);
     await remote.ensureBudget(budget?.name ?? DEFAULT_BUDGET_NAME);
-    await setSetting(db, 'sync.budgetCreated', '1');
+    await setSetting(db, KEY_BUDGET_CREATED, '1');
   }
 
   type Entry = { table: string; rowId: string; updatedAt: string };

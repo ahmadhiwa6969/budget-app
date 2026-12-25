@@ -30,6 +30,9 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: false,
     // Android 13+: bill reminders (expo-notifications) need the runtime notification permission.
     permissions: ['android.permission.POST_NOTIFICATIONS'],
+    // Up to Android 12 this is access to all photos. Packages declare it; the photo and file pickers do without. (WRITE_EXTERNAL_STORAGE
+    // stays: the camera asks for it up to Android 9.)
+    blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE'],
   },
   web: { output: 'single', favicon: './assets/images/favicon.png' },
   plugins: [
@@ -46,6 +49,8 @@ const config: ExpoConfig = {
     ],
     './modules/budget-widgets/plugin/withBudgetWidgets',
     ...(withCapture ? ['./modules/notification-capture/plugin/withNotificationCapture'] : []),
+    // Listed for this alone: a package that is installed adds the microphone by itself. The camera is in its own manifest.
+    ['expo-image-picker', { microphonePermission: false, photosPermission: false }],
     ['expo-notifications', { icon: './assets/images/android-icon-monochrome.png', defaultChannel: 'bills' }],
   ],
   experiments: { typedRoutes: true, ...(baseUrl ? { baseUrl } : {}) },

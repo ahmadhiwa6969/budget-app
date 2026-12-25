@@ -2,6 +2,7 @@ import {
   REPEAT_PRESETS,
   ScheduleShape,
   assertRule,
+  entersFirst,
   monthlyEquivalent,
   occurrenceAt,
   occurrenceId,
@@ -104,6 +105,20 @@ test('planCatchUp keeps the last 60 days', () => {
   const r = planCatchUp({ ...s({ freq: 'week', every: 1 }, '2026-09-01'), enteredCount: 0 }, '2026-12-14');
   expect(r.enter.map((o) => o.date)).toEqual(['2026-10-20', '2026-10-27', '2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24', '2026-12-01', '2026-12-08']);
   expect(r.nextIndex).toBe(15);
+});
+
+test.each([
+  ['2026-12-14', true],
+  ['2026-12-15', false], // still to come
+  ['2026-10-15', true], // 60 days ago
+  ['2026-10-14', false], // left out: later ones are entered
+])('entersFirst: a new schedule from %s: %p', (start, expected) => {
+  const { rule, startDate, endDate, maxCount } = s({ freq: 'week', every: 1 }, start);
+  expect(entersFirst({ rule, startDate, endDate, maxCount }, '2026-12-14')).toBe(expected);
+});
+
+test('entersFirst: the only one is entered however old it is', () => {
+  expect(entersFirst({ rule: { freq: 'week', every: 1 }, startDate: '2026-01-01', endDate: null, maxCount: 1 }, '2026-12-14')).toBe(true);
 });
 
 test('planCatchUp with nothing in the window enters only the latest', () => {

@@ -14,6 +14,7 @@ import { BILL_DISMISSED_PREFIX, budgetSettingId } from './budgetSettings';
 import { checksumOf } from './checksum';
 import { CURRENCIES, type CurrencyCode } from './currency';
 import { FAVOURITE_PREFIX, favouriteValue, parseFavourites } from './favourites';
+import { readReceipt, RECEIPT_PREFIX, receiptValue } from './receipts';
 import { toIqd } from './money';
 import { pacer, type Pause } from './pacer';
 import { occurrenceAt } from './schedule';
@@ -424,6 +425,7 @@ function parseJson(text: string): unknown {
 }
 
 function isSetting(s: BudgetSetting): boolean {
+  if (s.key.startsWith(RECEIPT_PREFIX)) return true; // see isBadReceipt
   if (s.id !== budgetSettingId(s.budgetId, s.key)) return false;
   if (s.key.startsWith(BILL_DISMISSED_PREFIX)) return s.value === '1';
   if (!s.key.startsWith(FAVOURITE_PREFIX)) return true; // of a newer app, which this one leaves alone as well
@@ -432,6 +434,16 @@ function isSetting(s: BudgetSetting): boolean {
   if (value.v !== 1) return isPositive(value.v);
   const [f] = parseFavourites([s]);
   return f !== undefined && isUuid(f.accountId) && orNull(isUuid)(f.payeeId) && orNull(isUuid)(f.categoryId);
+}
+
+/** The row of a photo that can't be used. It is no reason to refuse a budget, so such a row is left out. */
+function isBadReceipt(s: BudgetSetting): boolean {
+  if (!s.key.startsWith(RECEIPT_PREFIX)) return false;
+  if (s.id !== budgetSettingId(s.budgetId, s.key)) return true;
+  const value = parseJson(s.value);
+  if (isObject(value) && value.v !== 1) return !isPositive(value.v); // of a newer app
+  const found = readReceipt(s);
+  return !found || !isUuid(found.receipt.transactionId) || !isInstant(found.receipt.addedAt) || !orNull(isInstant)(found.removedAt);
 }
 
 // ---------- The rows together ----------
@@ -513,10 +525,11 @@ async function checkTogether(rows: BackupRows, pause: Pause): Promise<Loose> {
 
 /**
  * The settings as the server takes them. Half an emoji can be replaced: that breaks no JSON, and the id of a setting is made
- * from its key as if it had been. Without a character 0 the id would belong to another key, so such a setting is left out.
+ * from its key as if it had been. Without a character 0 the id would belong to another key, so such a setting is left out, as is a
+ * photo that can't be used.
  */
 const cleanSettings = (settings: BudgetSetting[]): BudgetSetting[] =>
-  settings.filter((s) => !`${s.key}${s.value}`.includes('\0')).map((s) => ({ ...s, key: cleanText(s.key), value: cleanText(s.value) }));
+  settings.filter((s) => !isBadReceipt(s) && !`${s.key}${s.value}`.includes('\0')).map((s) => ({ ...s, key: cleanText(s.key), value: cleanText(s.value) }));
 
 /**
  * The budget that the app uses, of the rows in `budgets`. There are more when the app was set up, failed to remember the new
@@ -633,6 +646,12 @@ export async function remapBackup(backup: Backup, budgetId: string, pause: Pause
       const m = BILL_KEY_RE.exec(key.slice(BILL_DISMISSED_PREFIX.length));
       if (!m || (m[2] !== 'n' && !isUuid(m[3]))) return null;
       if (m[2] !== 'n') key = `${BILL_DISMISSED_PREFIX}${m[1]}${m[2]}:${newId(m[3])}`;
+    } else if (key.startsWith(RECEIPT_PREFIX)) {
+      const found = readReceipt(s);
+      if (!found) return null;
+      const { receipt, removedAt } = found;
+      key = RECEIPT_PREFIX + newId(receipt.id);
+      value = receiptValue({ ...receipt, transactionId: newId(receipt.transactionId) }, removedAt ?? undefined);
     } else {
       const [f] = parseFavourites([s]);
       if (!f) return null;

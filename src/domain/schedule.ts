@@ -124,6 +124,12 @@ export function planCatchUp(
   return { enter, nextIndex: dueEnd };
 }
 
+/** Whether a new schedule enters its first payment as soon as it is saved: not when that is still to come, or long ago. */
+export function entersFirst(s: Omit<ScheduleShape, 'anchorDay'>, today: string): boolean {
+  const { enter } = planCatchUp({ ...s, anchorDay: Number(s.startDate.slice(8, 10)), enteredCount: 0 }, today);
+  return enter[0]?.index === 0;
+}
+
 /** Deterministic transaction id for a schedule's occurrence; the transfer to-leg uses side 'to'. */
 export function occurrenceId(scheduleId: string, date: string, side: 'from' | 'to' = 'from'): string {
   return uuidv5(side === 'to' ? `${scheduleId}|${date}|to` : `${scheduleId}|${date}`, SCHEDULE_NAMESPACE);

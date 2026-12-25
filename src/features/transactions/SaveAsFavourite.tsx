@@ -1,60 +1,83 @@
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { FAVOURITE_LIMIT, FAVOURITE_LIMIT_REACHED } from '../../domain/favourites';
-import type { Transaction } from '../../domain/types';
 import { useReveal } from '../../ui/components';
 import { useServices } from '../data';
 import type { useAction } from '../shared/useAction';
 import type { FormCommon } from './EntryForm';
+import type { SavedRow } from './entrySave';
 import { formStyles, NameRow, SwitchRow } from './parts';
+
+const FAILED = {
+  favourite: "Saved, but the favourite couldn't be saved. Try again.",
+  photos: "Saved, but the photo couldn't be added. Try again.",
+  both: "Saved, but the photo and the favourite couldn't be. Try again.",
+};
 
 /**
  * `Save as favourite` of the Expense and Income form, and the saving itself: first the payment, once, then the
- * favourite. `startName` is the name until the owner types one.
+ * favourite and the photos, each whatever becomes of the other. `startName` is the name until the owner types one.
  */
 export function useSaveAsFavourite(common: FormCommon, { canOffer, startName }: { canOffer: boolean; startName: string }) {
   const services = useServices();
   const entry = common.save;
+  const { photos } = common;
   const { written } = entry;
+  const isLeft = entry.unfinished?.left === 'extras' && entry.unfinished.isFavouriteLeft;
   const [wanted, setWanted] = useState(false);
   const [typedName, setName] = useState<string | null>(null);
   const [remember, setRemember] = useState(true);
 
-  const isOffered = canOffer || entry.unfinished?.left === 'favourite';
+  const isOffered = canOffer || isLeft;
   const isFull = common.favourites.length >= FAVOURITE_LIMIT;
   const isOn = isOffered && !isFull && wanted;
   const name = typedName ?? startName;
 
-  /** `pay` writes the payment and returns its row (null: a schedule, which can't be a favourite). A retry doesn't call it again. */
-  const save = (run: ReturnType<typeof useAction>['run'], pay: () => Promise<Transaction | null>) =>
+  /** `pay` writes the payment and returns its row (null: a schedule that has entered nothing yet). A retry doesn't call it again. */
+  const save = (run: ReturnType<typeof useAction>['run'], pay: () => Promise<SavedRow | null>) =>
     run(() =>
       entry.run(async () => {
-        if (written.current?.left !== 'favourite') {
-          const row = await pay();
-          written.current = row && { row, left: 'favourite' };
+        if (written.current?.left !== 'extras') {
+          let row;
+          try {
+            row = await pay();
+          } catch (e) {
+            // Its schedule failed, but the payment is there, and the owner may leave it at that.
+            if (written.current) await photos.send(written.current.row.id);
+            throw e;
+          }
+          written.current = row && { row, left: 'extras', isFavouriteLeft: isOn };
         }
-        const saved = written.current?.row;
-        if (!isOn || !saved) return;
-        try {
-          // All from the payment as it was saved.
-          await services.saveFavourite({
-            name,
-            mode: saved.amount < 0 ? 'expense' : 'income',
-            amount: remember ? Math.abs(saved.amount) : null,
-            accountId: saved.accountId,
-            payeeId: saved.payeeId,
-            categoryId: saved.categoryId,
-            memo: saved.name,
-          });
-        } catch (e) {
-          console.warn('Could not save the favourite:', e);
-          throw new Error("Saved, but the favourite couldn't be saved. Try again.");
-        }
+        const now = written.current;
+        if (now?.left !== 'extras') return;
+        const saved = now.row;
+        let isFavouriteFailed = false;
+        if (now.isFavouriteLeft && isOn)
+          try {
+            // All from the payment as it was saved.
+            await services.saveFavourite({
+              name,
+              mode: saved.amount < 0 ? 'expense' : 'income',
+              amount: remember ? Math.abs(saved.amount) : null,
+              accountId: saved.accountId,
+              payeeId: saved.payeeId,
+              categoryId: saved.categoryId,
+              memo: saved.name,
+            });
+            written.current = { ...now, isFavouriteLeft: false };
+          } catch (e) {
+            console.warn('Could not save the favourite:', e);
+            isFavouriteFailed = true;
+          }
+        const arePhotosIn = await photos.send(saved.id);
+        if (isFavouriteFailed || !arePhotosIn) throw new Error(FAILED[arePhotosIn ? 'favourite' : isFavouriteFailed ? 'both' : 'photos']);
       }),
     );
 
   return {
     isOffered,
+    /** The payment is saved, and its favourite isn't. */
+    isLeft,
     isFull,
     isOn,
     setWanted,
@@ -65,7 +88,7 @@ export function useSaveAsFavourite(common: FormCommon, { canOffer, startName }: 
     save,
     isReady: !isOn || name.trim() !== '',
     /** The button once the payment is saved: it says what it still does. */
-    retryLabel: isOn ? 'Save favourite' : 'Done',
+    retryLabel: photos.drafts.length ? 'Try again' : isLeft && isOn ? 'Save favourite' : 'Done',
   };
 }
 
