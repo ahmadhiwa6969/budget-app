@@ -41,7 +41,7 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     p.see("Welcome", seconds=60)
     shot("welcome")
     p.tap("Continue")
-    p.tap("Budget name")
+    p.field("Budget name")
     p.write("Test home")
     p.see("Test home")
     shot("name")
@@ -60,7 +60,7 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     p.tap("Continue")
     p.see("Dollar rate")
     p.see(re.compile("Couldn't load the live rate"), seconds=60)
-    p.tap("USD rate")
+    p.field("USD rate")
     p.write("1310")
     shot("rate")
     p.tap("Finish")
@@ -131,7 +131,7 @@ def first_start(p: Phone) -> None:
     p.shot("saved")
 
     new_payment(p, "7000")
-    p.tap("Payee")
+    p.field("Payee")
     p.write("Corner shop")
     p.see("Corner shop")
     p.shot("keyboard")
@@ -176,7 +176,7 @@ def unfinished_payment(p: Phone) -> None:
     """c. Android closes the app during a payment: it is offered again, and saved once."""
     make_budget(p)
     new_payment(p, "47250")
-    p.tap("Payee")
+    p.field("Payee")
     p.write("Corner shop")
     p.see("Corner shop")
     p.back()  # closes the keyboard
@@ -322,12 +322,11 @@ def backup(p: Phone) -> None:
     replace(p)
     p.shot("replaced")
     p.tap("Done")
-    p.see(re.compile("^Copies on this phone|^Add transaction|^Whole budget"))
-    p.shot("after-done")
+    equal("Payments after the restore", len(payments(p, START - 10_000)), 1)
     p.kill()
     p.open()
     p.see("Add transaction", seconds=60)
-    equal("Payments after the restore", len(payments(p, START - 10_000)), 1)
+    equal("Payments after the restore and a restart", len(payments(p, START - 10_000)), 1)
     p.shot("register-restored")
     leave_register(p)
 
@@ -372,9 +371,8 @@ def app_lock(p: Phone) -> None:
     p.sh(f"locksettings set-pin {PIN}")
     try:
         tab(p, "More")
-        p.tap(p.scroll_to("Security"))
+        p.tap(p.scroll_to("App lock"))
         p.tap("Immediately")
-        p.see("App lock")
         p.shot("security")
         p.back()
         tab(p, "Plan")
@@ -437,7 +435,7 @@ def small_phone(p: Phone) -> None:
     make_budget(p, shots=True)
     new_payment(p, "47250")
     p.shot("keypad")
-    p.tap(p.scroll_to("Payee"))
+    p.field("Payee")
     p.write("Corner shop")
     p.see("Corner shop")
     p.shot("keyboard")
@@ -453,7 +451,31 @@ def small_phone(p: Phone) -> None:
     p.shot("form")
 
 
-JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, app_lock, widget, small_phone)}
+def first_tap(p: Phone) -> None:
+    """Temporary: how often is the first press lost?"""
+    for i in range(16):
+        p.wipe()
+        p.open()
+        p.see("Welcome", seconds=60)
+        if i % 2:
+            time.sleep(6)
+        p.tap("Continue")
+        began = time.monotonic()
+        a = p.adb("exec-out", "screencap", "-p")
+        ok = False
+        while time.monotonic() - began < 6 and not ok:
+            ok = bool(p.find("Budget name"))
+        if ok:
+            print("TAP", i, "ok", flush=True)
+            continue
+        (p.out / f"lost-{i:02d}.png").write_bytes(a)
+        p.shot(f"later-{i}")
+        p.tap("Continue")
+        time.sleep(2)
+        print("TAP", i, "LOST; second:", bool(p.find("Budget name")), flush=True)
+
+
+JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, app_lock, widget, small_phone, first_tap)}
 
 
 def run(name: str, out: Path) -> bool:

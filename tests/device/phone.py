@@ -24,6 +24,8 @@ class Node:
     desc: str
     id: str
     package: str
+    kind: str
+    scrolls: bool
     enabled: bool
     checked: bool
     selected: bool
@@ -56,6 +58,8 @@ def _node(e: ET.Element) -> Node:
         desc=get("content-desc"),
         id=get("resource-id").rsplit("/", 1)[-1],
         package=get("package"),
+        kind=get("class").rsplit(".", 1)[-1],
+        scrolls=get("scrollable") == "true",
         enabled=get("enabled") != "false",
         checked=get("checked") == "true",
         selected=get("selected") == "true",
@@ -156,21 +160,27 @@ class Phone:
         self.sh(f"input swipe {x} {y} {x} {y} 80")  # as long as a finger stays
         return node
 
-    def scroll_to(self, what: What, *, up: bool = False, **where) -> Node:
-        """Swipes until it is on the screen, whole and free."""
+    def scroll_to(self, what: What, **where) -> Node:
+        """Swipes up in the largest list, until it is on the screen, whole and free."""
         last = None
-        for _ in range(12):
-            found = self.find(what, **where)
-            if found and not self.is_free(found[0]):
+        while True:
+            root = self.screen()
+            is_end, last = self.xml == last, self.xml
+            lists = [n for n in root.all() if n.scrolls and n.box[3] - n.box[1] > n.box[2] / 4]
+            area = max(lists, key=lambda n: (n.box[2] - n.box[0]) * (n.box[3] - n.box[1])).box if lists else root.children[0].box
+            found = self.find(what, on=root, **where)
+            if found and (is_end or found[0].box[3] < area[3]) and not self.is_free(found[0]):
                 return found[0]
-            if self.xml == last:
-                break
-            last = self.xml
-            _, _, width, height = self.screen().children[0].box
-            low, high = int(height * 0.60), int(height * 0.35)
-            a, b = (high, low) if up else (low, high)
-            self.sh(f"input swipe {width // 2} {a} {width // 2} {b} 600")
-        raise Failed(f"Not found by scrolling: {what!r}")
+            if is_end:
+                raise Failed(f"Not found by scrolling: {what!r}")
+            x, height = area[2] // 2, area[3] - area[1]
+            self.sh(f"input swipe {x} {area[1] + height * 3 // 4} {x} {area[1] + height // 4} 600")
+
+    def field(self, name: str) -> None:
+        """Puts the finger into a text field, and waits for the keyboard."""
+        fields = lambda: [n for n in self.find(name) if n.kind == "EditText"]
+        self.tap(self.until(fields, f"No field {name!r}")[0])
+        self.keyboard()
 
     def keys(self, digits: str, pad: str = "keypad") -> None:
         """On one of the app's own number keypads."""
@@ -182,7 +192,6 @@ class Phone:
 
     def write(self, text: str) -> None:
         """Into the field that has the focus."""
-        self.keyboard()
         self.sh(f"input text {shlex.quote(text.replace(' ', '%s'))}")
 
     def back(self) -> None:
