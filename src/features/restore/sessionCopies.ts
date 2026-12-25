@@ -11,14 +11,22 @@ import { exportOf, holdsSame, neededCopies, openCopies, saveExport } from './cop
 /** Shown without a sign-in, so it doesn't say what the data is. */
 export const DATA_LEFT = "Some data couldn't be deleted from this phone. Try again.";
 
-/** Deletes all copies, for good, the files that were shared, and the pictures of receipts. False when one is left. Without the phone's module there are none. */
-export async function dropCopies(): Promise<boolean> {
+/** The same for pictures alone, after several tries. The name of each begins with its budget, so no other one takes it for its own (receiptFiles.ts). */
+export const PHOTOS_LEFT =
+  "Budget still couldn't delete some photos of receipts from this phone. You can go on without that. No other account sees or uploads them.";
+
+/**
+ * Deletes all copies, for good, the files that were shared, and the pictures of receipts, and says what is left: only `photos`, or
+ * other `data` too. Null when nothing is. Without the phone's module there are none.
+ */
+export async function dropCopies(): Promise<'photos' | 'data' | null> {
   const drop = async (work: () => Promise<boolean>) => work().catch(() => false);
   const folder = await documentsFolder().catch(() => null);
-  if (!folder) return true;
+  if (!folder) return null;
   const copies = await drop(async () => deleteAllCopies(folder));
   const photos = await drop(deleteReceiptFiles);
-  return (await drop(deleteSharedFiles)) && copies && photos;
+  if (!(await drop(deleteSharedFiles)) || !copies) return 'data';
+  return photos ? null : 'photos';
 }
 
 /**

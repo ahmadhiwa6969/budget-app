@@ -270,17 +270,18 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     await removeTransaction(tx, t.id, { keepsPhotos: true });
     // The memo goes on both legs, as for any transfer: editing one takes it from the leg the money left.
     const rows = await writeTransfer(tx, { ...input, name: input.name ?? t.name });
-    // Nothing shows photos on a transfer yet, but the owner didn't remove them.
-    const leg = rows.find((r) => r.kind === 'transfer' && r.accountId === t.accountId) ?? rows[0];
-    await moveReceipts(tx, t.id, leg.id);
     // For its account this leg is the same payment, so its cleared balance stays.
-    return Promise.all(
+    const saved = await Promise.all(
       rows.map((r) =>
         r.kind === 'transfer' && r.accountId === t.accountId
           ? tx.upsert<Transaction>('transactions', { ...editable(r), cleared: t.cleared, flag: t.flag })
           : r,
       ),
     );
+    // Nothing shows photos on a transfer yet, but the owner didn't remove them.
+    const leg = rows.find((r) => r.kind === 'transfer' && r.accountId === t.accountId) ?? rows[0];
+    await moveReceipts(tx, t.id, leg.id);
+    return saved;
   }
 
   const categoryServices = createCategoryServices(repo, rateFor);

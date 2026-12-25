@@ -1,6 +1,6 @@
 // The photos in the running app: when they are sent, what the hooks say, and what becomes of them when a session ends (Ruling 8).
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import { BUDGET } from '../../support/fullBudget';
 import { phoneFiles } from '../../support/phoneFiles';
@@ -30,6 +30,8 @@ import { createServices } from '../../../src/data/services';
 import { clearOutbox, createSqliteRepository, readOutbox, setSetting } from '../../../src/data/sqliteRepository';
 import { DataProvider, useDataReady } from '../../../src/features/data';
 import { type ReceiptPhoto, useReceiptActions, useReceiptPicture, useReceipts } from '../../../src/features/receipts/useReceipts';
+import { PHOTOS_LEFT } from '../../../src/features/restore/sessionCopies';
+import { SessionError } from '../../../src/features/SessionError';
 import { openReceiptFiles } from '../../../src/platform/receiptFiles';
 import { type Session, SessionProvider, UnsyncedChangesError, useSession } from '../../../src/features/session';
 
@@ -66,6 +68,7 @@ function Loaded({ out, showing }: { out: Partial<Out>; showing: string }) {
 }
 function Probe(p: { out: Partial<Out>; showing: string }) {
   p.out.session = useSession();
+  if (p.out.session.error) return <SessionError />;
   return useDataReady() ? <Loaded {...p} /> : <Text>not ready</Text>;
 }
 async function mount(client: any, driver: any, showing = ID) {
@@ -280,5 +283,70 @@ describe('the end of a session', () => {
     const { out } = await mount(fakeSupabase({ user: OTHER }), testDeviceDb());
     await waitFor(() => expect(out.session.user?.id).toBe('u2'));
     expect(files()).toEqual([]);
+  });
+
+  describe('a folder of pictures that can never be read or deleted', () => {
+    const breakPictures = () => {
+      const proto = (mockPhone.fs as any).Directory.prototype;
+      const { list } = proto;
+      return jest.spyOn(proto, 'list').mockImplementation(function (this: { path: string }) {
+        if (this.path.endsWith('/receipts')) throw new Error('EIO');
+        return list.call(this);
+      });
+    };
+    const LEFT = "Some data couldn't be deleted from this phone. Try again.";
+    const again = async (out: Out) => {
+      await act(() => out.session.retrySession());
+      await flush();
+    };
+
+    test('does not keep the owner out: after three tries they may go on, and sign in', async () => {
+      const client = fakeSupabase({ user: ME });
+      const { out } = await mount(client, testDeviceDb(mine, budget));
+      await screen.findByText('ready');
+      mockPhone.put(`/documents/receipts/${BUDGET}_${ID}.waiting.jpg`, 'x');
+      breakPictures();
+      await act(() => out.session.signOut({ force: true }));
+      await flush();
+      expect(out.session).toMatchObject({ error: LEFT, canLeavePhotos: false });
+      await again(out);
+      expect(out.session).toMatchObject({ error: LEFT, canLeavePhotos: false });
+      await again(out);
+      expect(out.session).toMatchObject({ error: PHOTOS_LEFT, canLeavePhotos: true });
+      await again(out); // trying once more is still possible
+      expect(out.session).toMatchObject({ error: PHOTOS_LEFT, canLeavePhotos: true });
+      expect(screen.getByText(PHOTOS_LEFT)).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Go on' }));
+      await flush();
+      expect(out.session).toMatchObject({ user: null, error: null, canLeavePhotos: false });
+      // Another account: the pictures are neither shown nor sent.
+      client.auth.signInWithPassword.mockResolvedValue({ data: { user: OTHER, session: { user: OTHER } }, error: null } as never);
+      await act(() => out.session.signIn(OTHER.email, 'x'));
+      await flush();
+      expect(out.session).toMatchObject({ user: { id: 'u2' }, error: null });
+      jest.restoreAllMocks();
+      expect(files()).toHaveLength(1);
+      await act(() => out.session.createBudget('Other'));
+      await screen.findByText('ready');
+      await syncEnds('idle');
+      expect(out.photos).toEqual([]);
+      expect(out.picture.picture).toEqual({ state: 'missing' });
+      expect(mockServer.upload).not.toHaveBeenCalled();
+      expect(files()).toHaveLength(1);
+    });
+
+    test('other data that stays is never waved through', async () => {
+      const { out } = await mount(fakeSupabase({ user: ME }), testDeviceDb(mine, budget));
+      await screen.findByText('ready');
+      breakPictures();
+      mockPhone.put('/cache/budget-2026-12-19.json', 'x');
+      mockPhone.state.isDeleteBroken = true;
+      await act(() => out.session.signOut({ force: true }));
+      for (let i = 0; i < 5; i++) await again(out);
+      expect(out.session).toMatchObject({ error: LEFT, canLeavePhotos: false });
+      await act(() => out.session.leavePhotos());
+      expect(out.session.error).toBe(LEFT);
+      jest.restoreAllMocks();
+    });
   });
 });

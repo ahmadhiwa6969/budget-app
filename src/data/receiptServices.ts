@@ -26,14 +26,15 @@ async function removeRow(tx: Repository, { row, receipt }: Row): Promise<void> {
 }
 
 /**
- * The photos of payments that are deleted or replaced. Call these after that: they never throw, for on the web it can't be taken back,
- * and a photo never stands in the way of the money. What fails leaves a photo without its payment, which nobody sees and nothing deletes.
+ * The photos of payments that are deleted or replaced. Call these last. On the web they never throw, for the rest can't be taken back,
+ * and a photo never stands in the way of the money: what fails leaves a photo without its payment, which nobody sees and nothing deletes.
+ * In a real transaction an error undoes all of it. SQLite may have ended the transaction itself, and nothing may be written after that.
  */
 async function eachOf(tx: Repository, transactionIds: string[], change: (r: Row) => Promise<unknown>): Promise<void> {
   try {
     for (const r of await liveRows(tx)) if (transactionIds.includes(r.receipt.transactionId)) await change(r);
-  } catch {
-    // See above. The cause can hold rows.
+  } catch (e) {
+    if (!tx.isPiecemeal) throw e;
   }
 }
 export const removeReceiptsOf = (tx: Repository, transactionIds: string[]) => eachOf(tx, transactionIds, (r) => removeRow(tx, r));

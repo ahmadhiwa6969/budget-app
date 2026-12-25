@@ -24,6 +24,7 @@ import {
   useSessionRedirect,
 } from '../src/features/session';
 import { conflictWords } from '../src/features/receipts/words';
+import { SessionError } from '../src/features/SessionError';
 import { StatusScreen } from '../src/features/StatusScreen';
 import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useWideLayout } from '../src/features/shell/useWideLayout';
@@ -72,17 +73,6 @@ function AppShell() {
 
   if (!session.ready) return session.error ? <SessionError /> : null; // start-up failed
   return <ReadyShell />;
-}
-
-function SessionError() {
-  const { error, retrySession } = useSession();
-  return (
-    <StatusScreen
-      title="Something went wrong"
-      body={error ?? undefined}
-      actions={[{ label: 'Retry', onPress: () => void retrySession() }]}
-    />
-  );
 }
 
 /** The routed app plus whichever full-screen cover applies; covered content is hidden from a11y. */

@@ -13,7 +13,7 @@ import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
 import { cancelAllReminders } from '../platform/notifications';
 import { clearCapture, stopCapture } from './capture/clear';
-import { DATA_LEFT, dropCopies, saveUnsentBudget } from './restore/sessionCopies';
+import { DATA_LEFT, dropCopies, PHOTOS_LEFT, saveUnsentBudget } from './restore/sessionCopies';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
@@ -43,6 +43,8 @@ const KEY_BUDGET = 'budget.id';
 export const KEY_DISCOVERED = 'budget.discovered';
 const KEY_USER = 'auth.userId';
 const KEY_EMAIL = 'auth.email';
+/** So often the pictures of receipts can't be deleted before the owner may go on without that. */
+const PHOTO_TRIES = 3;
 
 /**
  * Every transition to "no signed-in user": payment capture is turned off and erased, widgets are emptied and the
@@ -63,7 +65,7 @@ async function findUnsent(db: Db): Promise<Unsent | null> {
   return hasChanges || photos !== 0 ? { hasChanges, photos } : null;
 }
 
-type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error'>;
+type State = Pick<Session, 'ready' | 'user' | 'budgetId' | 'budgetUnknown' | 'accountConflict' | 'error' | 'canLeavePhotos'>;
 const INITIAL: State = {
   ready: false,
   user: null,
@@ -71,6 +73,7 @@ const INITIAL: State = {
   budgetUnknown: false,
   accountConflict: null,
   error: null,
+  canLeavePhotos: false,
 };
 
 export type Session = {
@@ -99,6 +102,9 @@ export type Session = {
   /** A session step failed (opening the DB, adopting a user, wiping); retrySession() re-runs it. */
   error: string | null;
   retrySession(): Promise<void>;
+  /** The error is only that pictures of receipts can't be deleted, again and again: leavePhotos() goes on without that. */
+  canLeavePhotos: boolean;
+  leavePhotos(): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
   /** confirmEmail: the account was created but needs email confirmation before signing in. */
   signUp(email: string, password: string): Promise<{ confirmEmail: boolean }>;
@@ -179,6 +185,8 @@ export function SessionProvider({
   const isSigningOut = useRef(false);
   /** A sign-out could not delete everything: its error and Retry stay until it could. */
   const hasLeftovers = useRef(false);
+  /** Pictures of receipts that couldn't be deleted: how often, and whether the owner has gone on without that. */
+  const photosLeft = useRef({ tries: 0, isAccepted: false });
   const unsubAuth = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const alive = useRef(true);
@@ -187,7 +195,7 @@ export function SessionProvider({
     const patch = (p: Partial<State>) => alive.current && setState((s) => ({ ...s, ...p }));
     /** Settle the session: clears the unknown-budget, conflict and error states. */
     const update = (s: Pick<State, 'user' | 'budgetId'> & { budgetUnknown?: boolean }) =>
-      patch({ ready: true, budgetUnknown: false, accountConflict: null, error: null, ...s });
+      patch({ ready: true, budgetUnknown: false, accountConflict: null, error: null, canLeavePhotos: false, ...s });
 
     /** Session changes run one at a time (auth events, sign-in, sign-out). */
     function serial<R>(fn: () => Promise<R>): Promise<R> {
@@ -202,7 +210,8 @@ export function SessionProvider({
         await serial(op);
       } catch (e) {
         retryOp.current = op;
-        patch({ error: e instanceof Error ? e.message : String(e) });
+        const error = e instanceof Error ? e.message : String(e);
+        patch({ error, canLeavePhotos: error === PHOTOS_LEFT });
       }
     }
 
@@ -217,7 +226,12 @@ export function SessionProvider({
 
     /** The copies of the budget and the files that were shared, which belong to the data that goes. */
     async function deleteCopies(): Promise<void> {
-      if (native && !(await dropCopies())) throw new Error(DATA_LEFT);
+      const left = native ? await dropCopies() : null;
+      const photos = photosLeft.current;
+      if (left === null) photos.tries = 0;
+      if (left === null || (left === 'photos' && photos.isAccepted)) return;
+      if (left === 'photos') photos.tries++;
+      throw new Error(left === 'photos' && photos.tries >= PHOTO_TRIES ? PHOTOS_LEFT : DATA_LEFT);
     }
 
     /**
@@ -355,8 +369,14 @@ export function SessionProvider({
       async retrySession() {
         const op = retryOp.current;
         retryOp.current = null;
-        patch({ error: null });
+        patch({ error: null, canLeavePhotos: false });
         if (op) await guarded(op);
+      },
+
+      async leavePhotos() {
+        if (!stateRef.current.canLeavePhotos) return;
+        photosLeft.current.isAccepted = true;
+        await session.retrySession();
       },
 
       eraseAndContinue: () =>

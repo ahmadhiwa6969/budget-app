@@ -56,6 +56,8 @@ export interface Repository {
    * web has no sync engine to tell it). Absent where local writes are the only source of change.
    */
   refresh?(): void;
+  /** Web only: its transaction() is none, so what is written stays when a later write fails. */
+  isPiecemeal?: true;
 }
 
 export const ALL_TABLES: TableName[] = [

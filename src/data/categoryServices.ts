@@ -294,8 +294,8 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
         const txs = await tx.list<Transaction>('transactions', { accountId: id });
         if (!canDeleteAccount(txs)) throw new Error(ACCOUNT_HAS_TRANSACTIONS);
         for (const t of txs) await tx.softDelete('transactions', t.id);
-        await removeReceiptsOf(tx, txs.map((t) => t.id));
         await tx.softDelete('accounts', id);
+        await removeReceiptsOf(tx, txs.map((t) => t.id));
       });
     },
 

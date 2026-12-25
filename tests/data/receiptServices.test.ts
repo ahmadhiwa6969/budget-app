@@ -95,6 +95,7 @@ describe.each<[string, () => Repository]>([
     let isBroken = { list: true, upsert: false };
     const web = {
       ...repo,
+      isPiecemeal: true,
       transaction: (fn: (x: Repository) => unknown) => fn(web),
       list: async (t: never, w: never) => (t === 'budget_settings' && isBroken.list ? Promise.reject(new Error('net')) : repo.list(t, w)),
       upsert: async (t: never, row: never) => (t === 'budget_settings' && isBroken.upsert ? Promise.reject(new Error('net')) : repo.upsert(t, row)),
@@ -107,6 +108,43 @@ describe.each<[string, () => Repository]>([
     expect(await repo.get('transactions', other.id)).toBeNull();
     expect(await all()).toEqual([photo, second]);
     expect(await removed()).toEqual([]);
+  });
+
+  test('in a real transaction an error of the database is not swallowed: all of it is undone, and the photos move last', async () => {
+    const { repo, add, all, s, cash, card, pay } = await setup();
+    const photo = await add();
+    const written: string[] = [];
+    let isBroken = true;
+    const watched = {
+      ...repo,
+      transaction: (fn: (x: Repository) => unknown) =>
+        repo.transaction(async (tx) => {
+          const inside = {
+            ...tx,
+            transaction: (f: (x: Repository) => unknown) => f(inside),
+            upsert: async (t: never, row: never) => {
+              written.push(t);
+              if (t === 'budget_settings' && isBroken) throw new Error('disk I/O error');
+              return tx.upsert(t, row);
+            },
+            upsertMany: async (t: never, rows: never) => (written.push(t), tx.upsertMany(t, rows)),
+          } as unknown as Repository;
+          return fn(inside);
+        }),
+    } as unknown as Repository;
+    const onPhone = createServices(watched, () => 1);
+    const replace = () => onPhone.replaceWithTransfer(pay.id, { fromAccountId: cash.id, toAccountId: card.id, amount: 5, date: '2026-12-01' });
+    await expect(replace()).rejects.toThrow('disk I/O error');
+    await expect(onPhone.deleteTransaction(pay.id)).rejects.toThrow('disk I/O error');
+    expect(await repo.get('transactions', pay.id)).not.toBeNull();
+    expect((await repo.list<Transaction>('transactions')).filter((t) => t.kind === 'transfer')).toEqual([]);
+    expect(await all()).toEqual([photo]);
+    isBroken = false;
+    written.length = 0;
+    const [leg] = await replace();
+    expect(written.at(-1)).toBe('budget_settings');
+    expect(written.filter((t) => t === 'budget_settings')).toHaveLength(1);
+    expect(await all()).toEqual([{ ...photo, transactionId: leg.id }]);
   });
 
   test('removing deletes the row and says in it that the owner did; undoing gives the same photo back', async () => {

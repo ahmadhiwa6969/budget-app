@@ -223,6 +223,8 @@ function makeRepo(
     refresh() {
       for (const t of ALL_TABLES) for (const cb of [...s.listeners]) cb(t);
     },
+
+    isPiecemeal: true,
   };
   return repo;
 }
