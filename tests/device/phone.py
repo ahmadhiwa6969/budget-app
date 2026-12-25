@@ -6,6 +6,7 @@ import struct
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,6 +74,7 @@ class Phone:
         self.out, self.name = out, out.name
         self.shots = 0
         self.xml = ""
+        self.wrong: list[str] = []
         out.mkdir(parents=True, exist_ok=True)
 
     # ---------- adb ----------
@@ -128,6 +130,13 @@ class Phone:
         if self.find(what, **where):
             raise Failed(f"Should not be on the screen: {what!r}")
 
+    def expect(self, is_so: object, says: str) -> None:
+        """For how something looks: the journey goes on, and fails at its end."""
+        if not is_so:
+            print(f"WRONG  {self.name}: {says}", flush=True)
+            self.wrong.append(says)
+            self.shot("WRONG")
+
     def bars(self) -> dict[str, Box]:
         """What Android draws over the app: `navigationBars`, and `ime` while the keyboard is open."""
         found: dict[str, Box] = {}
@@ -176,6 +185,26 @@ class Phone:
             # At the edge: a swipe that begins in a text field may not move the list.
             x, height = area[0] + 20, area[3] - area[1]
             self.sh(f"input swipe {x} {area[1] + height * 3 // 4} {x} {area[1] + height // 4} 600")
+
+    def scroll_back(self) -> None:
+        """Back to the top of the largest list, at its edge."""
+        last = None
+        while True:
+            lists = [n for n in self.screen().all() if n.scrolls]
+            if self.xml == last or not lists:
+                return
+            last = self.xml
+            left, top, _, bottom = max(lists, key=lambda n: (n.box[2] - n.box[0]) * (n.box[3] - n.box[1])).box
+            self.sh(f"input swipe {left + 20} {top + (bottom - top) // 4} {left + 20} {bottom - (bottom - top) // 4} 600")
+
+    def drag(self, name: str, by: int) -> None:
+        """A finger that starts on a text field moves the form, `by` pixels down (negative: up)."""
+        before = next(n for n in self.find(name) if n.kind == "EditText")
+        x, y = before.center
+        self.sh(f"input swipe {x} {y} {x} {y + by} 600")
+        after = [n for n in self.find(name) if n.kind == "EditText"]
+        # Out of sight is moved as well. Android starts to scroll only after some way.
+        self.expect(not after or abs(after[0].box[1] - before.box[1]) > abs(by) / 3, f"A swipe that starts on {name!r} doesn't scroll")
 
     def field(self, name: str) -> None:
         """Puts the finger into a text field, and waits for the keyboard."""
@@ -249,8 +278,32 @@ class Phone:
         path.write_bytes(self.adb("exec-out", "screencap", "-p"))
         path.with_suffix(".xml").write_text(self.xml)
 
-    def colour(self, x: int, y: int) -> tuple[int, int, int]:
+    def pixels(self):
+        """The screen as a function that gives the colour of a place."""
         raw = self.adb("exec-out", "screencap")
         width, height, _, _ = struct.unpack("<4I", raw[:16])
-        at = len(raw) - 4 * width * height + 4 * (y * width + x)
-        return raw[at], raw[at + 1], raw[at + 2]
+        start = len(raw) - 4 * width * height
+        return lambda x, y: tuple(raw[start + 4 * (y * width + x) :][:3])
+
+    def colour(self, x: int, y: int) -> tuple[int, int, int]:
+        return self.pixels()(x, y)
+
+    def reads_whole(self, node: Node, box: Box | None = None) -> None:
+        """Its text has no line break within a word, and doesn't end in dots. uiautomator gives the text as the app set it, so the picture decides."""
+        left, top, right, bottom = box or node.box
+        at = self.pixels()
+        colours = {(x, y): at(x, y) for x in range(left, right) for y in range(top, bottom)}
+        ground = Counter(colours.values()).most_common(1)[0][0]
+        ink = [place for place, c in colours.items() if sum(abs(a - b) for a, b in zip(c, ground)) > 200]
+        name = " ".join(node.text.split())
+        if not ink:
+            return self.expect(False, f"{name!r} can't be seen")
+        rows = sorted({y for _, y in ink})
+        # The dot of an i is nearer to its stem than one line is to the next.
+        lines = 1 + sum(b - a > 6 for a, b in zip(rows, rows[1:]))
+        self.expect(lines <= len(name.split()), f"{name!r} is broken into {lines} lines")
+        columns = sorted({x for x, _ in ink}, reverse=True)
+        last = next((a for a, b in zip(columns, columns[1:]) if a - b > 1), columns[-1])
+        end = [y for x, y in ink if x >= last]
+        is_dot = max(end) - min(end) < (rows[-1] - rows[0]) / lines / 4
+        self.expect("…" not in name and not is_dot, f"{name!r} ends in dots")

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """What an owner does, on a real Android system: journeys.py <apk> <folder for the results> [journey ...]
 
-Each journey starts with an app that was just installed, and ends at the first thing that isn't as expected. All data is invented:
+Each journey starts with an app that was just installed, and ends at the first thing that isn't as expected (after a fault in how
+something looks it goes on). All data is invented:
 the results are public."""
 
 import json
@@ -50,10 +51,13 @@ def make_budget(p: Phone, shots: bool = False) -> None:
             print(f"NOTE  {p.name}: the first press on Continue had no effect", flush=True)
             p.shot("FIRST-PRESS-LOST")
             p.tap("Continue")
+    step = p.see("Step 2 of 6").box
     p.field("Budget name")
     p.write("Test home")
     p.see("Test home")
     shot("name")
+    # Not cut off by the status bar. It may go altogether while typing.
+    p.expect(all(n.box[3] - n.box[1] >= step[3] - step[1] for n in p.find("Step 2 of 6")), "The keyboard cuts 'Step 2 of 6' in half")
     p.tap("Continue")  # above the keyboard
     p.tap(re.compile(f"^{ACCOUNT}$"))
     p.see("Balance today")
@@ -150,6 +154,9 @@ def first_start(p: Phone) -> None:
     rows = payments(p, START - 19_500)
     p.shot("register")
     equal("Payments", [r.split(", balance")[0] for r in rows], ["Corner shop, −7,000", "Groceries, −12,500"])
+    p.tap(re.compile("^Corner shop, −7,000"))
+    p.see("Save changes")
+    p.shot("edit")
 
 
 def split_with_rest(p: Phone) -> None:
@@ -269,16 +276,24 @@ def photos(p: Phone) -> None:
     p.see("Save changes")
 
 
+# What the finished app may ask for, all of it: a new name here should be a decision. No microphone, photos, files, place, or drawing over
+# other apps. (WRITE_EXTERNAL_STORAGE counts up to Android 12 only: roadmap.)
+PERMISSIONS = {
+    "android.permission." + name
+    for name in (
+        "ACCESS_NETWORK_STATE CAMERA FOREGROUND_SERVICE INTERNET POST_NOTIFICATIONS READ_APP_BADGE RECEIVE_BOOT_COMPLETED USE_BIOMETRIC"
+        " USE_FINGERPRINT VIBRATE WAKE_LOCK"
+    ).split()
+}
+
+
 def permissions(p: Phone) -> None:
-    """d. What the finished app may ask for: the camera, but not the microphone, all photos and files, or the place."""
+    """d. The finished app asks for what it needs, and for nothing else."""
     requested = p.sh(f"dumpsys package {APP}").split("requested permissions:")[1].split("install permissions:")[0]
-    asked = sorted(set(re.findall(r"android\.permission\.(\w+)", requested)))
-    (p.out / "permissions.txt").write_text("\n".join(asked))
-    if "CAMERA" not in asked:
-        raise Failed(f"No camera: {asked}")
-    # WRITE_EXTERNAL_STORAGE counts up to Android 12 only (roadmap).
-    unwanted = [a for a in asked if re.search("RECORD_AUDIO|READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL|LOCATION", a)]
-    equal("Unwanted permissions", unwanted, [])
+    asked = set(re.findall(r"^\s+([\w.]+)", requested, re.M))
+    (p.out / "permissions.txt").write_text("\n".join(sorted(asked)))
+    equal("Permissions that nobody expects", sorted(asked - PERMISSIONS), [])
+    equal("Permissions that are missing", sorted(PERMISSIONS - asked), [])
 
 
 def is_orange(rgb: tuple[int, int, int]) -> bool:
@@ -441,6 +456,7 @@ def widget(p: Phone) -> None:
     p.home()
     p.see(id="qa_amount")
     p.shot("placed")
+    chips(p)
     for d in "12500":
         p.tap(p.see(id=f"qa_key_{d}"))
     p.see("IQD 12,500", id="qa_amount")
@@ -454,16 +470,52 @@ def widget(p: Phone) -> None:
     p.shot("register")
 
 
+def chips(p: Phone) -> None:
+    """The names on the widget's chips can be read."""
+    screen = p.screen()
+    shown = {n.id[-1]: n for n in p.find(on=screen) if re.fullmatch(r"qa_chip_\d", n.id)}
+    dots = {n.id[-1]: n for n in p.find(on=screen) if re.fullmatch(r"qa_dot_\d", n.id)}
+    p.expect("Generator" in [n.text for n in shown.values()], f"No 'Generator' among {[n.text for n in shown.values()]}")
+    for i, chip in shown.items():
+        _, top, right, bottom = chip.box
+        p.reads_whole(chip, (dots[i].box[2], top, right, bottom))
+
+
+def labels(p: Phone, *names: str) -> None:
+    """The app's own tabs, by their texts."""
+    for name in names:
+        p.reads_whole(next(n for n in p.find(name) if n.kind == "TextView"))
+
+
 def small_phone(p: Phone) -> None:
     """The short run on a small screen with large text: what has to be reached can be."""
     make_budget(p, shots=True)
+    labels(p, "Plan", "Accounts", "Reports", "More")
     new_payment(p, "47250")
     p.shot("keypad")
+    labels(p, "Expense", "Income", "Transfer", "Loan")
+    # With the finger on a field, which is a large part of what shows of the form.
+    for name in ("Name / note", "Payee"):
+        p.scroll_to(name)
+        p.drag(name, -120)
+    p.shot("dragged")
+    p.scroll_back()
     p.scroll_to("Payee")
     p.field("Payee")
     p.write("Corner shop")
     p.see("Corner shop")
     p.shot("keyboard")
+    p.drag("Payee", 120)
+    p.scroll_to("Payee")
+    p.sh("input keyevent KEYCODE_ENTER")  # of a keyboard with a cable: closes the phone's, and adds no line
+    p.keyboard(False)
+    p.see("Corner shop")
+    p.scroll_back()
+    p.scroll_to("Name / note")
+    p.field("Name / note")
+    p.write("Bread, eggs and a very long list")
+    p.see("Bread, eggs and a very long list")
+    p.shot("long-note")
     equal("Over Save", p.is_free(p.see("Save expense")), None)
     p.back()
     p.keyboard(False)
@@ -474,6 +526,20 @@ def small_phone(p: Phone) -> None:
     p.see(re.compile(r"^Category, Split \(2\)"))
     p.see("35,000 left to split")
     p.shot("form")
+    p.tap(re.compile(r"^Category, Split"))
+    p.tap(re.compile("^Part 1 category"))
+    pick_category(p, "Everyday", "Groceries")
+    p.tap(re.compile("^Part 2 category"))
+    pick_category(p, "Everyday", "Household")
+    p.tap("Rest · 35,000")
+    p.tap("Done")
+    p.tap("Save expense")
+    tab(p, "Accounts")
+    p.tap(f"{ACCOUNT}, {money(START - 47_250)}")
+    p.tap(p.scroll_to(re.compile("−47,250, balance")))
+    p.see("Save changes")
+    p.shot("edit")
+    labels(p, "Expense", "Income")
 
 
 JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone)}
@@ -486,6 +552,8 @@ def run(name: str, out: Path) -> bool:
     error = None
     try:
         JOURNEYS[name](p)
+        if p.wrong:
+            raise Failed("; ".join(p.wrong))
     except Exception as e:  # noqa: BLE001: the next journey runs all the same
         error = f"{type(e).__name__}: {e}"
         traceback.print_exc()
