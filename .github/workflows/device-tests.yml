@@ -63,18 +63,64 @@ jobs:
           path: device-test.apk
           retention-days: 3
 
+  # The version of APK 17, built from its commit with the same key and application id, for the journey `update`.
+  build-old:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OLD: caf1e436f3109563caadb7ccc314018ab8e3c57b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: The APK of an earlier run
+        id: apk
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: device-test-old.apk
+          key: device-test-old-apk-${{ env.OLD }}-${{ hashFiles('tests/device/build.sh') }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.OLD }}
+          path: old
+          persist-credentials: false
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: old/package-lock.json
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          (cd old && npm ci)
+          mkdir -p old/tests/device
+          cp tests/device/build.sh old/tests/device/
+          old/tests/device/build.sh device-test-old.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apk-old
+          path: device-test-old.apk
+          retention-days: 3
+
   phone:
-    needs: build
+    needs: [build, build-old]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: money, screen: 1080 2340 480 1.0, journeys: first_start split_with_rest unfinished_payment }
-          - { name: files, screen: 1080 2340 480 1.0, journeys: permissions photos backup }
-          - { name: system, screen: 1080 2340 480 1.0, journeys: app_lock widget }
-          - { name: small, screen: 720 1280 320 1.5, journeys: small_phone }
+          - { name: update, screen: 1080 2340 480 1.0, journeys: update }
+          - { name: capture, screen: 1080 2340 480 1.0, journeys: capture }
+          - { name: chaos, screen: 1080 2340 480 1.0, journeys: chaos }
+          - { name: days, screen: 1080 2340 480 1.0, journeys: everyday bill }
+          - { name: looks, screen: 1080 2340 480 1.0, journeys: looks }
     name: phone (${{ matrix.name }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -82,11 +128,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: apk
+          pattern: apk*
+          merge-multiple: true
       - name: Let the emulator use the processor (KVM), and find adb
         run: |
           sudo chmod 666 /dev/kvm
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: The app that stands for a payment app
+        if: contains(matrix.journeys, 'capture')
+        run: tests/device/build-pay-app.sh pay.apk
       - name: Start the phone
         run: tests/device/start-emulator.sh ${{ matrix.screen }}
       - name: Journeys

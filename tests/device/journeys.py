@@ -13,103 +13,18 @@ import traceback
 from datetime import date
 from pathlib import Path
 
+from capture import capture
+from chaos import chaos
+from everyday import bill, everyday
+from looks import looks
 from phone import APP, Failed, Phone
+from steps import (
+    ACCOUNT, START, chips, enter_split, equal, is_orange, labels, leave_register, make_budget, money, names, new_payment, payments, pick_category, place_widget,
+    push_receipt, tab,
+)
+from update import update
 
-HERE = Path(__file__).parent
-ACCOUNT = "Qi Card"  # the first of the suggested ones, so a payment starts with it
-START = 500_000
 PIN = "1357"
-
-
-def money(amount: int) -> str:
-    """As the app writes it."""
-    return f"{'−' if amount < 0 else ''}{abs(amount):,}"
-
-
-def equal(what: str, got, wanted) -> None:
-    if got != wanted:
-        raise Failed(f"{what}: {got!r}, not {wanted!r}")
-
-
-# ---------- Steps that several journeys share ----------
-
-
-def make_budget(p: Phone, shots: bool = False) -> None:
-    """The first start: a budget with 500,000 dinars on one account. The phone is offline."""
-    shot = p.shot if shots else lambda name: None
-    p.wipe()
-    p.open(waits=not shots)
-    if shots:
-        p.until(lambda: p.front() in ("Splash", APP), "The app doesn't start")
-        p.shot("start-screen")
-    p.see("Welcome", seconds=60)
-    shot("welcome")
-    p.tap("Continue")
-    step = p.see("Step 2 of 6").box
-    p.field("Budget name")
-    p.write("Test home")
-    p.see("Test home")
-    shot("name")
-    # Not cut off by the status bar. It may go altogether while typing.
-    p.expect(all(n.box[3] - n.box[1] >= step[3] - step[1] for n in p.find("Step 2 of 6")), "The keyboard cuts 'Step 2 of 6' in half")
-    p.tap("Continue")  # above the keyboard
-    p.tap(re.compile(f"^{ACCOUNT}$"))
-    p.see("Balance today")
-    p.keys(str(START), pad="sheet")
-    p.see(money(START), within="sheet")
-    shot("account")
-    p.tap("Save account")
-    p.gone("Save account")
-    p.see(money(START))
-    p.tap("Continue")
-    p.see("Categories")
-    shot("categories")
-    p.tap("Continue")
-    p.see("Dollar rate")
-    p.see(re.compile("Couldn't load the live rate"), seconds=60)
-    p.field("USD rate")
-    p.write("1310")
-    shot("rate")
-    p.tap("Finish")
-    p.see("You're all set", seconds=60)
-    p.tap("Start budgeting")
-    p.see(f"IQD {money(START)}", id="rta-amount")
-    shot("plan")
-
-
-def tab(p: Phone, name: str) -> None:
-    p.see(name)
-    p.tap(max(p.find(name), key=lambda n: n.box[1]))
-
-
-def new_payment(p: Phone, digits: str) -> None:
-    p.tap("Add transaction")
-    p.see("Save expense")
-    p.keys(digits)
-    p.see(money(int(digits)), id="amount")
-
-
-def pick_category(p: Phone, group: str, name: str) -> None:
-    p.tap(group, within="category-list")
-    p.tap(name, within="category-list")
-
-
-def payments(p: Phone, balance: int) -> list[str]:
-    """What the account's register lists, once it shows this balance."""
-    tab(p, "Accounts")
-    p.tap(f"{ACCOUNT}, {money(balance)}")
-    p.see(re.compile(re.escape(money(balance))), id="register-balance")
-    p.see(re.compile(f"^Starting balance.*, {money(START)}, "))
-    return [n.desc for n in p.find(re.compile(r", −[\d,]+, balance"))]
-
-
-def leave_register(p: Phone) -> None:
-    p.back()
-    p.see("Total")
-    tab(p, "Plan")
-
-
-# ---------- The journeys ----------
 
 
 def first_start(p: Phone) -> None:
@@ -147,7 +62,7 @@ def first_start(p: Phone) -> None:
     p.keyboard(False)
     rows = payments(p, START - 19_500)
     p.shot("register")
-    equal("Payments", [r.split(", balance")[0] for r in rows], ["Corner shop, −7,000", "Groceries, −12,500"])
+    equal("Payments", names(rows), ["Corner shop, −7,000", "Groceries, −12,500"])
     p.tap(re.compile("^Corner shop, −7,000"))
     p.see("Save changes")
     p.shot("edit")
@@ -156,23 +71,7 @@ def first_start(p: Phone) -> None:
 def split_with_rest(p: Phone) -> None:
     """b. 47,250 over two categories, the second with Rest."""
     make_budget(p)
-    new_payment(p, "47250")
-    p.tap(p.scroll_to("Split"))
-    p.see("Total 47,250", within="split-editor")
-    p.keys("12250", pad="split-keypad")
-    p.tap(re.compile("^Part 1 category"))
-    pick_category(p, "Everyday", "Groceries")
-    p.see("Part 1, Groceries, 12,250")
-    p.shot("one-part")
-    p.tap(re.compile("^Part 2 category"))
-    pick_category(p, "Everyday", "Household")
-    p.tap("Rest · 35,000")
-    p.see("Part 2, Household, 35,000")
-    p.see("All split", id="split-state")
-    p.keyboard(False)
-    p.shot("split")
-    p.tap("Done")
-    p.see("Category, Split (2)")
+    enter_split(p)
     p.shot("form")
     p.tap("Save expense")
     p.scroll_to(f"Groceries, available {money(-12_250)}")
@@ -214,7 +113,7 @@ def unfinished_payment(p: Phone) -> None:
     p.shot("no-card")
     rows = payments(p, START - 47_250)
     p.shot("register")
-    equal("Payments", [r.split(", balance")[0] for r in rows], ["Corner shop, −47,250"])
+    equal("Payments", names(rows), ["Corner shop, −47,250"])
 
     # One that is closed with X is given up, also when the app is closed after that.
     leave_register(p)
@@ -229,9 +128,7 @@ def unfinished_payment(p: Phone) -> None:
 
 def photos(p: Phone) -> None:
     """d. A photo from the camera and one from Android's picker, on one payment."""
-    p.sh("mkdir -p /sdcard/Pictures")
-    p.adb("push", str(HERE / "receipt.jpg"), "/sdcard/Pictures/receipt.jpg")
-    p.sh("content call --method scan_volume --uri content://media --arg external_primary")
+    push_receipt(p)
     make_budget(p)
     new_payment(p, "18000")
     p.tap(p.scroll_to("Receipt, Add a photo"))
@@ -303,11 +200,6 @@ def permissions(p: Phone) -> None:
     (p.out / "permissions.txt").write_text("\n".join(sorted(asked)))
     equal("Permissions that nobody expects", sorted(asked - PERMISSIONS), [])
     equal("Permissions that are missing", sorted(PERMISSIONS - asked), [])
-
-
-def is_orange(rgb: tuple[int, int, int]) -> bool:
-    red, green, blue = rgb
-    return red > 220 and 110 < green < 170 and blue < 60
 
 
 def take_picture(p: Phone) -> None:
@@ -451,18 +343,7 @@ def widget(p: Phone) -> None:
     """g. The quick add widget saves a payment while the app is closed."""
     make_budget(p)
     p.kill()
-    _, _, width, height = p.screen().children[0].box
-    x, y = width // 2, int(height * 0.45)
-    p.sh(f"input swipe {x} {y} {x} {y} 1500")
-    p.shot("launcher")
-    p.tap("Widgets")
-    p.shot("widgets")
-    p.tap(p.scroll_to("Budget"))
-    p.shot("budget-widgets")
-    p.tap(p.scroll_to(re.compile("Quick add")))
-    p.shot("chosen")
-    p.tap(re.compile("^Add$|^Add to home screen$", re.I))
-    p.home()
+    place_widget(p, "Quick add", shots=True)
     p.see(id="qa_amount")
     p.shot("placed")
     chips(p)
@@ -484,23 +365,6 @@ def widget(p: Phone) -> None:
     p.see("Add transaction", seconds=60)
     equal("Payments", len(payments(p, START - 12_500)), 1)
     p.shot("register")
-
-
-def chips(p: Phone) -> None:
-    """The names on the widget's chips can be read."""
-    screen = p.screen()
-    shown = {n.id[-1]: n for n in p.find(on=screen) if re.fullmatch(r"qa_chip_\d", n.id)}
-    dots = {n.id[-1]: n for n in p.find(on=screen) if re.fullmatch(r"qa_dot_\d", n.id)}
-    p.expect("Generator" in [n.text for n in shown.values()], f"No 'Generator' among {[n.text for n in shown.values()]}")
-    for i, chip in shown.items():
-        _, top, right, bottom = chip.box
-        p.reads_whole(chip, (dots[i].box[2], top, right, bottom))
-
-
-def labels(p: Phone, *names: str) -> None:
-    """The app's own tabs, by their texts."""
-    for name in names:
-        p.reads_whole(next(n for n in p.find(name) if n.kind == "TextView"))
 
 
 def small_phone(p: Phone) -> None:
@@ -558,11 +422,16 @@ def small_phone(p: Phone) -> None:
     labels(p, "Expense", "Income")
 
 
-JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone)}
+JOURNEYS = {
+    f.__name__: f
+    for f in (
+        first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, update, capture, chaos, everyday, bill, looks,
+    )
+}
 
 
-def run(name: str, out: Path) -> bool:
-    p = Phone(out / name)
+def run(name: str, out: Path, apk: Path) -> bool:
+    p = Phone(out / name, apk)
     p.sh("logcat -c")
     began = time.monotonic()
     error = None
@@ -589,10 +458,10 @@ def run(name: str, out: Path) -> bool:
 
 def main() -> int:
     apk, out, *names = sys.argv[1:]
-    phone = Phone(Path(out))
+    phone = Phone(Path(out), Path(apk))
     phone.adb("install", "-r", apk, timeout=300)
     phone.settle()
-    return 0 if all([run(name, Path(out)) for name in names or JOURNEYS]) else 1
+    return 0 if all([run(name, Path(out), Path(apk)) for name in names or JOURNEYS]) else 1
 
 
 if __name__ == "__main__":

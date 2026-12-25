@@ -81,8 +81,8 @@ def _node(e: ET.Element) -> Node:
 
 
 class Phone:
-    def __init__(self, out: Path):
-        self.out, self.name = out, out.name
+    def __init__(self, out: Path, apk: Path):
+        self.out, self.name, self.apk = out, out.name, apk
         self.shots = 0
         self.xml = ""
         self.wrong: list[str] = []
@@ -249,8 +249,10 @@ class Phone:
             # The lowest one: the amount above the keys can be a single digit too.
             self.tap(max(self.find(d, within=pad, on=screen), key=lambda n: n.box[1]))
 
-    def write(self, text: str) -> None:
-        """Into the field that has the focus."""
+    def write(self, text: str, at_end: bool = False) -> None:
+        """Into the field that has the focus. `at_end`: behind what is there; the finger can have put the cursor anywhere."""
+        if at_end:
+            self.sh("input keyevent KEYCODE_MOVE_END")
         self.sh(f"input text {shlex.quote(text.replace(' ', '%s'))}")
 
     def back(self) -> None:
@@ -317,8 +319,9 @@ class Phone:
     def colour(self, x: int, y: int) -> tuple[int, int, int]:
         return self.pixels()(x, y)
 
-    def reads_whole(self, node: Node, box: Box | None = None) -> None:
-        """Its text has no line break within a word, and doesn't end in dots. uiautomator gives the text as the app set it, so the picture decides."""
+    def reads_whole(self, node: Node, box: Box | None = None, is_full: bool = False) -> None:
+        """Its text has no line break within a word, and doesn't end in dots. uiautomator gives the text as the app set it, so the picture decides.
+        `is_full`: the box is of a fixed height, which could cut a line."""
         left, top, right, bottom = box or node.box
         at = self.pixels()
         colours = {(x, y): at(x, y) for x in range(left, right) for y in range(top, bottom)}
@@ -328,6 +331,7 @@ class Phone:
         if not ink:
             return self.expect(False, f"{name!r} can't be seen")
         rows = sorted({y for _, y in ink})
+        self.expect(not is_full or (rows[0] > top + 1 and rows[-1] < bottom - 2), f"{name!r} is cut at its upper or lower edge")
         # The dot of an i is nearer to its stem than one line is to the next.
         lines = 1 + sum(b - a > 6 for a, b in zip(rows, rows[1:]))
         self.expect(lines <= len(name.split()), f"{name!r} is broken into {lines} lines")
