@@ -25,7 +25,7 @@ describe('app config', () => {
     expect(config.android?.permissions).toContain('android.permission.POST_NOTIFICATIONS');
   });
 
-  test('permissions of the built app: the camera, but no microphone and no access to all photos', () => {
+  test('permissions of the built app: the camera, but no microphone, no access to all photos and no drawing over other apps', () => {
     // The manifest as prebuild would write it, and what the native packages add to it when Gradle merges them.
     const root = join(__dirname, '..');
     const out = execFileSync(join(root, 'node_modules/.bin/expo'), ['config', '--type', 'introspect', '--json'], {
@@ -45,7 +45,7 @@ describe('app config', () => {
     const theirs = manifests.flatMap((m) => [...readFileSync(m, 'utf8').matchAll(/<uses-permission[^>]*android:name="([^"]+)"/g)].map((x) => x[1]));
     const merged = new Set([...ours.map((p) => p.$['android:name']), ...theirs].filter((n) => !removed.has(n)));
     expect(merged).toContain('android.permission.CAMERA');
-    expect([...merged].filter((n) => /RECORD_AUDIO|READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL|LOCATION/.test(n))).toEqual([]);
+    expect([...merged].filter((n) => /RECORD_AUDIO|READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL|LOCATION|SYSTEM_ALERT_WINDOW/.test(n))).toEqual([]);
   });
 
   describe('payment capture (C1: Play Protect may block an APK that has a notification listener)', () => {
