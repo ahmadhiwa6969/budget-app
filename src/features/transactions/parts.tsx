@@ -208,6 +208,7 @@ export function SaveBar({
   digits,
   currency,
   onDigits,
+  isShort,
 }: {
   label: string;
   disabled: boolean;
@@ -219,6 +220,8 @@ export function SaveBar({
   currency: CurrencyCode;
   /** Left out: no number to type, so no keypad. */
   onDigits?: (d: string) => void;
+  /** Lower keys, for a small screen. */
+  isShort?: boolean;
 }) {
   const { lift } = useScreenKeyboard();
   return (
@@ -232,7 +235,7 @@ export function SaveBar({
       <Button label={label} disabled={disabled} onPress={onSave} />
       {lift > 0 || !onDigits ? null : (
         <View testID="keypad">
-          <Keypad value={digits} currency={currency} onChange={onDigits} />
+          <Keypad value={digits} currency={currency} onChange={onDigits} compact={isShort} />
         </View>
       )}
     </View>

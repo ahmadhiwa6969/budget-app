@@ -65,6 +65,8 @@ export type FormCommon = {
   resumed: React.RefObject<DraftForm | null>;
   /** The currency while no account is chosen, when a draft has lost its own: the amount stays what it was. */
   emptyCurrency: CurrencyCode | null;
+  /** On a small screen: what else is above the fields, to scroll with them. The keypad is then lower too. */
+  above: React.ReactNode;
   onDone: () => void;
 };
 
@@ -308,6 +310,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   return (
     <>
       <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
+        {common.above}
         {!edit && !unfinished ? (
           <FavouriteChips favourites={common.favourites} mode={mode} accounts={data.accounts} onPick={fill} />
         ) : null}
@@ -362,6 +365,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         digits={digits}
         currency={currency}
         onDigits={common.setDigits}
+        isShort={!!common.above}
       />
       {sheet === 'category' ? (
         <CategoryPicker

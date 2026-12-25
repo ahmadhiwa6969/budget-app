@@ -169,6 +169,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
   return (
     <>
       <KeyboardScrollView style={styles.scroll} contentContainerStyle={formStyles.section}>
+        {common.above}
         {shortcuts.length > 0 ? (
           <ScrollView testID="shortcuts" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shortcuts} keyboardShouldPersistTaps="handled">
             {shortcuts.map((s) => (
@@ -228,6 +229,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
         digits={keypad.digits}
         currency={keypad.currency}
         onDigits={keypad.set}
+        isShort={!!common.above}
       />
       {picking ? (
         <CategoryPicker
