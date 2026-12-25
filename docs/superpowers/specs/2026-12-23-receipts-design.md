@@ -7,8 +7,14 @@
    shown as small pictures; a tap opens one full screen, with `Remove`. On the web only choosing a file.
 2. **A photo never stands in the way of the money.** The payment is saved first and always. A photo that can't be stored or uploaded is said so, and
    is tried again; it never undoes, blocks or repeats a payment.
+   *Corrected:* on the form of a payment that is saved already, a photo is added at once, without `Save changes`. With Repeat, a photo goes with the
+   first payment. When that one isn't entered now (a later day, or so long ago that the schedule leaves it out), the form says beforehand that the
+   photo isn't kept. If Android closes the app while the camera is open, what was typed on the form is lost, and the photo with it: it is deleted at
+   the next start and never offered to another payment.
 3. **Size:** the longest side at most 1600 px, JPEG about 0.7, normally under 400 KB. Making the smaller picture also takes off the place and camera
    details (EXIF); the original is never uploaded and never kept by the app.
+   *Corrected:* a picture that is still over 2 MB gets a lower quality, then a smaller size. Newer Androids write details of their own into the smaller
+   file, so everything in it that isn't needed to draw the picture is taken off as well.
 4. **Which photos exist** is a synced `budget_settings` row per photo, key `receipt:<uuid>`, value `{v: 1, transactionId, size, width, height,
    addedAt}`, the way favourites are stored: no change of the tables, and older versions ignore it. When the owner removes the photo or its payment,
    `removedAt` is written into the value before the row is deleted. A restore deletes rows as well, but without it: that is how the two are told apart.
@@ -30,7 +36,8 @@
    shown or deleted. The same when the photos of a payment can't be removed on the web: the payment is deleted all the same.
    The phone keeps its copy until the deletion on the server is certain. A photo that is given back before that goes up again from this copy.
 8. **Signing out** deletes the pictures on the phone. When some aren't uploaded, it says how many before it goes on, along with the existing words
-   for unsaved changes. When they can't be counted it says that some may not be uploaded; that is never taken for none. The question when
+   for unsaved changes. When the pictures can't be deleted after three tries, the owner may go on without that: no other account sees or uploads
+   them, since each file carries its budget. When they can't be counted it says that some may not be uploaded; that is never taken for none. The question when
    another account signs in names the photos too, and nothing is erased without an answer.
 9. **Export and restore:** a backup holds the rows but not the pictures, and Export says so. After a restore a photo whose picture still exists shows
    again; one whose picture is gone shows `Photo not available`, and can be removed. A restore never deletes pictures. A picture that another phone
@@ -38,7 +45,7 @@
    its pictures belong to the old budget and aren't available there. A photo row that is damaged doesn't spoil a backup: it is left out and counted
    with the other settings that can't be restored.
 10. **Permissions:** the camera is asked for at the first `Take a photo` only. Choosing uses the system's photo picker: no access to all photos.
-    No microphone. A refused camera leaves choosing available and says where to allow it.
+    No microphone. The app's manifest takes out both the microphone and reading all files, which packages ask for by themselves. A refused camera leaves choosing available and says where to allow it.
 11. Without an account (a budget only on this phone) photos stay on the phone, and the row says so.
 
 ## Not in this version

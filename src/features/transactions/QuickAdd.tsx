@@ -166,7 +166,7 @@ function Editor({
         </View>
       ) : null}
       {photos.drafts.length > 0 && (mode === 'transfer' || mode === 'loan') ? (
-        <Text style={[styles.photoNote, hidden]}>The photo stays under Expense and Income. It isn't saved with a transfer or a loan.</Text>
+        <Text style={[styles.photoNote, hidden]}>Photos aren't saved with a transfer or loan.</Text>
       ) : null}
       <View style={styles.body} pointerEvents={touch}>
         {mode === 'transfer' ? (

@@ -104,7 +104,7 @@ const choose = async (from = 'Choose a photo') => {
   await press(from);
 };
 const closed = () => waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-const payments = async (w: World) => (await w.repo.list<Transaction>('transactions')).filter((t) => t.kind === 'normal');
+const payments = async (w: World) => (await w.repo.list<Transaction>('transactions')).filter((t) => t.kind === 'normal' || t.kind === 'split');
 const receipts = async (w: World) => parseReceipts(await w.repo.list<BudgetSetting>('budget_settings'));
 const pictures = () => mockPhone.names().filter((n) => n.startsWith('/documents/receipts/'));
 const temps = () => mockPhone.names().filter((n) => n.startsWith('/cache/'));
@@ -334,16 +334,20 @@ describe('a new payment', () => {
 
   test('goes with a split payment, not with its parts', async () => {
     const w = await mount();
-    await type('9');
+    await type('9', '000');
     await choose();
     await screen.findByRole('button', { name: 'Photo' });
-    jest.spyOn(w.s, 'addTransaction').mockImplementationOnce((x) =>
-      w.repo.list<{ id: string; name: string }>('categories' as never).then(([a, b]) =>
-        w.s.addTransaction({ ...x, categoryId: null, splits: [{ categoryId: a.id, amount: x.amount + 1 }, { categoryId: b.id, amount: -1 }] } as never),
-      ),
-    );
+    await press('Split');
+    for (const part of [1, 2]) {
+      await press(new RegExp(`^Part ${part} category`));
+      await fireEvent.changeText(screen.getByLabelText('Search categories'), 'Groceries');
+      await press('Groceries');
+    }
+    await press('Split evenly');
+    await press('Done');
     await press('Save expense');
     await closed();
+    expect(await w.repo.list('subtransactions')).toHaveLength(2);
     expect(await receipts(w)).toMatchObject([{ transactionId: (await payments(w))[0].id }]);
   });
 
@@ -352,7 +356,7 @@ describe('a new payment', () => {
     await choose();
     await screen.findByRole('button', { name: 'Photo' });
     await fireEvent.press(screen.getByRole('tab', { name: 'Transfer' }));
-    screen.getByText("The photo stays under Expense and Income. It isn't saved with a transfer or a loan.");
+    screen.getByText("Photos aren't saved with a transfer or loan.");
     await fireEvent.press(screen.getByRole('tab', { name: 'Income' }));
     await type('5');
     await press('Save income');

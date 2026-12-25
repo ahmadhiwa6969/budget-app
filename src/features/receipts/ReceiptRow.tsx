@@ -1,9 +1,9 @@
 import Feather from '@expo/vector-icons/Feather';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { RECEIPT_LIMIT } from '../../domain/receipts';
 import type { PhotoSource } from '../../platform/pickPhoto';
-import { Button, closeKeyboard, Sheet } from '../../ui/components';
+import { Button, closeKeyboard, Sheet, useReveal } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useSession } from '../session';
 import { useAction } from '../shared/useAction';
@@ -52,13 +52,22 @@ function Row({ photos, transactionId, notKept, isRetryElsewhere, stored }: Props
   const titleOf = (i: number) => (all.length > 1 ? `Photo ${i + 1} of ${all.length}` : 'Photo');
   const at = all.findIndex((p) => p.id === viewing);
 
+  // It is near the end of the form: what an action here has changed can be below the edge.
+  const { block, show } = useReveal();
+  const news = [photos.isPreparing && 'preparing', drafts.length, photos.error, failed?.error, photos.canUndo && 'undo'].filter(Boolean).join('|');
+  const seen = useRef(news);
+  useEffect(() => {
+    if (news && news !== seen.current) show('bottom');
+    seen.current = news;
+  }, [news, show]);
+
   return (
-    <View testID="receipt">
+    <View testID="receipt" {...block}>
       {all.length === 0 ? (
         photos.isPreparing ? (
-          <FormRow label="Receipt" value="Adding the photo…" />
+          <FormRow label="Receipt" value="Adding the photo…" isAlone />
         ) : (
-          <FormRow label="Receipt" value="Add a photo" onPress={start} />
+          <FormRow label="Receipt" value="Add a photo" onPress={start} isAlone />
         )
       ) : (
         <View style={styles.photos}>
