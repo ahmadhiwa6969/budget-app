@@ -400,7 +400,10 @@ def app_lock(p: Phone) -> None:
         p.until(lambda: p.front() != APP, "Back doesn't leave the app")
         p.shot("left")
         p.open()
+        p.see("Budget is locked")
+        p.tap("Unlock")
         p.see(re.compile("^Unlock Budget$"))
+        p.keyboard()
         p.sh(f"input text {PIN}")
         p.sh("input keyevent KEYCODE_ENTER")
         p.see(re.compile("^47,250$|^Unfinished payment · 47,250$"))
@@ -461,7 +464,81 @@ def small_phone(p: Phone) -> None:
     p.shot("form")
 
 
-JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone)}
+def probe_scroll(p: Phone) -> None:
+    """Temporary."""
+    make_budget(p)
+    new_payment(p, "18000")
+    for start in ("Payee", "Category, None", "Name / note (optional)", "Payee", "Category, None"):
+        fields = [n for n in p.find(start) if n.kind in ("EditText", "Button")] or p.find(start)
+        x, y = fields[0].center
+        for speed in (600, 200):
+            before = p.find("Payee")[0].box[1]
+            p.sh(f"input swipe {x} {y} {x} {y - 250} {speed}")
+            time.sleep(1.5)
+            found = p.find("Payee")
+            print("PROBE scroll from", start, fields[0].box, speed, "ms: Payee", before, "->", found[0].box[1] if found else "gone", flush=True)
+            p.sh("input swipe 20 700 20 1190 200")
+            time.sleep(1.5)
+
+
+def probe_return(p: Phone, pin: bool, form: bool, away: float, times: int) -> None:
+    """Temporary: how often does the app die on the way back from Home?"""
+    make_budget(p)
+    tab(p, "More")
+    p.tap(p.scroll_to("App lock"))
+    p.tap("Immediately")
+    p.back()
+    tab(p, "Plan")
+    if pin:
+        p.sh(f"locksettings set-pin {PIN}")
+    crashes = 0
+    try:
+        if form:
+            new_payment(p, "47250")
+        for i in range(times):
+            pid = p.pid()
+            p.home()
+            time.sleep(away)
+            p.open()
+            if pin:
+                time.sleep(1.5)
+            else:
+                time.sleep(2.5)
+            if p.pid() != pid:
+                crashes += 1
+                p.open()
+            if pin:
+                p.see(re.compile("^Unlock Budget$"))
+                p.keyboard()
+                p.sh(f"input text {PIN}")
+                p.sh("input keyevent KEYCODE_ENTER")
+            p.see(re.compile("^47,250$|^Unfinished payment|^Add transaction$"))
+            if form and p.find("Continue"):
+                p.tap("Continue")
+                p.see("Save expense")
+        print(f"PROBE return pin={pin} form={form} away={away}: {crashes} crashes in {times}", flush=True)
+    finally:
+        if pin:
+            p.sh(f"locksettings clear --old {PIN}")
+
+
+def probe_a(p: Phone) -> None:
+    probe_return(p, True, True, 0, 20)
+
+
+def probe_b(p: Phone) -> None:
+    probe_return(p, True, True, 5, 12)
+
+
+def probe_c(p: Phone) -> None:
+    probe_return(p, True, False, 0, 20)
+
+
+def probe_d(p: Phone) -> None:
+    probe_return(p, False, True, 0, 30)
+
+
+JOURNEYS = {f.__name__: f for f in (first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, probe_scroll, probe_a, probe_b, probe_c, probe_d)}
 
 
 def run(name: str, out: Path) -> bool:

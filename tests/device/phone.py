@@ -173,7 +173,8 @@ class Phone:
                 return found[0]
             if is_end:
                 raise Failed(f"Not found by scrolling: {what!r}")
-            x, height = area[2] // 2, area[3] - area[1]
+            # At the edge: a swipe that begins in a text field may not move the list.
+            x, height = area[0] + 20, area[3] - area[1]
             self.sh(f"input swipe {x} {area[1] + height * 3 // 4} {x} {area[1] + height // 4} 600")
 
     def field(self, name: str) -> None:
