@@ -113,7 +113,7 @@ def capture(p: Phone) -> None:
 
 def open_settings(p: Phone) -> None:
     tab(p, "More")
-    p.tap(p.scroll_to("Payment capture"))
+    p.tap(p.scroll_to(re.compile("^Payment capture, ")))
     p.see(re.compile("^(Add payments automatically|Capture is on)$"))
 
 

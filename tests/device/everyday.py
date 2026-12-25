@@ -42,6 +42,7 @@ def everyday(p: Phone) -> None:
     p.tap("Add transaction")
     p.tap("Loan")
     p.see("Save loan")
+    from_account(p, "From")
     p.keys("50000")
     p.tap("Add person")
     p.field("Name")
@@ -56,13 +57,18 @@ def everyday(p: Phone) -> None:
     p.tap("Add transaction")
     p.tap("Loan")
     p.tap("Got paid back")
+    from_account(p, "To")
     p.keys("20000")
     p.tap("Sara", within="people")
     p.shot("paid-back")
     p.tap("Save loan")
     p.see("Add transaction")
 
-    new_payment(p, "3000")
+    p.tap("Add transaction")
+    p.see("Save expense")
+    from_account(p, "From")
+    p.keys("3000")
+    p.see("3,000", id="amount")
     p.field("Payee")
     p.write("Taxi")
     p.back()
@@ -127,6 +133,14 @@ def everyday(p: Phone) -> None:
         p.shot("plan")
 
 
+def from_account(p: Phone, row: str) -> None:
+    """Chooses the card: after an exchange the forms start with the dollars."""
+    p.tap(p.scroll_to(re.compile(f"^{row}, ")))
+    p.tap(ACCOUNT, within="account-picker")
+    p.see(f"{row}, {ACCOUNT}")
+    p.scroll_back()
+
+
 def sideways(p: Phone, name: str, row: str):
     """Swipes a row of chips until the chip shows whole."""
     frame = p.see(id=row).box
@@ -140,7 +154,7 @@ def sideways(p: Phone, name: str, row: str):
 
 
 def bill(p: Phone) -> None:
-    """A repeating bill: Android asks once, the reminder comes at nine on its day, a tap on it opens the bill, and it is entered once."""
+    """A repeating bill: Android asks once, the reminder comes on its morning, a tap on it opens the bill, and it is entered once."""
     make_budget(p)
     due = date.fromisoformat(p.sh("date +%F")) + timedelta(days=1)
     try:
@@ -154,7 +168,7 @@ def bill(p: Phone) -> None:
         p.gone(id="date-sheet")
         p.tap(p.scroll_to("Repeat, Never"))
         p.tap("Every month")
-        p.until(lambda: p.front() not in (APP, ""), "Android doesn't ask about notifications")
+        p.see(re.compile("^Allow .* to send you notifications"))
         p.shot("question")
         p.tap(re.compile("^Allow$"))
         p.scroll_to("Remind me")
@@ -170,7 +184,9 @@ def bill(p: Phone) -> None:
         set_clock(p, moment(p, due, "08:50"))
         time.sleep(20)
         equal("Reminders before nine", reminders(p), 0)
-        set_clock(p, moment(p, due, "09:15"))
+        (p.out / "alarms.txt").write_text(p.sh(f"dumpsys alarm | grep -A 6 {APP}"))
+        # The reminder is set for nine, but isn't exact: Android may take up to an hour to bring it.
+        set_clock(p, moment(p, due, "10:05"))
         p.until(lambda: reminders(p) == 1, "No reminder on the day of the bill", seconds=90)
         p.sh("cmd statusbar expand-notifications")
         p.see(re.compile("^Internet — IQD 25,000 today"))

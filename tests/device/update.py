@@ -94,7 +94,7 @@ def update(p: Phone) -> None:
     p.see("Add transaction")
     p.kill()
     p.open()
-    p.see(f"IQD {money(START)}", id="rta-amount", seconds=60)
+    p.see(f"IQD {money(START - 3_000)}", id="rta-amount", seconds=60)  # it has no category yet
     p.never(re.compile("Unfinished payment"))
     equal("Payments at the end", len(payments(p, START - 76_250)), 4)
     p.shot("end")
