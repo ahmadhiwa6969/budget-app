@@ -1,7 +1,7 @@
 // What the screen tests can't arrange: a save that hangs while another form is opened (draft.test.tsx has the rest).
 import { act, renderHook } from '@testing-library/react-native';
-import { draftStore } from '../../src/data/draftStore';
-import { getSetting } from '../../src/data/sqliteRepository';
+import { type DraftStore, draftStore } from '../../src/data/draftStore';
+import { createSqliteRepository, getSetting } from '../../src/data/sqliteRepository';
 import type { DraftCommon, DraftForm } from '../../src/domain/draft';
 import { type DraftKeeper, useDraftKeeper } from '../../src/features/transactions/useDraftKeeper';
 import { survivingDb } from '../support/draftApp';
@@ -57,4 +57,60 @@ test('without a newer one it is offered, with what it held', async () => {
   await failed;
   await settle();
   expect(store.offered()?.digits).toBe('9');
+});
+
+describe('a save that fails at its very end, with a write waiting behind it', () => {
+  /** What was typed first is stored; the second is typed during the save, whose COMMIT fails. */
+  async function failAtCommit(during: (keeper: DraftKeeper, unmount: () => Promise<void>, store: DraftStore) => Promise<void>) {
+    const db = (await survivingDb().open()) as any;
+    const { $client: disk } = db;
+    disk.pragma('foreign_keys = on');
+    disk.exec('create table parent (id integer primary key); create table child (p integer references parent (id) deferrable initially deferred)');
+    const store = draftStore(db);
+    await store.load('b1');
+    store.open();
+    const { result, unmount } = await renderHook(() => useDraftKeeper(store, 'b1', null));
+    type(result.current, '9');
+    await settle();
+    let end = () => {};
+    const saving = result.current.save((also) =>
+      createSqliteRepository(db, 'b1').transaction(async () => {
+        await also!();
+        await new Promise<void>((r) => (end = r));
+        disk.exec('insert into child values (1)');
+      }),
+    );
+    const failed = expect(saving).rejects.toThrow(/COMMIT/);
+    await settle();
+    type(result.current, '95');
+    await during(result.current, async () => void (await unmount()), store);
+    end();
+    await failed;
+    await settle();
+    return { store, kept: async () => JSON.parse((await getSetting(db, 'draft.payment')) ?? 'null')?.digits };
+  }
+
+  test('the form was closed: the last keys are offered', async () => {
+    const { store, kept } = await failAtCommit(async (keeper, unmount) => {
+      keeper.close();
+      await unmount();
+    });
+    expect(await kept()).toBe('95');
+    expect(store.offered()?.digits).toBe('95');
+  });
+
+  test('the form is still open: they are kept too', async () => {
+    const { kept } = await failAtCommit(async () => {});
+    expect(await kept()).toBe('95');
+  });
+
+  test('another form has written since: that one stays', async () => {
+    const { kept } = await failAtCommit(async (keeper, unmount, store) => {
+      keeper.close();
+      await unmount();
+      const next = await renderHook(() => useDraftKeeper(store, 'b1', null));
+      type(next.result.current, '5');
+    });
+    expect(await kept()).toBe('5');
+  });
 });
