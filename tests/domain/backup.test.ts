@@ -16,6 +16,7 @@ import { checksumOf } from '../../src/domain/checksum';
 import { suggestMapping } from '../../src/domain/importPlan';
 import { parseMoneyLover } from '../../src/domain/moneyLover';
 import { FAVOURITE_PREFIX, parseFavourites } from '../../src/domain/favourites';
+import { parseReceipts, RECEIPT_PREFIX } from '../../src/domain/receipts';
 import { pacer } from '../../src/domain/pacer';
 import type { Account, Budget, Category, Transaction } from '../../src/domain/types';
 import { EXPORT_TABLES, exportJson } from '../../src/platform/export';
@@ -394,6 +395,14 @@ const damages: [string, (f: Json) => void][] = [
   ['a favourite without an account', (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(FAVOURITE_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), accountId: 'x' }); }],
   ['a favourite with a payee that is no id', (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(FAVOURITE_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), payeeId: 'x' }); }],
   ['a favourite with a category that is no id', (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(FAVOURITE_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), categoryId: 'x' }); }],
+  ...(
+    [
+      ['a photo that cannot be read', { size: 'big' }],
+      ['a photo of a payment that is no id', { transactionId: 'x' }],
+      ['a photo added at no time', { addedAt: '2026' }],
+      ['a photo removed at no time', { removedAt: '2026' }],
+    ] as const
+  ).map(([name, change]): [string, (f: Json) => void] => [name, (f) => { const s = f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!; s.value = JSON.stringify({ ...JSON.parse(s.value), ...change }); }]),
   ['a dismissed bill with another answer', (f) => { f.budget_settings.find((s) => s.key.startsWith(BILL_DISMISSED_PREFIX))!.value = 'l'; }],
 ];
 
@@ -719,6 +728,20 @@ describe('a file of another budget', () => {
     const bills = moved.rows.budget_settings.map((s) => s.key).filter((k) => k.startsWith(BILL_DISMISSED_PREFIX)).sort();
     const id = (t: 'payees' | 'categories', name: string) => moved.rows[t].find((r) => r.name === name)!.id;
     expect(bills).toEqual([`month|IQD|p:${id('payees', 'Hiwa Market')}`, 'week|USD|n:غداء | مع علي', `year|IQD|c:${id('categories', 'Fuel')}`].map((k) => BILL_DISMISSED_PREFIX + k));
+  });
+
+  test('a photo stays on its payment, under a new id: its picture is in the old budget, which the new one can not read', async () => {
+    const backup = await readBackup(text);
+    const { backup: moved } = await remapBackup(backup, OTHER_BUDGET);
+    const [[old], [photo]] = [parseReceipts(backup.rows.budget_settings), parseReceipts(moved.rows.budget_settings)];
+    expect(photo).toEqual({ ...old, id: photo.id, transactionId: moved.rows.transactions[backup.rows.transactions.findIndex((t) => t.id === old.transactionId)].id });
+    expect(photo.id).not.toBe(old.id);
+    expect(photo.transactionId).not.toBe(old.transactionId);
+  });
+
+  test('a photo of a newer version is no damage, but is left out of another budget', async () => {
+    const file = changed((f) => { f.budget_settings.find((x) => x.key.startsWith(RECEIPT_PREFIX))!.value = '{"v":2}'; });
+    expect((await remapBackup(await readBackup(file), OTHER_BUDGET)).leftOut).toBe(1);
   });
 
   test('settings that may hold ids of an unknown kind are left out', async () => {

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import fs from 'fs';
+import { createReceiptServices } from '../../src/data/receiptServices';
 import type { TableName } from '../../src/data/repository';
 import { createServices } from '../../src/data/services';
 import { createSqliteRepository } from '../../src/data/sqliteRepository';
@@ -160,6 +161,11 @@ export async function fullBudget() {
   await s.saveFavourite({ name: 'Pay', mode: 'income', amount: null, accountId: doomed.id, payeeId: null, categoryId: null, memo: null });
   await s.createSchedule({ accountId: doomed.id, amount: -5, rule: monthly, startDate: '2027-03-01', remind: false }, today);
   await s.deleteAccount(doomed.id);
+
+  // Photos of receipts, one of them removed.
+  const r = createReceiptServices(repo);
+  for (const n of [1, 2]) await r.addReceipt({ id: `01900000-0000-7000-8000-0000000d000${n}`, transactionId: shop.id, size: 300_000, width: 1200, height: 1600 });
+  await r.removeReceipt('01900000-0000-7000-8000-0000000d0002');
 
   // "Not a bill": by payee, by memo and by category.
   await s.dismissBill(`month|IQD|p:${hiwa}`);

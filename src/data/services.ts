@@ -7,6 +7,7 @@ import { createCategoryServices } from './categoryServices';
 import { createFavouriteServices } from './favouriteServices';
 import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
+import { takeReceipts } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
@@ -254,20 +255,26 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     if ((t.cleared === 'reconciled' || peer?.cleared === 'reconciled') && !force)
       throw new Error(RECONCILED);
     const ids = t.transferPeerId ? [t.id, t.transferPeerId] : [t.id];
+    const photos = await takeReceipts(tx, ids);
     for (const tid of ids) {
       for (const s of await tx.list<Subtransaction>('subtransactions', { transactionId: tid }))
         await tx.softDelete('subtransactions', s.id);
       await tx.softDelete('transactions', tid);
     }
+    await photos.remove();
   }
 
   /** replaceWithTransfer's body, inside the caller's transaction. */
   async function rewriteAsTransfer(tx: Repository, transactionId: string, input: AddTransferInput): Promise<Transaction[]> {
     const t = await must<Transaction>(tx, 'transactions', transactionId, 'Transaction');
     if (t.kind !== 'normal') throw new Error('Only a plain transaction can become a transfer');
+    const photos = await takeReceipts(tx, [t.id]);
     await removeTransaction(tx, t.id);
     // The memo goes on both legs, as for any transfer: editing one takes it from the leg the money left.
     const rows = await writeTransfer(tx, { ...input, name: input.name ?? t.name });
+    // Nothing shows photos on a transfer yet, but the owner didn't remove them.
+    const leg = rows.find((r) => r.kind === 'transfer' && r.accountId === t.accountId) ?? rows[0];
+    await photos.moveTo(leg.id);
     // For its account this leg is the same payment, so its cleared balance stays.
     return Promise.all(
       rows.map((r) =>
@@ -405,7 +412,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     },
 
     /**
-     * Soft-deletes the row, its subtransactions, and its transfer peer. Reconciled rows need
+     * Soft-deletes the row, its subtransactions, its photos, and its transfer peer. Reconciled rows need
      * `force: true`. A transfer's fee row is an independent expense and is not deleted with it.
      */
     async deleteTransaction(id: string, opts?: { force?: boolean }): Promise<void> {

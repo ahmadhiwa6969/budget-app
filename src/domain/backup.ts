@@ -14,6 +14,7 @@ import { BILL_DISMISSED_PREFIX, budgetSettingId } from './budgetSettings';
 import { checksumOf } from './checksum';
 import { CURRENCIES, type CurrencyCode } from './currency';
 import { FAVOURITE_PREFIX, favouriteValue, parseFavourites } from './favourites';
+import { readReceipt, RECEIPT_PREFIX, receiptValue } from './receipts';
 import { toIqd } from './money';
 import { pacer, type Pause } from './pacer';
 import { occurrenceAt } from './schedule';
@@ -426,10 +427,15 @@ function parseJson(text: string): unknown {
 function isSetting(s: BudgetSetting): boolean {
   if (s.id !== budgetSettingId(s.budgetId, s.key)) return false;
   if (s.key.startsWith(BILL_DISMISSED_PREFIX)) return s.value === '1';
-  if (!s.key.startsWith(FAVOURITE_PREFIX)) return true; // of a newer app, which this one leaves alone as well
+  const isReceipt = s.key.startsWith(RECEIPT_PREFIX);
+  if (!isReceipt && !s.key.startsWith(FAVOURITE_PREFIX)) return true; // of a newer app, which this one leaves alone as well
   const value = parseJson(s.value);
   if (!isObject(value)) return false;
   if (value.v !== 1) return isPositive(value.v);
+  if (isReceipt) {
+    const found = readReceipt(s);
+    return found !== null && isUuid(found.receipt.transactionId) && isInstant(found.receipt.addedAt) && orNull(isInstant)(found.removedAt);
+  }
   const [f] = parseFavourites([s]);
   return f !== undefined && isUuid(f.accountId) && orNull(isUuid)(f.payeeId) && orNull(isUuid)(f.categoryId);
 }
@@ -633,6 +639,12 @@ export async function remapBackup(backup: Backup, budgetId: string, pause: Pause
       const m = BILL_KEY_RE.exec(key.slice(BILL_DISMISSED_PREFIX.length));
       if (!m || (m[2] !== 'n' && !isUuid(m[3]))) return null;
       if (m[2] !== 'n') key = `${BILL_DISMISSED_PREFIX}${m[1]}${m[2]}:${newId(m[3])}`;
+    } else if (key.startsWith(RECEIPT_PREFIX)) {
+      const found = readReceipt(s);
+      if (!found) return null;
+      const { receipt, removedAt } = found;
+      key = RECEIPT_PREFIX + newId(receipt.id);
+      value = receiptValue({ ...receipt, transactionId: newId(receipt.transactionId) }, removedAt ?? undefined);
     } else {
       const [f] = parseFavourites([s]);
       if (!f) return null;
