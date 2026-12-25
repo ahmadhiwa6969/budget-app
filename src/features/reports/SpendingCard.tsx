@@ -98,5 +98,5 @@ const styles = StyleSheet.create({
   name: { fontFamily: theme.font.semibold, fontSize: 15, color: theme.color.ink },
   amount: { fontFamily: theme.font.regular, fontSize: 15, color: theme.color.ink },
   chevron: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.muted },
-  pct: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, width: 40, textAlign: 'right' },
+  pct: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.muted, minWidth: 40, textAlign: 'right' },
 });
