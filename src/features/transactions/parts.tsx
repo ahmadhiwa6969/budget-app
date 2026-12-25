@@ -275,7 +275,8 @@ const styles = StyleSheet.create({
   },
   tab: { flex: 1, minHeight: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   tabSelected: { backgroundColor: theme.color.ink },
-  tabText: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2 },
+  // Centred: Android leaves text that it made smaller at the left of its place.
+  tabText: { fontFamily: theme.font.medium, fontSize: 14, color: theme.color.ink2, textAlign: 'center' },
   tabTextSelected: { fontFamily: theme.font.semibold, color: theme.color.surface },
   amountRow: {
     flexDirection: 'row',
