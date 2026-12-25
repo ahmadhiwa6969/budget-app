@@ -96,12 +96,12 @@ class Phone:
         raise Failed(f"The screen can't be read: {said[:200]}")
 
     def find(self, what: What | None = None, *, id: str | None = None, within: str | None = None, on: Node | None = None) -> list[Node]:
-        root = on or self.screen()
-        roots = [n for n in root.all() if n.id == within] if within else [root]
-        return [
-            n for r in roots for n in r.all()
-            if (what is None or n.is_called(what)) and (id is None or n.id == id) and n.box[2] > n.box[0] and n.box[3] > n.box[1]
-        ]
+        nodes = [n for n in (on or self.screen()).all() if n.box[2] > n.box[0] and n.box[3] > n.box[1]]
+        if within:
+            # By their places: React Native makes the children of a plain view its neighbours.
+            frames = [n.box for n in nodes if n.id == within]
+            nodes = [n for n in nodes if any(f[0] <= n.box[0] and f[1] <= n.box[1] and n.box[2] <= f[2] and n.box[3] <= f[3] for f in frames)]
+        return [n for n in nodes if (what is None or n.is_called(what)) and (id is None or n.id == id)]
 
     def until(self, check, says: str, seconds: float = 25):
         """The first answer of `check` that isn't empty."""
@@ -153,7 +153,7 @@ class Phone:
         if node.package == APP and (cover := self.is_free(node)):
             raise Failed(f"{node.text or node.desc or node.id!r} at {node.box} is under {cover}")
         x, y = node.center
-        self.sh(f"input tap {x} {y}")
+        self.sh(f"input swipe {x} {y} {x} {y} 80")  # as long as a finger stays
         return node
 
     def scroll_to(self, what: What, *, up: bool = False, **where) -> Node:
@@ -218,6 +218,11 @@ class Phone:
         self.sh(f"am force-stop {APP}")
         if self.sh(f"pm clear {APP}") != "Success":
             raise RuntimeError("The app's data can't be cleared")
+        self.settle()
+
+    def settle(self) -> None:
+        """Until every app has heard what has just happened. A busy phone otherwise closes the app that was cleared after it has started."""
+        self.sh("am wait-for-broadcast-barrier", timeout=300)
 
     # ---------- Pictures ----------
 

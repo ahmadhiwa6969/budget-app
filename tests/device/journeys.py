@@ -469,6 +469,7 @@ def run(name: str, out: Path) -> bool:
         try:
             p.shot("FAILED")
             (p.out / "windows.txt").write_text(p.sh("dumpsys window displays"))
+            (p.out / "input.txt").write_text(p.sh("dumpsys input"))
         except Exception:  # noqa: BLE001
             traceback.print_exc()
     log = p.adb("logcat", "-d", "-v", "time").decode(errors="replace")
@@ -483,6 +484,7 @@ def main() -> int:
     apk, out, *names = sys.argv[1:]
     phone = Phone(Path(out))
     phone.adb("install", "-r", apk, timeout=300)
+    phone.settle()
     return 0 if all([run(name, Path(out)) for name in names or JOURNEYS]) else 1
 
 

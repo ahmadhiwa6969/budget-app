@@ -45,4 +45,6 @@ adb shell "
   cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
   cmd connectivity airplane-mode enable
 "
+# The first minutes after a start are busy.
+timeout 300 adb shell 'am wait-for-broadcast-idle >/dev/null; while [ "$(cut -d. -f1 /proc/loadavg)" -ge 3 ]; do sleep 2; done; cat /proc/loadavg'
 adb shell 'getprop ro.build.version.release; wm size; wm density'
