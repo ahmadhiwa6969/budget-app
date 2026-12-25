@@ -453,11 +453,13 @@ describe('an existing split', () => {
 
   describe('a save on the web that was cut off half-way', () => {
     /** The next try writes only this much of it: there is no transaction to roll it back. */
-    const cutAfter = (w: World, write: (id: string, input: Parameters<Services['replaceSplits']>[1]) => Promise<unknown>) =>
+    const cutAfter = (w: World, write: (id: string, input: Parameters<Services['replaceSplits']>[1]) => Promise<unknown>) => {
+      w.repo.isPiecemeal = true;
       jest.spyOn(w.s, 'replaceSplits').mockImplementationOnce(async (id, input) => {
         await write(id, input);
         throw new Error('Network request failed');
       });
+    };
     const failed = () => screen.findByText('Network request failed');
 
     test('after the payment: trying the new rate again gives the parts their dinars too', async () => {
@@ -534,6 +536,7 @@ describe('an existing split', () => {
   describe('a whole payment on the web, with the reply of its save lost', () => {
     /** The write lands, the form is told that it failed, and the screen doesn't hear of it. */
     const loseReply = (w: World, method: 'replaceSplits' | 'updateTransaction' | 'addTransaction') => {
+      w.repo.isPiecemeal = true;
       const real = w.s[method].bind(w.s) as (...a: unknown[]) => Promise<unknown>;
       const list = w.repo.list.bind(w.repo);
       jest.spyOn(w.s, method as never).mockImplementationOnce((async (...a: unknown[]) => {

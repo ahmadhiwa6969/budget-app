@@ -48,17 +48,21 @@ function checked<T extends Omit<Favourite, 'id'>>(f: T): T {
 
 export function createFavouriteServices(repo: Repository) {
   return {
-    /** Adds a favourite, last in its mode. Throws FAVOURITE_LIMIT_REACHED when there are 30 already. */
-    saveFavourite(input: FavouriteInput): Promise<Favourite> {
+    /**
+     * Adds a favourite, last in its mode. Throws FAVOURITE_LIMIT_REACHED when there are 30 already. With the same `newId` again it is
+     * the same favourite: on the web a try whose answer was lost can have added it.
+     */
+    saveFavourite(input: FavouriteInput, newId: string = uuidv7()): Promise<Favourite> {
       return repo.transaction(async (tx) => {
-        const { favourites } = await readFavourites(tx);
+        const { budgetId } = await systemCategory(tx, 'rta');
+        const key = FAVOURITE_PREFIX + newId;
+        const id = budgetSettingId(budgetId, key);
+        const favourites = (await readFavourites(tx)).favourites.filter((f) => f.id !== id);
         if (favourites.length >= FAVOURITE_LIMIT) throw new Error(FAVOURITE_LIMIT_REACHED);
         const sort = favourites.reduce((next, f) => (f.mode === input.mode ? Math.max(next, f.sort + 1) : next), 0);
         const value = favouriteValue(checked({ ...input, sort: Math.min(sort, Number.MAX_SAFE_INTEGER) }));
         await must<Account>(tx, 'accounts', input.accountId, 'Account');
-        const { budgetId } = await systemCategory(tx, 'rta');
-        const key = FAVOURITE_PREFIX + uuidv7();
-        const row = await tx.upsert<BudgetSetting>('budget_settings', { id: budgetSettingId(budgetId, key), key, value });
+        const row = await tx.upsert<BudgetSetting>('budget_settings', { id, key, value });
         return parseFavourites([row])[0];
       });
     },

@@ -141,10 +141,13 @@ export function TransferForm({ common }: { common: FormCommon }) {
       } else {
         if (!added.current) {
           // A schedule enters this first occurrence itself.
-          await common.keeper.save(async (also) => {
-            if (scheduleInput) await services.createSchedule(scheduleInput, undefined, also);
-            else await services.addTransfer({ ...input, fee: feeMinor || undefined }, also);
-          });
+          const { ids, attempt } = common.save.tries;
+          await attempt(scheduleInput ? ['schedule'] : feeMinor ? ['payment', 'peer', 'fee'] : ['payment', 'peer'], (isAgain) =>
+            common.keeper.save(async (also) => {
+              if (scheduleInput) await services.createSchedule({ ...scheduleInput, id: ids.schedule, isAgain }, undefined, also);
+              else await services.addTransfer({ ...input, id: ids.payment, peerId: ids.peer, feeId: ids.fee, fee: feeMinor || undefined }, also);
+            }),
+          );
           added.current = true;
         }
         if (asShortcut) {

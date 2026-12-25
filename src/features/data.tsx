@@ -582,8 +582,9 @@ export const BUDGET_TABLES: TableName[] = [
 
 /**
  * The month's budget view; null while loading. Recomputes after writes (bursts coalesced).
- * If loading fails the hook throws during render, so the nearest route ErrorBoundary shows it
- * (app/(tabs)/_layout.tsx exports one); its retry remounts the screen, which loads again.
+ * If the first load fails the hook throws during render, so the nearest route ErrorBoundary shows it
+ * (app/(tabs)/_layout.tsx exports one); its retry remounts the screen, which loads again. When a later one fails,
+ * what was read last stays until the next one, for that screen may hold what the owner is typing.
  */
 export function useBudget(month: string): MonthView | null {
   return useBudgetWithRows(month).view;
@@ -597,6 +598,7 @@ export function useBudgetWithRows(month: string): { view: MonthView | null; tran
   const repo = useRepo();
   const [loaded, setLoaded] = useState<{ repo: Repository; view: MonthView; transactions: Transaction[] } | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const lastRead = useRef<{ repo: Repository; rows: Parameters<typeof computeBudget>[0] } | null>(null);
   if (error) throw error;
 
   useEffect(() => {
@@ -612,16 +614,22 @@ export function useBudgetWithRows(month: string): { view: MonthView | null; tran
         repo.list<Subtransaction>('subtransactions'),
         repo.list<Assignment>('assignments'),
       ]);
-      if (alive && mine === seq)
-        setLoaded({
-          repo,
-          view: computeBudget({ accounts, categories, transactions, subtransactions, assignments }, month),
-          transactions,
-        });
+      if (!alive || mine !== seq) return;
+      const rows = { accounts, categories, transactions, subtransactions, assignments };
+      lastRead.current = { repo, rows };
+      setLoaded({ repo, view: computeBudget(rows, month), transactions });
     };
     const run = () =>
       load().catch((e) => {
-        if (alive) setError(e instanceof Error ? e : new Error(String(e)));
+        if (!alive) return;
+        const last = lastRead.current;
+        if (last?.repo === repo) {
+          console.warn('Could not read the budget again:', e);
+          // Another month than the one that was read last: it is in the same rows.
+          setLoaded((now) =>
+            now?.repo === repo && now.view.month === month ? now : { repo, view: computeBudget(last.rows, month), transactions: last.rows.transactions },
+          );
+        } else setError(e instanceof Error ? e : new Error(String(e)));
       });
     const unsub = repo.onChange((t) => {
       if (!BUDGET_TABLES.includes(t) || queued) return;

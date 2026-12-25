@@ -61,6 +61,7 @@ import { createSqliteRepository, getSetting, readOutbox } from '../../src/data/s
 import { DataProvider, useDataReady, useRepo } from '../../src/features/data';
 import { SessionProvider, UnsyncedChangesError, useSession } from '../../src/features/session';
 import type { Account, Budget, Category } from '../../src/domain/types';
+import { NO_ANSWER } from '../../src/platform/limitedFetch';
 
 const CASH = { name: 'Cash', type: 'cash', currency: 'IQD', closed: false, sort: 0, icon: null } as const;
 /** An unsynced local write by the previous account. */
@@ -515,6 +516,14 @@ describe('session', () => {
     expect(out.session.budgetId).toBeNull();
     await expect(out.session.createBudget('Home')).rejects.toThrow("Can't reach the server to load your budget.");
     expect(await getSetting(driver.opened[0], 'budget.id')).toBeNull();
+  });
+
+  test('createBudget on the web, without an answer: says so in words for the owner', async () => {
+    const client = fakeSupabase({ user: { id: 'u1', email: 'me@example.com' } });
+    client.rpc.mockResolvedValue({ data: null, error: { message: `AbortError: ${NO_ANSWER}` } } as never);
+    const out = await mount(client, null as never);
+    await waitFor(() => expect(out.session.user?.id).toBe('u1'));
+    await expect(out.session.createBudget('Home')).rejects.toThrow(new Error(NO_ANSWER));
   });
 
   test('createBudget stores a local budget row and the budget.id setting', async () => {

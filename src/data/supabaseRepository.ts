@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { uuidv7 } from 'uuidv7';
+import { toOwner } from '../platform/limitedFetch';
 import { ALL_TABLES, type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
 
 // Web Repository: talks to Supabase Postgres directly over PostgREST, with the same semantics
@@ -32,7 +33,7 @@ export function fromDb<T>(row: Row): T {
 }
 
 function check<D>(res: { data: D; error: { message: string } | null }): D {
-  if (res.error) throw new Error(res.error.message.replace(/^AbortError: /, '')); // these are words for the owner (limitedFetch.ts)
+  if (res.error) throw toOwner(res.error);
   return res.data;
 }
 

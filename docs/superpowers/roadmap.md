@@ -33,7 +33,8 @@ reviews → APK → merge to main after tests pass.
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 - 4f Sync that never hangs, and small repairs (**not yet checked on a phone**). A request without an answer ends after 30 seconds, and the sync
   tries again by itself. A paperclip in the register marks a payment with a photo; Edit can be used with large text on a small screen; an export
-  says when it is too big to restore. On the web, saving again after a lost answer leaves no half split, no wrong rate and no second payment.
+  says when it is too big to restore. On the web, saving again after a lost answer leaves no half split, no wrong rate
+  and no second payment, transfer, loan or schedule, and a lost connection doesn't close an open form.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
@@ -41,8 +42,11 @@ reviews → APK → merge to main after tests pass.
 ## Parked minors (from reviews)
 - 4e restore: a budget whose backup is over 50 MB (about 80,000 transactions) can't be restored, nor replaced, since the copy made first has the
   same limit. The export says so.
-- 4f: the request for the live rates (`fx.ts`) has no time limit; one that hangs stops their refresh until the app is started again.
-- 4f, web only: a new transfer or loan whose answer was lost is written a second time when it is saved again. An expense or income isn't.
+- 4f: a full batch of 200 rows on a line that sends less than about 1000 characters a second is ended and begun again each time, so it never gets
+  through. Counting bytes, or a smaller batch after a time-out, would help.
+- 4f, web only: a form that is closed after a lost answer leaves what was written, which can also be parts without a payment, or a payee, person or favourite.
+  Such parts count nowhere. The category that a payee learned from an earlier try stays.
+- 4f, web only: nothing says that the shown data is old when reading it again fails.
 - 4f: on a dead line a large upload ends after up to about two minutes, not 30 seconds: how much of it was sent can't be seen.
 - 4f: when the app starts with an expired login and the server doesn't answer, it shows the sign-in screen until the connection is back (as before).
 - 4f needs a device check:
@@ -67,7 +71,7 @@ reviews → APK → merge to main after tests pass.
   3. The phone's Back: on the comparison, on the question, and while it replaces (nothing happens then).
   4. Leave Add open with something typed, restore, press Done: Plan shows, and Back leaves the app.
   5. Restore from a copy, and share one. Sign out: the sheet names the copies, and they are gone after signing in again.
-  6. Tap Replace budget on a weak connection, then in flight mode: it comes back to the comparison with a message, within a minute or so.
+  6. Tap Replace budget on a weak connection, then in flight mode: it comes back to the comparison with a message, within two minutes or so.
   7. With changes waiting, open the app offline after more than an hour, several times: Copies on this phone shows one new copy at most.
   8. The largest font size, and TalkBack on the comparison. A second device or the web shows the restored budget after a sync.
 - Payoff sheet: system keyboard can cover the keypad while the interest field is focused.

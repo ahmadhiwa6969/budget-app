@@ -13,3 +13,19 @@ test('fx returns {} on non-200 or missing IQD', async () => {
   expect(await fetchLiveRates((async () => ({ ok: false, json: async () => ({}) })) as unknown as typeof fetch)).toEqual({});
   expect(await fetchLiveRates(ok({ rates: { USD: 1 } }))).toEqual({});
 });
+test('a server that never answers: given up after half a minute, so that the next look can begin', async () => {
+  jest.useFakeTimers();
+  const real = global.fetch;
+  global.fetch = (() => new Promise(() => {})) as typeof fetch;
+  try {
+    const end = jest.fn();
+    void fetchLiveRates().then(end);
+    await jest.advanceTimersByTimeAsync(29_000);
+    expect(end).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(end).toHaveBeenCalledWith({});
+  } finally {
+    global.fetch = real;
+    jest.useRealTimers();
+  }
+});

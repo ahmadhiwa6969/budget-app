@@ -26,6 +26,8 @@ export type AddTransactionInput = {
   time?: string | null;
   amount: number;
   payeeName?: string | null;
+  /** The id of the payee when it is a new one; generated when omitted. */
+  newPayeeId?: string;
   categoryId?: string | null;
   name?: string | null;
   splits?: SplitInput[];
@@ -74,6 +76,8 @@ export type AddTransferInput = {
   id?: string;
   /** Caller-chosen id of the to-side row; generated when omitted. */
   peerId?: string;
+  /** Caller-chosen id of the fee's row; generated when omitted. */
+  feeId?: string;
   fromAccountId: string;
   toAccountId: string;
   amount: number;
@@ -96,7 +100,7 @@ export type AddTransferInput = {
  * Same as AddTransferInput minus the fee (fee rows are independent expenses). `name` omitted keeps the
  * current name; `categoryId` omitted keeps the current category while the transfer still has an "I owe" side.
  */
-export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'approved' | 'scheduleId' | 'categorySource'> & {
+export type UpdateTransferInput = Omit<AddTransferInput, 'fee' | 'id' | 'peerId' | 'feeId' | 'approved' | 'scheduleId' | 'categorySource'> & {
   force?: boolean;
 };
 
@@ -131,7 +135,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
   const rateFor = makeRateFor(getRate);
 
   /** Find a payee by case-insensitive trimmed name, creating it if needed; learn a manual category. */
-  async function resolvePayee(tx: Repository, name: string, categoryId: string | null): Promise<Payee> {
+  async function resolvePayee(tx: Repository, name: string, categoryId: string | null, newId?: string): Promise<Payee> {
     const trimmed = name.trim();
     const existing = (await tx.list<Payee>('payees')).find((p) => norm(p.name) === norm(trimmed));
     if (existing) {
@@ -139,7 +143,8 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         return tx.upsert<Payee>('payees', { ...editable(existing), defaultCategoryId: categoryId });
       return existing;
     }
-    return tx.upsert<Payee>('payees', { name: trimmed, defaultCategoryId: categoryId });
+    // Only on the web can the id help (entryTries.ts). On the phone it could be that of a payee that was saved with another name.
+    return tx.upsert<Payee>('payees', { ...(tx.isPiecemeal && newId ? { id: newId } : {}), name: trimmed, defaultCategoryId: categoryId });
   }
 
   /** A transfer category must exist and cannot be Rate change (Ready to Assign is fine: borrowed money is income). */
@@ -211,7 +216,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     const approved = input.approved ?? true;
     // The category of an automatic captured row is a guess, so the payee does not learn it.
     const learned = categorySource === 'captured' && !approved ? null : categoryId;
-    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned) : null;
+    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned, input.newPayeeId) : null;
     const id = input.id ?? uuidv7();
     if (splits) {
       const stored = input.id ? await tx.list<Subtransaction>('subtransactions', { transactionId: id }) : []; // an earlier try's

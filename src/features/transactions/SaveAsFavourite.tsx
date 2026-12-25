@@ -64,7 +64,7 @@ export function useSaveAsFavourite(common: FormCommon, { canOffer, startName, re
               payeeId: saved.payeeId,
               categoryId: saved.categoryId,
               memo: saved.name,
-            });
+            }, entry.tries.ids.favourite);
             written.current = { ...now, isFavouriteLeft: false };
           } catch (e) {
             console.warn('Could not save the favourite:', e);
