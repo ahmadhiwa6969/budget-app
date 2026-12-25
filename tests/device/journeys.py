@@ -38,7 +38,8 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     """The first start: a budget with 500,000 dinars on one account. The phone is offline."""
     shot = p.shot if shots else lambda name: None
     p.wipe()
-    p.open()
+    p.open(waits=not shots)
+    shot("start-screen")
     p.see("Welcome", seconds=60)
     shot("welcome")
     p.tap("Continue")
@@ -279,11 +280,26 @@ def photos(p: Phone) -> None:
 # What the finished app may ask for, all of it: a new name here should be a decision. No microphone, photos, files, place, or drawing over
 # other apps. (WRITE_EXTERNAL_STORAGE counts up to Android 12 only: roadmap.)
 PERMISSIONS = {
-    "android.permission." + name
-    for name in (
-        "ACCESS_NETWORK_STATE CAMERA FOREGROUND_SERVICE INTERNET POST_NOTIFICATIONS READ_APP_BADGE RECEIVE_BOOT_COMPLETED USE_BIOMETRIC"
-        " USE_FINGERPRINT VIBRATE WAKE_LOCK"
-    ).split()
+    *("android.permission." + name for name in """
+        ACCESS_NETWORK_STATE CAMERA FOREGROUND_SERVICE INTERNET POST_NOTIFICATIONS READ_APP_BADGE RECEIVE_BOOT_COMPLETED USE_BIOMETRIC
+        USE_FINGERPRINT VIBRATE WAKE_LOCK
+    """.split()),
+    f"{APP}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",  # the app's own, from AndroidX
+    # From Google's libraries for push messages and for who installed the app.
+    "com.google.android.c2dm.permission.RECEIVE",
+    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+    # From expo-notifications: the number on the app's icon, in the way of each maker's launcher.
+    *"""
+        com.anddoes.launcher.permission.UPDATE_COUNT
+        com.htc.launcher.permission.READ_SETTINGS com.htc.launcher.permission.UPDATE_SHORTCUT
+        com.huawei.android.launcher.permission.CHANGE_BADGE com.huawei.android.launcher.permission.READ_SETTINGS
+        com.huawei.android.launcher.permission.WRITE_SETTINGS
+        com.majeur.launcher.permission.UPDATE_BADGE
+        com.oppo.launcher.permission.READ_SETTINGS com.oppo.launcher.permission.WRITE_SETTINGS
+        com.sec.android.provider.badge.permission.READ com.sec.android.provider.badge.permission.WRITE
+        com.sonyericsson.home.permission.BROADCAST_BADGE com.sonymobile.home.permission.PROVIDER_INSERT_BADGE
+        me.everything.badger.permission.BADGE_COUNT_READ me.everything.badger.permission.BADGE_COUNT_WRITE
+    """.split(),
 }
 
 
@@ -509,7 +525,7 @@ def small_phone(p: Phone) -> None:
     p.scroll_to("Payee")
     p.sh("input keyevent KEYCODE_ENTER")  # of a keyboard with a cable: closes the phone's, and adds no line
     p.keyboard(False)
-    p.see("Corner shop")
+    p.scroll_to("Corner shop")
     p.scroll_back()
     p.scroll_to("Name / note")
     p.field("Name / note")

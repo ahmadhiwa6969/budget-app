@@ -244,9 +244,9 @@ class Phone:
     def pid(self) -> str:
         return self.sh(f"pidof {APP} || true")
 
-    def open(self) -> None:
-        """As its icon does."""
-        self.sh(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {APP}/app.budget.personal.MainActivity")
+    def open(self, waits: bool = True) -> None:
+        """As its icon does. `waits`: until the start screen is over."""
+        self.sh(f"am start {'-W ' if waits else ''}-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {APP}/app.budget.personal.MainActivity")
 
     def kill(self) -> None:
         """Android takes the memory of an app that is in the background. The app isn't told."""
