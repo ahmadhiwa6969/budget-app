@@ -1,6 +1,6 @@
 import { type Href, useRouter } from 'expo-router';
 import React, { useSyncExternalStore } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { PaymentDraft } from '../../domain/draft';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
@@ -9,6 +9,9 @@ import { theme } from '../../ui/theme';
 import { useOneTap } from '../capture/useTapGuard';
 import { useDraftStore } from '../data';
 import { fitDigits } from './format';
+
+/** From here on, Continue in the line goes below the text: beside it there is no room on a small phone. */
+const LARGE_TEXT = 1.5;
 
 const never = () => () => {};
 /** The unfinished payment that can be offered; null when there is none, or its form is open. */
@@ -51,10 +54,11 @@ export function UnfinishedCard() {
  */
 export function UnfinishedRow({ onResume }: { onResume: (draft: PaymentDraft) => void }) {
   const draft = useOffered();
+  const isLarge = useWindowDimensions().fontScale >= LARGE_TEXT;
   if (!draft) return null;
   return (
-    <View testID="draft-row" style={styles.row}>
-      <Text style={[styles.title, styles.grow]}>{titleOf(draft)}</Text>
+    <View testID="draft-row" style={[styles.row, isLarge && styles.column]}>
+      <Text style={[styles.title, !isLarge && styles.grow]}>{titleOf(draft)}</Text>
       <Button variant="chip" label="Continue" accessibilityLabel="Continue the unfinished payment" onPress={() => onResume(draft)} />
     </View>
   );
@@ -73,5 +77,6 @@ const styles = StyleSheet.create({
   // They go below each other when large text leaves no room.
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space(2) },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.space(2), paddingHorizontal: theme.space(4), paddingBottom: theme.space(2) },
+  column: { flexDirection: 'column', alignItems: 'flex-start' },
   grow: { flex: 1 },
 });

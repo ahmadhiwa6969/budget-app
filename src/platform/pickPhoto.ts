@@ -19,20 +19,48 @@ const SMALL = 'ImageManipulator';
 const FOLDERS = ['ImagePicker', SMALL];
 /** The names of the small files that are still shown. */
 const shown = new Set<string>();
-/** The names of the small files of the unfinished payment. */
+/** The names of the small files of the unfinished payment, as it is stored. */
 let kept: ReadonlySet<string> = new Set();
+/** The same for each open form, until its draft is written. */
+const claims = new Map<object, string[]>();
+const isKept = (name: string) => kept.has(name) || [...claims.values()].some((names) => names.includes(name));
 export const photoFileName = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1);
 let picking = 0;
 /** Counts the starts of the app: a camera of an earlier one never answers the call that opened it. */
 let run = 0;
-export function forgetPicker(): void {
+function forgetPicker(): void {
   run++;
   picking = 0;
 }
 
-/** These stay too, from now on: they are about to be written into the draft. */
-export function keepPhotoTemps(names: string[]): void {
-  kept = new Set([...kept, ...names]);
+/** Set while nothing may be deleted by a sweep. */
+let hold: object | null = null;
+/**
+ * The app starts: until the unfinished payment and the picture that Android still has for it are read, what an earlier run left is not
+ * swept. Returns what ends that, with a sweep; it does nothing once somebody else holds.
+ */
+export function holdPhotoSweeps(): () => Promise<void> {
+  const mine = (hold = {});
+  forgetPicker();
+  return async () => {
+    if (hold !== mine) return;
+    hold = null;
+    await deletePhotoTemps().catch(() => {});
+  };
+}
+
+/** The owner's data goes: everything that isn't on the screen, at once. */
+export async function forgetPhotoTemps(): Promise<void> {
+  forgetPicker();
+  kept = new Set();
+  claims.clear();
+  await sweep().catch(() => {});
+}
+
+/** The photos that `form` shows stay too, from now on: they are about to be written into the draft. None: it needs them no more. */
+export function keepPhotoTemps(form: object, names: string[]): void {
+  if (names.length) return void claims.set(form, names);
+  if (claims.delete(form)) void deletePhotoTemps().catch(() => {});
 }
 
 /** Only these stay; the others are deleted, except those that are shown. */
@@ -44,13 +72,16 @@ export async function keepOnlyPhotoTemps(names: string[]): Promise<void> {
 
 /** After a pick, and once when the app starts: Android may have closed it while the camera was open. */
 export async function deletePhotoTemps(): Promise<void> {
+  if (!hold) await sweep();
+}
+async function sweep(): Promise<void> {
   const { Directory, Paths } = await loadFileSystem();
   if (picking > 0) return;
   for (const name of FOLDERS) {
     const dir = new Directory(Paths.cache, name);
     if (!dir.exists) continue;
     for (const entry of dir.list())
-      if (!shown.has(entry.name) && !kept.has(entry.name))
+      if (!shown.has(entry.name) && !isKept(entry.name))
         try {
           entry.delete();
         } catch {
@@ -62,7 +93,7 @@ export async function deletePhotoTemps(): Promise<void> {
 type FileSystem = Awaited<ReturnType<typeof loadFileSystem>>;
 const dropWith = ({ File }: Pick<FileSystem, 'File'>) => (small: string) => {
   shown.delete(photoFileName(small));
-  if (kept.has(photoFileName(small))) return;
+  if (isKept(photoFileName(small))) return;
   try {
     new File(small).delete();
   } catch {
@@ -98,6 +129,7 @@ const PENDING_WAIT_MS = 1000;
 
 /** The picture that was being taken when Android closed the app, if it still delivers it. Never throws. */
 export async function pendingPhoto(): Promise<PreparedPhoto | null> {
+  const mine = run;
   picking++;
   try {
     const { getPendingResultAsync } = await loadImagePicker();
@@ -111,7 +143,7 @@ export async function pendingPhoto(): Promise<PreparedPhoto | null> {
   } catch {
     return null;
   } finally {
-    picking--;
+    if (mine === run) picking--;
   }
 }
 

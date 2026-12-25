@@ -1,12 +1,12 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
-import { BackHandler, Linking, ScrollView, Text, View } from 'react-native';
+import { Linking, ScrollView, Text, View } from 'react-native';
 import { captureStore } from '../../data/captureStore';
 import { postedDate } from '../../domain/capture/decide';
 import type { CaptureApp, CaptureRule } from '../../domain/capture/types';
 import type { Account } from '../../domain/types';
 import { type CaptureStatus, openNotificationAccess } from '../../platform/notificationCapture';
-import { Button, Sheet } from '../../ui/components';
+import { Button, Sheet, useHardwareBack } from '../../ui/components';
 import { ScreenHeader } from '../categories/ScreenHeader';
 import { useSessionInternals } from '../session';
 import { screen } from '../settings/styles';
@@ -60,12 +60,7 @@ export function CaptureSettingsScreen() {
     setDraft(isFirst ? null : { ...draft, step: draft.step === 'accounts' ? 'apps' : 'consent' });
     return true;
   };
-  const hardwareBack = useRef(stepBack);
-  hardwareBack.current = stepBack;
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => hardwareBack.current());
-    return () => sub.remove();
-  }, []);
+  useHardwareBack(stepBack);
 
   const save = async (apps: CaptureApp[]) => {
     if (!db) return;

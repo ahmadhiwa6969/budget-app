@@ -5,6 +5,7 @@ import { NOT_A_PHOTO, PHOTO_TOO_BIG } from '../../data/receiptStore';
 import { PHOTO_NOT_SENT, PHOTO_NOT_TAKEN } from '../../data/receiptsWeb';
 import { RECEIPT_LIMIT_REACHED } from '../../domain/receipts';
 import type { DraftPhoto } from '../../domain/draft';
+import type { LatePhoto } from '../transactions/draftPhotos';
 import { openPhotoTemp, type PhotoSource, pickPhoto, type PreparedPhoto } from '../../platform/pickPhoto';
 import { PHOTO_NOT_SAVED } from '../../platform/receiptFiles';
 import { useReceiptActions } from './useReceipts';
@@ -27,16 +28,20 @@ const SLOW_MS = 700;
 /**
  * The photos of a payment while its form is open. It lives in the screen around the form, for they outlast a look at another tab.
  * With `transactionId` they are added at once; without, send() does it once the payment is saved. A photo that is picked while the
- * payment is being saved goes with it. `resumed`: those of an unfinished payment. `onPicking` hears when the camera or the picker opens and
+ * payment is being saved goes with it. `resumed`: those of an unfinished payment; `late`: one more that Android may still deliver. `onPicking` hears when the camera or the picker opens and
  * when it has answered.
  */
-export function usePhotos({ resumed = [], onPicking }: { resumed?: DraftPhoto[]; onPicking?: (isPicking: boolean) => void } = {}) {
+export function usePhotos({
+  resumed = [],
+  late = null,
+  onPicking,
+}: { resumed?: DraftPhoto[]; late?: LatePhoto | null; onPicking?: (isPicking: boolean) => void } = {}) {
   const { add, remove, undoRemove } = useReceiptActions();
   // The list itself is a ref: a save goes on after the screen has closed.
   const list = useRef<PhotoDraft[]>([]);
   const [drafts, setDrafts] = useState<PhotoDraft[]>([]);
   const [isPreparing, setPreparing] = useState(false);
-  const [isOpening, setOpening] = useState(resumed.length > 0);
+  const [isOpening, setOpening] = useState(resumed.length > 0 || late !== null);
   const [isSlow, setSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Removed | null>(null);
@@ -64,17 +69,23 @@ export function usePhotos({ resumed = [], onPicking }: { resumed?: DraftPhoto[];
   }, []);
 
   // Taken as they are when the form opens. A save waits for them, as for one that is being made small.
-  const first = useRef({ resumed, onPicking });
+  const first = useRef({ resumed, late, onPicking });
   first.current.onPicking = onPicking;
   useEffect(() => {
-    const { resumed } = first.current;
-    if (!resumed.length) return;
+    const { resumed, late } = first.current;
+    if (!resumed.length && !late) return;
     const open = async () => {
       const found = await Promise.all(resumed.map(openPhotoTemp));
       const there = found.flatMap((p, i): PhotoDraft[] => (p ? [{ ...p, id: resumed[i].id, isSending: false, error: null }] : []));
       if (!isMounted.current) for (const d of there) d.discard();
       if (there.length < resumed.length) setError(GONE);
-      update([...there, ...list.current]);
+      update(there);
+      const last = await late;
+      // The draft can have got it already when it was opened.
+      if (last && !resumed.some((p) => p.id === last.id)) {
+        if (!isMounted.current) last.discard();
+        update([...list.current, { ...last, isSending: false, error: null }]);
+      }
       preparing.current = null;
       isPicking.current = false;
       setPreparing(false);

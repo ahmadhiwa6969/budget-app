@@ -1,12 +1,11 @@
 import { useNavigation, useRoute } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler } from 'react-native';
 import { CHANGED_MEANWHILE } from '../../data/restore';
 import { BackupError } from '../../domain/backup';
 import { shareFile } from '../../platform/export';
 import { pickBackup } from '../../platform/pickBackup';
 import { listCopies, type RestoreCopy } from '../../platform/restoreCopies';
-import { useIsInFront } from '../../ui/components';
+import { useHardwareBack, useIsInFront } from '../../ui/components';
 import { useRestoreDeps } from '../data';
 import { type PreparedRestore, prepareRestore } from './restore';
 import { COPY_NOT_SHARED, COPY_UNREADABLE, failureText, FILE_UNREADABLE } from './words';
@@ -173,13 +172,7 @@ export function useRestore() {
     giveUp();
     return true;
   };
-  const hardwareBack = useRef(back);
-  hardwareBack.current = back;
-  useEffect(() => {
-    if (!isInFront) return; // Back is for the screen above
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => hardwareBack.current());
-    return () => sub.remove();
-  }, [isInFront]);
+  useHardwareBack(back, isInFront); // otherwise Back is for the screen above
 
   const isSharing = useRef(false);
   async function share(name: string) {

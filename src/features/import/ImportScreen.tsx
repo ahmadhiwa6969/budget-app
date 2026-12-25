@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
-import { BackHandler, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { ImportResult } from '../../data/importServices';
 import { formatMoney } from '../../domain/money';
 import { suggestMapping, type CategoryTarget, type ImportMapping, type WalletTarget } from '../../domain/importPlan';
@@ -8,7 +8,7 @@ import { MlFormatError, parseMoneyLover, type MlFile } from '../../domain/moneyL
 import { decodeBytes } from '../../domain/textDecode';
 import type { Account, Category, CategoryGroup, RateEntry } from '../../domain/types';
 import { FILE_TOO_BIG, MAX_IMPORT_BYTES, pickFile } from '../../platform/pickFile';
-import { Button } from '../../ui/components';
+import { Button, useHardwareBack } from '../../ui/components';
 import { ScreenHeader } from '../categories/ScreenHeader';
 import { useRepo, useServices, useSyncStatus } from '../data';
 import { searchHref } from '../search/SearchScreen';
@@ -62,18 +62,13 @@ export function ImportScreen() {
 
   // The Android back button follows the header back: one step back through the wizard, nothing while
   // syncing first or writing, and the system back (leave the screen) only from Pick and Done.
-  const hardwareBack = useRef<() => boolean>(() => false);
-  hardwareBack.current = () => {
+  useHardwareBack(() => {
     if (locked) return true;
     const prev = PREVIOUS[step];
     if (!prev) return false;
     go(prev);
     return true;
-  };
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => hardwareBack.current());
-    return () => sub.remove();
-  }, []);
+  });
 
   async function choose() {
     if (reading) return;

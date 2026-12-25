@@ -10,3 +10,4 @@ export * from './Sheet';
 export * from './Tip';
 export * from './TipStore';
 export * from './CategoryBadge';
+export * from './useHardwareBack';

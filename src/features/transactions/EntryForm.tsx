@@ -41,8 +41,8 @@ export type FormCommon = {
   setDigits: (d: string) => void;
   /** The amount a favourite gives, in the currency the form then has. Null (it gives none) leaves an amount typed in that currency. */
   fillDigits: (d: string | null, from: CurrencyCode, to: CurrencyCode) => void;
-  /** Told by every tab: an amount that a favourite filled in is cleared when the form's currency is another one. */
-  onCurrency: (c: CurrencyCode) => void;
+  /** Told by every tab: an amount that a favourite or a draft filled in is cleared when the form's currency is another one. True then. */
+  onCurrency: (c: CurrencyCode) => boolean;
   name: string;
   setName: (s: string) => void;
   date: string;
@@ -87,7 +87,10 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
 
   const account = data.accounts.find((a) => a.id === accountId);
   const currency = account?.currency ?? common.emptyCurrency ?? 'IQD';
-  useLayoutEffect(() => common.onCurrency(currency));
+  useLayoutEffect(() => {
+    // The parts belong to the amount.
+    if (common.onCurrency(currency)) setSplits((s) => s && s.map((p) => ({ ...p, text: '' })));
+  });
   // The split as the form opened with it: what the user leaves alone isn't written.
   const [stored] = useState<SplitDraft[] | null>(() =>
     edit?.kind === 'split'

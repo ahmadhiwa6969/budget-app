@@ -20,8 +20,8 @@ export type DraftPass = object;
  * at the state of that moment, so that a write that had to wait can't bring back a draft that is gone.
  */
 export type DraftStore = {
-  /** Reads the row when the app starts, and deletes one that is of no use. Never throws. */
-  load(budgetId: string | null): Promise<PaymentDraft | null>;
+  /** Reads the row once the budget is known, and deletes one that is of no use. Never throws. */
+  load(budgetId: string): Promise<PaymentDraft | null>;
   /** From now on it can be offered. */
   open(): void;
   /** What Home can offer: not what an open form holds. The same object until it changes. */
@@ -34,8 +34,11 @@ export type DraftStore = {
   release(id: string): void;
   isStored(id: string): boolean;
   pass(): DraftPass;
-  /** Writes nothing when `isWanted` is false once its turn has come, or, with `onlyIfFree`, over another draft. Rejects without details. */
-  write(draft: PaymentDraft, o: { pass: DraftPass; isWanted: () => boolean; onlyIfFree?: boolean }): Promise<void>;
+  /**
+   * Writes nothing when `isWanted` is false once its turn has come, or, with `onlyIfFree`, over another draft. `isOpening`: the form doesn't
+   * have its photos yet, so those that are stored stay, and so does the wait for the camera's answer. Rejects without details.
+   */
+  write(draft: PaymentDraft, o: { pass: DraftPass; isWanted: () => boolean; onlyIfFree?: boolean; isOpening?: boolean }): Promise<void>;
   /** The camera's answer for a draft whose app was closed. A photo that has no place in it isn't added. */
   endPick(id: string, photo: DraftPhoto | null): Promise<void>;
   remove(id: string): Promise<void>;
@@ -49,7 +52,7 @@ export type DraftStore = {
   /** For good, and no open form writes any more: the data of this budget goes. Never throws. */
   drop(): Promise<void>;
   /** The same inside the caller's transaction. Call what it returns when that has ended. */
-  dropInTransaction(): Promise<(isCommitted: boolean) => Promise<void>>;
+  dropInTransaction(): Promise<(isCommitted: boolean) => void>;
 };
 
 /** A database error carries the values of the row, so it is dropped. */
@@ -85,12 +88,15 @@ function createStore(db: Db): DraftStore {
     await d.insert(settings).values({ key: DRAFT_KEY, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
     stored = draft;
   };
-  /** After a transaction that was undone. */
-  const reread = () =>
-    exclusive(db, async () => {
-      const value = await text();
-      stored = typeof value === 'string' ? parseDraft(value) : null;
-    }).catch(() => undefined);
+  /**
+   * For a transaction that can still be undone: `stored` stays until `end`, or the files of its photos would have no owner for a moment.
+   * A draft that another writer has put there by then is left alone.
+   */
+  const eraseIn = async () => {
+    const before = stored;
+    await d.delete(settings).where(isRow);
+    return { end: () => void (stored === before && (stored = null)) };
+  };
 
   return {
     async load(budgetId) {
@@ -98,7 +104,7 @@ function createStore(db: Db): DraftStore {
         await exclusive(db, async () => {
           const value = await text();
           const draft = typeof value === 'string' ? parseDraft(value) : null;
-          const isUseful = draft && isDraftFresh(draft, Date.now()) && (budgetId === null || draft.budgetId === budgetId);
+          const isUseful = draft && isDraftFresh(draft, Date.now()) && draft.budgetId === budgetId;
           stored = isUseful ? draft : null;
           if (!isUseful && value !== undefined) await erase();
         });
@@ -129,12 +135,13 @@ function createStore(db: Db): DraftStore {
     },
     isStored: (id) => stored?.id === id,
     pass: () => pass,
-    async write(draft, { pass: mine, isWanted, onlyIfFree = false }) {
+    async write(draft, { pass: mine, isWanted, onlyIfFree = false, isOpening = false }) {
       try {
         await exclusive(db, async () => {
           if (mine !== pass || !isWanted() || finished.has(draft.id)) return;
           if (onlyIfFree && stored?.id !== draft.id && (await text()) !== undefined) return;
-          await put(draft);
+          const before = isOpening && stored?.id === draft.id ? stored : null;
+          await put(before ? { ...draft, photos: before.photos, isPicking: before.isPicking } : draft);
         });
       } catch {
         throw new Error(DRAFT_NOT_KEPT);
@@ -143,7 +150,7 @@ function createStore(db: Db): DraftStore {
     },
     async endPick(id, photo) {
       await exclusive(db, async () => {
-        if (stored?.id !== id) return;
+        if (stored?.id !== id || (await text()) === undefined) return;
         const isAdding = photo !== null && stored.photos.length < RECEIPT_LIMIT;
         const draft = { ...stored, isPicking: false, photos: isAdding ? [...stored.photos, photo] : stored.photos };
         if (isDraftEmpty(draft)) return erase();
@@ -164,17 +171,18 @@ function createStore(db: Db): DraftStore {
     },
     async finish(id, write) {
       if (finished.has(id)) throw new Error(ALREADY_SAVED);
+      let erased: { end(): void } | undefined;
       try {
         const result = await write(async () => {
           if (finished.has(id)) throw new Error(ALREADY_SAVED);
-          await erase();
+          erased = await eraseIn();
           finished.add(id);
         });
+        erased?.end();
         announce();
         return result;
       } catch (e) {
         if ((e as Error)?.message !== ALREADY_SAVED) finished.delete(id);
-        await reread();
         throw e;
       }
     },
@@ -188,12 +196,10 @@ function createStore(db: Db): DraftStore {
     async dropInTransaction() {
       const before = pass;
       const mine = (pass = {});
-      await erase();
-      return async (isCommitted) => {
-        if (!isCommitted) {
-          if (pass === mine) pass = before;
-          await reread();
-        }
+      const erased = await eraseIn();
+      return (isCommitted) => {
+        if (isCommitted) erased.end();
+        else if (pass === mine) pass = before;
         announce();
       };
     },

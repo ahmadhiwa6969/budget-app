@@ -30,7 +30,7 @@ import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useWideLayout } from '../src/features/shell/useWideLayout';
 import { useAppLock } from '../src/platform/appLock';
 import { activeScheme } from '../src/ui/appearance';
-import { SheetsHidden } from '../src/ui/components';
+import { SheetsHidden, useBackLeavesApp } from '../src/ui/components';
 import { useSystemChrome } from '../src/ui/systemChrome';
 import { theme } from '../src/ui/theme';
 
@@ -118,6 +118,8 @@ function ReadyShell() {
         actions={[{ label: 'Retry', onPress: initial.retry }]}
       />
     );
+
+  useBackLeavesApp(!!cover);
 
   return (
     <>

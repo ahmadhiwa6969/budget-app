@@ -81,6 +81,8 @@ reviews → APK → merge to main after tests pass.
   taken: Android hands it over only when it had closed the screen in an orderly way.
 - 4e unfinished payment: if the app is closed in the seconds between saving a payment and adding its photos, the payment is there without them.
 - 4e unfinished payment: what was typed in the last second before a crash is lost. Going to the background first loses nothing.
+- 4e unfinished payment: with an expired login, what the camera left stays in the app's cache until the owner signs in again.
+- 4e unfinished payment: at twice the text size on a 360x640 screen, the line in an empty Add form leaves no room for the amount until a key is pressed.
 - 4e unfinished payment: the form keeps only the tab that is open; what was typed only on another tab isn't in the draft.
 - 4e unfinished payment: a loan's or a transfer's failed save closed with X is offered again; a schedule that failed after its payment isn't.
 - 4e unfinished payment needs a device check:
@@ -92,7 +94,10 @@ reviews → APK → merge to main after tests pass.
   5. Discard on the card: it goes, and stays away.
   6. Open the camera from the form, and swipe Budget away from Recents instead of taking the picture. The card is there; Continue shows the form.
   7. Take a photo in the usual way with a few large apps open. The form is still there, or the card offers it.
-  8. With the app lock on: the card shows only after unlocking. The largest font size.
+  8. With the app lock on: type something, leave for longer than the lock time, come back, cancel the fingerprint and press Back. The app closes. Open
+     it: it is still locked, and after unlocking the form is there, or the card.
+  9. The widget's + after swiping the app away during a payment: the line is there before the first key.
+  10. The largest font size.
 - 4d: `CaptureItemScreen` listens to `beforeRemove`, which this version of the router never sends, so its guard against going back twice after
   the phone's Back does nothing. Not seen to go wrong; check it with a slow action and Back.
 - 4e receipts: no zoom in the viewer; the see-through part of a PNG turns black; what the camera needs keeps the old permission to write files

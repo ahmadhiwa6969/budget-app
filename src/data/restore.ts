@@ -132,7 +132,7 @@ export async function replaceBudget(db: Db, budgetId: string, seen: BackupRows, 
   const capture = captureStore(db);
   const tx = createSqliteRepository(db, budgetId);
   let rows: BudgetRows;
-  let settleDraft: ((isCommitted: boolean) => Promise<void>) | undefined;
+  let settleDraft: ((isCommitted: boolean) => void) | undefined;
   const run = replaceBudgetRows(
     db,
     budgetId,
@@ -155,9 +155,9 @@ export async function replaceBudget(db: Db, budgetId: string, seen: BackupRows, 
   try {
     await run;
   } catch (e) {
-    await settleDraft?.(false);
+    settleDraft?.(false);
     throw e;
   }
-  await settleDraft?.(true);
+  settleDraft?.(true);
   capture.announce();
 }

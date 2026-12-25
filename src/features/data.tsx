@@ -20,6 +20,7 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
+import { holdPhotoSweeps } from '../platform/pickPhoto';
 import { allowDeciding, drainCaptures } from './capture/drain';
 import { readsApps, reconnectCapture } from './capture/reconnect';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
@@ -110,12 +111,13 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     if (native && db) return createReceiptQueue({ db, repo, budgetId, openFiles: openReceiptFiles(budgetId), remote });
     return createWebReceipts({ repo, remote });
   }, [repo, budgetId, userId, client, native, db]);
-  // The unfinished payment. Also without a budget, for what an earlier run left behind.
+  // The unfinished payment. With an account the database is open before the budget is known, or an expired login keeps it unknown:
+  // until then what an earlier run left is neither judged nor deleted.
   const drafts = useMemo(() => (native && db ? draftStore(db) : null), [native, db]);
   useEffect(() => {
     if (!drafts) return;
+    holdPhotoSweeps();
     const off = watchDraftPhotos(drafts);
-    void openDraft(drafts, budgetId);
     const appState = AppState.addEventListener('change', (s) => {
       if (s === 'active') void drafts.tidy();
     });
@@ -123,6 +125,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
       off();
       appState?.remove();
     };
+  }, [drafts]);
+  useEffect(() => {
+    if (drafts && budgetId) void openDraft(drafts, budgetId);
   }, [drafts, budgetId]);
   useEffect(() => {
     if (!receipts) return;

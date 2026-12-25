@@ -12,6 +12,7 @@ import { countUnsentPhotos } from '../data/receiptQueue';
 import { createSqliteRepository, type Db, getSetting, readOutbox, setSetting } from '../data/sqliteRepository';
 import type { Budget } from '../domain/types';
 import { supabase } from '../platform/supabase';
+import { forgetPhotoTemps } from '../platform/pickPhoto';
 import { cancelAllReminders } from '../platform/notifications';
 import { clearCapture, stopCapture } from './capture/clear';
 import { DATA_LEFT, dropCopies, PHOTOS_LEFT, saveUnsentBudget } from './restore/sessionCopies';
@@ -242,7 +243,10 @@ export function SessionProvider({
     async function wipe(): Promise<void> {
       patch({ user: null, budgetId: null, budgetUnknown: false });
       // At once, so that the form that closes now doesn't write it again. (A session that ends on its own keeps it, as it keeps the budget.)
-      if (native && dbRef.current) await draftStore(dbRef.current).drop();
+      if (native && dbRef.current) {
+        await draftStore(dbRef.current).drop();
+        await forgetPhotoTemps(); // also what the camera left, which nobody sweeps while there is no budget
+      }
       // Home-screen widgets and bill reminders must not keep showing the previous account's budget.
       await clearSignedOut(dbRef.current);
       await syncRef.current?.stop();

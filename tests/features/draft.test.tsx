@@ -43,11 +43,18 @@ jest.mock('../../src/data/sync/syncEngine', () => ({
   supabaseRemote: jest.fn(() => ({})),
 }));
 jest.mock('../../src/platform/widgets', () => ({ widgetsAvailable: false, clearAll: jest.fn(async () => {}) }));
+let mockUnlocks = true;
+jest.mock('expo-local-authentication', () => ({
+  SecurityLevel: { NONE: 0 },
+  getEnrolledLevelAsync: jest.fn(async () => 3),
+  authenticateAsync: jest.fn(async () => ({ success: mockUnlocks })),
+}));
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 
 import { readBudget, replaceBudget } from '../../src/data/restore';
 import { exclusive, getSetting, setSetting } from '../../src/data/sqliteRepository';
 import { today } from '../../src/data/serviceUtils';
+import { keepOnlyPhotoTemps } from '../../src/platform/pickPhoto';
 import { parseReceipts } from '../../src/domain/receipts';
 import type { BudgetSetting, Category, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
 
@@ -111,6 +118,7 @@ async function killed(meanwhile: () => unknown = () => {}) {
   const files = new Map(mockPhone.disk);
   await cleanup();
   await jest.advanceTimersByTimeAsync(20);
+  await keepOnlyPhotoTemps([]); // the next process remembers nothing
   mockPhone.disk.clear();
   for (const [path, f] of files) mockPhone.disk.set(path, f);
   appState = [];
@@ -176,6 +184,7 @@ beforeEach(() => {
   mockPhone = phoneFiles();
   mockCamera = phoneCamera(() => mockPhone);
   mockPending = null;
+  mockUnlocks = true;
   mockClient = null;
   mockEngine = fakeSyncEngine();
   disk = survivingDb();
@@ -573,6 +582,125 @@ describe('Add opened in another way', () => {
   });
 });
 
+describe('two forms open', () => {
+  /** 11 in the first; a link opens a second one over it, with 5. */
+  const two = async () => {
+    await open();
+    await add();
+    await type('1', '1');
+    await go('/add');
+    await settle();
+    await type('5');
+    await settle(1200);
+  };
+  const kept = async () => JSON.parse((await row()) ?? 'null')?.digits;
+
+  test('the background keeps what is typed in the one in front, however often', async () => {
+    await two();
+    expect(await kept()).toBe('5');
+    for (let i = 0; i < 3; i++) {
+      await toBackground();
+      await settle();
+      expect(await kept()).toBe('5');
+      await toFront();
+    }
+    await type('6');
+    await toBackground();
+    await restart();
+    await isOnCard('Unfinished payment · 56');
+  });
+
+  test('what was typed below just before the second one opened is kept until something is typed there', async () => {
+    await open();
+    await add();
+    await type('1', '1');
+    await go('/add'); // within the second after the last key
+    await settle();
+    await toBackground();
+    await restart();
+    await isOnCard('Unfinished payment · 11');
+  });
+
+  test('the second one closed with X: the first one is kept again', async () => {
+    await two();
+    await press('Close');
+    await settle(1200);
+    amountIs('11');
+    await toBackground();
+    await restart();
+    await isOnCard('Unfinished payment · 11');
+  });
+
+  test('a form that has gone does not write over a newer one, also when its camera answers', async () => {
+    let answer = (_: unknown) => {};
+    await open();
+    await add();
+    await type('9');
+    mockCamera.picker.launchCameraAsync.mockReturnValue(new Promise((r) => (answer = r)));
+    await takePhoto();
+    await settle();
+    await act(async () => router().replace('/plan'));
+    await settle();
+    await add();
+    await type('5');
+    await settle(1200);
+    await act(async () => answer({ canceled: false, assets: [{ uri: mockCamera.put('ImagePicker', jpeg(9)) }] }));
+    await settle(1200);
+    expect(await kept()).toBe('5');
+    expect(temps()).toEqual([]);
+  });
+});
+
+describe('the app lock', () => {
+  const lockedOver = async (screenIsUp: () => Promise<unknown>) => {
+    await open(undefined, { 'lock.enabled': 'true' });
+    await screenIsUp();
+    await toBackground();
+    await settle(61_000);
+    mockUnlocks = false;
+    await toFront();
+    await screen.findByText('Budget is locked');
+  };
+
+  test('Back leaves the app: the form behind it and its draft stay, and it is still locked', async () => {
+    const exit = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+    await lockedOver(async () => {
+      await add();
+      await type('9');
+    });
+    await back();
+    await settle(1200);
+    expect(exit).toHaveBeenCalledTimes(1);
+    screen.getByText('Budget is locked');
+    expect(await row()).not.toBeNull();
+    await toBackground();
+    await toFront(); // at once
+    await settle();
+    screen.getByText('Budget is locked');
+    mockUnlocks = true;
+    await press('Unlock');
+    await waitFor(() => expect(screen.queryByText('Budget is locked')).toBeNull());
+    amountIs('9');
+    exit.mockClear();
+    await back(); // now it is the form's again
+    await home();
+    expect(exit).not.toHaveBeenCalled();
+    expect(await row()).toBeNull();
+  });
+
+  test('closed while it is locked, and opened again: the draft is offered', async () => {
+    jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+    await lockedOver(async () => {
+      await add();
+      await type('9');
+    });
+    await back();
+    mockUnlocks = true;
+    await restart();
+    await isOnCard('Unfinished payment · 9');
+  });
+});
+
 describe('Continue in the empty form', () => {
   test('what was typed there just before does not take the place of the draft', async () => {
     await open();
@@ -654,6 +782,31 @@ describe('what is no longer there', () => {
     await press('From, Choose');
     await press(/^Safe/);
     amountIs('12.50');
+  });
+
+  test('the account of a split: its parts are emptied together with the amount', async () => {
+    await open();
+    await add();
+    await press(/^From/);
+    await press(/^Dollars/);
+    await type('1', '2');
+    await press('Split');
+    const pad = () => within(screen.getByTestId('split-keypad'));
+    for (const [part, keys] of [[1, '10'], [2, '2']] as const) {
+      await press(new RegExp(`^Part ${part}, `));
+      for (const k of keys) await fireEvent.press(pad().getByText(k));
+    }
+    await press('Done');
+    await toBackground();
+    const texts = async () => JSON.parse((await row())!).form.splits.map((p: { text: string }) => p.text);
+    expect(await texts()).toEqual(['10', '2']);
+    await restart(whileClosed(async (w) => w.s.closeAccount(w.dollars.id)));
+    await resume();
+    await press('From, Choose');
+    await press(/^Cash/);
+    amountIs('0');
+    await toBackground();
+    expect(await texts()).toEqual(['', '']);
   });
 
   test('the category and the payee', async () => {
@@ -758,6 +911,7 @@ describe('it goes with the data', () => {
     await type('9');
     await takePhoto();
     await screen.findByRole('button', { name: 'Photo' });
+    mockCamera.put('ImagePicker', jpeg(9)); // left by an earlier run
     await toBackground();
     expect(await row()).not.toBeNull();
     await type('8');
@@ -848,6 +1002,26 @@ describe('photos', () => {
     expect((await receipts())[0].transactionId).toBe(id);
   });
 
+  test('one whose draft is still waiting to be written is not deleted, whatever else happens', async () => {
+    await open();
+    await add();
+    await type('9');
+    await settle(1200);
+    let finish = () => {};
+    void exclusive(world.db, () => new Promise<void>((r) => (finish = r)));
+    await takePhoto();
+    await screen.findByRole('button', { name: 'Photo' });
+    await settle();
+    const leaving = act(async () => router().replace('/plan'));
+    await jest.advanceTimersByTimeAsync(100);
+    expect(temps()).toHaveLength(1);
+    await act(async () => finish());
+    await leaving;
+    await settle();
+    await resume();
+    await screen.findByRole('button', { name: 'Photo' });
+  });
+
   test('one that is gone from the phone is said', async () => {
     await withPhoto();
     await restart(() => mockPhone.disk.clear());
@@ -874,6 +1048,74 @@ describe('photos', () => {
       await saveWithPhoto();
       await waitFor(async () => expect(await receipts()).toHaveLength(1));
       await waitFor(() => expect(temps()).toEqual([]));
+    });
+
+    describe('signed in', () => {
+      const me = { id: 'u1', email: 'me@example.com' };
+      const cameraOpen = async () => {
+        mockClient = fakeSupabase({ user: me });
+        await open(undefined, { 'auth.userId': 'u1' });
+        await add();
+        await type('9');
+        await takePhoto();
+        await screen.findByRole('button', { name: 'Photo' });
+        cameraStaysOpen();
+        await takePhoto();
+        await settle();
+      };
+      const bothAreThere = async () => {
+        await isOnCard('9');
+        await settle(1200);
+        expect(temps()).toHaveLength(2);
+        await resume();
+        await screen.findByRole('button', { name: 'Photo 2 of 2' });
+      };
+
+      test('the picture comes, and the one from before stays', async () => {
+        await cameraOpen();
+        await restart(() => void (mockPending = delivered()));
+        await bothAreThere();
+      });
+
+      test('offline with an expired login: nothing is lost before the owner has signed in again', async () => {
+        await cameraOpen();
+        await killed(() => void (mockPending = delivered()));
+        mockClient = fakeSupabase({ user: null, lookupError: true });
+        await renderRouter(routes(), { initialUrl: '/plan' });
+        await settle(3000);
+        expect(screen.queryByRole('button', { name: 'Add transaction' })).toBeNull();
+        expect(await row()).not.toBeNull();
+        expect(temps()).toHaveLength(2);
+        expect(mockGetPending).not.toHaveBeenCalled();
+        const [listener] = mockClient.auth.onAuthStateChange.mock.calls[0];
+        await act(async () => listener('SIGNED_IN', { user: me }));
+        await settle();
+        await bothAreThere();
+      });
+    });
+
+    test('the empty form has the line before the first key; a picture that comes late still joins the payment', async () => {
+      await open();
+      await add();
+      await type('9');
+      cameraStaysOpen();
+      await takePhoto();
+      await settle();
+      const late = delivered();
+      await restart(() => void mockGetPending.mockResolvedValueOnce(null).mockResolvedValueOnce(late), '/add');
+      await screen.findByTestId('quick-add');
+      expect(screen.getByTestId('draft-row')).toHaveTextContent(/Unfinished payment · 9/);
+      await press('Continue the unfinished payment');
+      amountIs('9');
+      await type('5');
+      await toBackground();
+      expect(JSON.parse((await row())!)).toMatchObject({ digits: '95', isPicking: true }); // closed now, it is asked for again
+      await settle(1200);
+      await screen.findByRole('button', { name: 'Photo' });
+      await saveWithPhoto();
+      await waitFor(async () => expect(await receipts()).toHaveLength(1));
+      await waitFor(() => expect(temps()).toEqual([]));
+      expect(await row()).toBeNull();
     });
 
     test('nothing typed yet: the picture alone is the draft', async () => {

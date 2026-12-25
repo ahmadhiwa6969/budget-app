@@ -18,7 +18,7 @@ import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useSession } from '../session';
 import { useAction } from '../shared/useAction';
 import { useLeaveOnce } from '../shared/useLeaveOnce';
-import { draftPhotoOf } from './draftPhotos';
+import { claimLatePhoto, draftPhotoOf } from './draftPhotos';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { useEntrySave } from './entrySave';
 import { dateLabel, minorToDigits, nowTime } from './format';
@@ -148,7 +148,8 @@ function Editor({
     onDone();
   };
   const save = useEntrySave(onDone);
-  const photos = usePhotos({ resumed: resumed?.photos, onPicking: keeper.picking });
+  const [late] = useState(() => claimLatePhoto(drafts, resumed?.id));
+  const photos = usePhotos({ resumed: resumed?.photos, late, onPicking: keeper.picking });
   // The currency of an amount that a favourite filled in; null for a typed one. Here, not in the form: it has to outlast
   // a look at another tab.
   const filledIn = useRef<CurrencyCode | null>(resumed?.filledIn ?? null);
@@ -169,7 +170,9 @@ function Editor({
     },
     onCurrency: (c) => {
       shownCurrency.current = c;
-      if (filledIn.current && filledIn.current !== c) putAmount('', null);
+      if (!filledIn.current || filledIn.current === c) return false;
+      putAmount('', null);
+      return true;
     },
     name,
     setName: unlessSaving(setName),

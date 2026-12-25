@@ -22,9 +22,10 @@ export async function pickPhoto(_source: PhotoSource, onOpen: () => void): Promi
 
 /** The browser has no files to delete, and keeps no unfinished payment. */
 export async function deletePhotoTemps(): Promise<void> {}
-export function forgetPicker(): void {}
+export const holdPhotoSweeps = () => async () => {};
+export async function forgetPhotoTemps(): Promise<void> {}
 export const photoFileName = (uri: string) => uri;
-export function keepPhotoTemps(_names: string[]): void {}
+export function keepPhotoTemps(_form: object, _names: string[]): void {}
 export async function keepOnlyPhotoTemps(_names: string[]): Promise<void> {}
 export async function openPhotoTemp(_photo: { file: string; width: number; height: number }): Promise<PreparedPhoto | null> {
   return null;
