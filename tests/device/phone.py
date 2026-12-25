@@ -128,7 +128,7 @@ class Phone:
         """What Android draws over the app: `navigationBars`, and `ime` while the keyboard is open."""
         found: dict[str, Box] = {}
         for kind, frame, shown in re.findall(
-            r"InsetsSource[^\n]*?m?type=(\w+) m?frame=(\[[-\d,]+\]\[[-\d,]+\]) m?visible=(true|false)", self.sh("dumpsys window displays"), re.I
+            r"InsetsSource[^\n]*?m?type=(\w+) m?frame=(\[[-\d,]+\]\[[-\d,]+\]) (?:visibleFrame=\S+ )?m?visible=(true|false)", self.sh("dumpsys window displays"), re.I
         ):
             if shown == "true" and kind not in found and _box(frame)[3] > _box(frame)[1]:
                 found[kind] = _box(frame)

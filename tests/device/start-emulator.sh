@@ -29,7 +29,8 @@ nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot
 
 timeout 60 adb wait-for-device
 timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
-adb root && adb wait-for-device # to read what the app shares, and its log
+# To read what the app shares. adb starts anew on the phone for it, and isn't there at once.
+timeout 60 bash -c 'until [ "$(adb shell id -u)" = 0 ]; do adb root || true; adb wait-for-device; sleep 1; done'
 
 adb shell "
   settings put global window_animation_scale 0
