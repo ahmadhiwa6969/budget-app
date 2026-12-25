@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from 'react-native';
 import { createMemoryRepository } from '../data/memoryRepository';
 import { createRateServices } from '../data/rateServices';
+import { type DraftStore, draftStore } from '../data/draftStore';
 import { createReceiptQueue } from '../data/receiptQueue';
 import { supabaseReceipts } from '../data/receiptRemote';
 import type { ReceiptStore } from '../data/receiptStore';
@@ -19,13 +20,14 @@ import { rateGetter } from '../domain/rates';
 import type { Account, Assignment, Category, RateEntry, Subtransaction, Transaction } from '../domain/types';
 import { type TipStore, TipStoreProvider } from '../ui/components';
 import { widgetsAvailable } from '../platform/widgets';
+import { holdPhotoSweeps } from '../platform/pickPhoto';
 import { allowDeciding, drainCaptures } from './capture/drain';
 import { readsApps, reconnectCapture } from './capture/reconnect';
 import { autoEnterSafely, runAfterFirstSyncRun, runAfterNextSyncRun } from './schedules/autoEnter';
 import type { RestoreDeps } from './restore/restore';
-import { deletePhotoTemps } from '../platform/pickPhoto';
 import { openReceiptFiles } from '../platform/receiptFiles';
 import { documentsFolder } from '../platform/restoreCopies';
+import { openDraft, watchDraftPhotos } from './transactions/draftPhotos';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
@@ -85,6 +87,7 @@ const SyncCtx = createContext<SyncState>(IDLE_SYNC);
 export type DataStatus = { ready: boolean; error: string | null; retry(): void };
 const CheckCapturesCtx = createContext<() => void>(() => {});
 const SettleCtx = createContext<() => Promise<void>>(async () => {});
+const DraftCtx = createContext<DraftStore | null>(null);
 const ReceiptsCtx = createContext<ReceiptStore | null>(null);
 const StatusCtx = createContext<DataStatus>({ ready: false, error: null, retry: () => {} });
 
@@ -108,9 +111,24 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     if (native && db) return createReceiptQueue({ db, repo, budgetId, openFiles: openReceiptFiles(budgetId), remote });
     return createWebReceipts({ repo, remote });
   }, [repo, budgetId, userId, client, native, db]);
+  // The unfinished payment. With an account the database is open before the budget is known, or an expired login keeps it unknown:
+  // until then what an earlier run left is neither judged nor deleted.
+  const drafts = useMemo(() => (native && db ? draftStore(db) : null), [native, db]);
   useEffect(() => {
-    if (native) void deletePhotoTemps().catch(() => undefined);
-  }, [native]);
+    if (!drafts) return;
+    holdPhotoSweeps();
+    const off = watchDraftPhotos(drafts);
+    const appState = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void drafts.tidy();
+    });
+    return () => {
+      off();
+      appState?.remove();
+    };
+  }, [drafts]);
+  useEffect(() => {
+    if (drafts && budgetId) void openDraft(drafts, budgetId);
+  }, [drafts, budgetId]);
   useEffect(() => {
     if (!receipts) return;
     receipts.start();
@@ -415,7 +433,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
             <TipStoreProvider store={tipStore}>
               <CheckCapturesCtx.Provider value={checkCapturesNow}>
                 <SettleCtx.Provider value={settleNow}>
-                  <ReceiptsCtx.Provider value={receipts}>{children}</ReceiptsCtx.Provider>
+                  <ReceiptsCtx.Provider value={receipts}>
+                    <DraftCtx.Provider value={budgetId ? drafts : null}>{children}</DraftCtx.Provider>
+                  </ReceiptsCtx.Provider>
                 </SettleCtx.Provider>
               </CheckCapturesCtx.Provider>
               {status.ready && loaded && budgetId && widgetsAvailable ? (
@@ -502,6 +522,11 @@ export function useReceiptStore(): ReceiptStore {
   const store = useContext(ReceiptsCtx);
   if (!store) throw new Error('Budget data is not loaded yet (check useDataReady() first).');
   return store;
+}
+
+/** Where an unfinished payment is kept; null on the web, where closing the tab is a choice. */
+export function useDraftStore(): DraftStore | null {
+  return useContext(DraftCtx);
 }
 
 export function useServices(): Services {

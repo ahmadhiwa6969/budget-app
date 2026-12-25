@@ -4,6 +4,7 @@ import { occurrenceAt, occurrenceId } from '../domain/schedule';
 import type { Assignment } from '../domain/types';
 import { uuidv7 } from 'uuidv7';
 import { captureStore } from './captureStore';
+import { draftStore } from './draftStore';
 import { createMemoryRepository } from './memoryRepository';
 import { ALL_TABLES, type TableName, type UpsertInput } from './repository';
 import { createServices } from './services';
@@ -125,13 +126,14 @@ const withoutTime = ({ updatedAt: _, ...row }: Row): Row => row;
 /**
  * Replaces the budget by `next` in one transaction, if it is still exactly `seen` (from `readBudget`), else throws
  * BudgetChanged. Every write counts as a change, whoever made it: each gives its row a new time. Links of captured payments to
- * transactions that go away are cleared with it. Any failure leaves the budget as it was.
+ * transactions that go away are cleared with it, and the unfinished payment goes. Any failure leaves the budget as it was.
  */
 export async function replaceBudget(db: Db, budgetId: string, seen: BackupRows, next: BackupRows): Promise<void> {
   const capture = captureStore(db);
   const tx = createSqliteRepository(db, budgetId);
   let rows: BudgetRows;
-  await replaceBudgetRows(
+  let settleDraft: ((isCommitted: boolean) => void) | undefined;
+  const run = replaceBudgetRows(
     db,
     budgetId,
     (stored) => {
@@ -147,7 +149,15 @@ export async function replaceBudget(db: Db, budgetId: string, seen: BackupRows, 
         if (!sameRows(rows[t].map(withoutTime), written.map(withoutTime))) throw new Error('The rows were not written as they are in the backup.');
       }
       await capture.inTransaction.settleLost();
+      settleDraft = await draftStore(db).dropInTransaction();
     },
   );
+  try {
+    await run;
+  } catch (e) {
+    settleDraft?.(false);
+    throw e;
+  }
+  settleDraft?.(true);
   capture.announce();
 }

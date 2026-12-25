@@ -57,8 +57,8 @@ export async function existingCategory(repo: Repository, id: string | undefined)
   return c;
 }
 
-/** Writes one loan entry; returns its row (the from-side one of a transfer). */
-export async function writeLoan(repo: Repository, services: Services, e: LoanInput): Promise<Transaction> {
+/** Writes one loan entry, and `also` in the same transaction; returns its row (the from-side one of a transfer). */
+export async function writeLoan(repo: Repository, services: Services, e: LoanInput, also?: () => Promise<void>): Promise<Transaction> {
   const { id, amount, date, time, name } = e;
   if (owesMe(e.kind)) {
     await openAccount(repo, e.accountId);
@@ -72,7 +72,7 @@ export async function writeLoan(repo: Repository, services: Services, e: LoanInp
       time,
       name,
       rateMilli: e.rateMilli,
-    });
+    }, also);
   }
   const borrowed = e.kind === 'borrowed';
   if (!borrowed && !e.categoryId) throw new Error('Pick a category');
@@ -92,7 +92,7 @@ export async function writeLoan(repo: Repository, services: Services, e: LoanInp
     date,
     time,
     name,
-  });
+  }, also);
   return rows[0];
 }
 

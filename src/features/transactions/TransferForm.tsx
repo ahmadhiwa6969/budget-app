@@ -33,24 +33,29 @@ export function TransferForm({ common }: { common: FormCommon }) {
   const { run, busy, error } = useAction();
   const peer = edit ? data.transactions.find((t) => t.id === edit.transferPeerId) : undefined;
   const [fromRow, toRow] = edit && peer ? (edit.amount < 0 ? [edit, peer] : [peer, edit]) : [undefined, undefined];
-  const [fromId, setFromId] = useState(fromRow?.accountId ?? common.defaultAccountId);
-  const [toId, setToId] = useState<string | null>(toRow?.accountId ?? null);
+  const [resumed] = useState(() => (common.resumed.current?.kind === 'transfer' ? common.resumed.current : null));
+  const [fromId, setFromId] = useState(resumed ? resumed.fromId : (fromRow?.accountId ?? common.defaultAccountId));
+  const [toId, setToId] = useState<string | null>(resumed?.toId ?? toRow?.accountId ?? null);
   const accounts = openAccounts(data.accounts);
   const from = data.accounts.find((a) => a.id === fromId);
   const to = data.accounts.find((a) => a.id === toId);
-  const [fee, setFee] = useState('');
-  const [received, setReceived] = useState(() => (toRow && to ? minorToDigits(toRow.amount, to.currency) : ''));
-  const [categoryId, setCategoryId] = useState<string | null>(fromRow?.categoryId ?? toRow?.categoryId ?? null);
-  const [asShortcut, setAsShortcut] = useState(false);
+  const [fee, setFee] = useState(resumed?.fee ?? '');
+  const [received, setReceived] = useState(() => resumed?.received ?? (toRow && to ? minorToDigits(toRow.amount, to.currency) : ''));
+  const [categoryId, setCategoryId] = useState<string | null>(resumed?.categoryId ?? fromRow?.categoryId ?? toRow?.categoryId ?? null);
+  const [asShortcut, setAsShortcut] = useState(resumed?.asShortcut ?? false);
   const [target, setTarget] = useState<Field>('amount');
   const [picking, setPicking] = useState(false);
   // Set once addTransfer succeeds, so a failed shortcut save can never add the transfer twice.
   const added = useRef(false);
   const [saved, setSaved] = useState(false);
 
-  const fromCur = from?.currency ?? 'IQD';
+  const fromCur = from?.currency ?? common.emptyCurrency ?? 'IQD';
   const toCur = to?.currency ?? fromCur;
-  useLayoutEffect(() => common.onCurrency(fromCur));
+  useLayoutEffect(() => {
+    common.onCurrency(fromCur);
+    const isTyped = fromId !== common.defaultAccountId || toId !== null || fee !== '' || received !== '' || asShortcut;
+    common.keeper.form({ kind: 'transfer', fromId, toId, fee, received, categoryId, asShortcut }, isTyped, [from, to]);
+  });
   const digits = fitDigits(common.digits, fromCur);
   const amount = keypadToMinor(digits, fromCur);
   const feeMinor = keypadToMinor(fitDigits(fee, fromCur), fromCur);
@@ -136,8 +141,10 @@ export function TransferForm({ common }: { common: FormCommon }) {
       } else {
         if (!added.current) {
           // A schedule enters this first occurrence itself.
-          if (scheduleInput) await services.createSchedule(scheduleInput);
-          else await services.addTransfer({ ...input, fee: feeMinor || undefined });
+          await common.keeper.save(async (also) => {
+            if (scheduleInput) await services.createSchedule(scheduleInput, undefined, also);
+            else await services.addTransfer({ ...input, fee: feeMinor || undefined }, also);
+          });
           added.current = true;
         }
         if (asShortcut) {

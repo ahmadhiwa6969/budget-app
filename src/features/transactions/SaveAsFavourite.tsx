@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
+import type { EntryDraft } from '../../domain/draft';
 import { FAVOURITE_LIMIT, FAVOURITE_LIMIT_REACHED } from '../../domain/favourites';
 import { useReveal } from '../../ui/components';
 import { useServices } from '../data';
@@ -18,15 +19,15 @@ const FAILED = {
  * `Save as favourite` of the Expense and Income form, and the saving itself: first the payment, once, then the
  * favourite and the photos, each whatever becomes of the other. `startName` is the name until the owner types one.
  */
-export function useSaveAsFavourite(common: FormCommon, { canOffer, startName }: { canOffer: boolean; startName: string }) {
+export function useSaveAsFavourite(common: FormCommon, { canOffer, startName, resumed }: { canOffer: boolean; startName: string; resumed?: EntryDraft['favourite'] }) {
   const services = useServices();
   const entry = common.save;
   const { photos } = common;
   const { written } = entry;
   const isLeft = entry.unfinished?.left === 'extras' && entry.unfinished.isFavouriteLeft;
-  const [wanted, setWanted] = useState(false);
-  const [typedName, setName] = useState<string | null>(null);
-  const [remember, setRemember] = useState(true);
+  const [wanted, setWanted] = useState(resumed?.wanted ?? false);
+  const [typedName, setName] = useState<string | null>(resumed?.name ?? null);
+  const [remember, setRemember] = useState(resumed?.remember ?? true);
 
   const isOffered = canOffer || isLeft;
   const isFull = common.favourites.length >= FAVOURITE_LIMIT;
@@ -85,6 +86,8 @@ export function useSaveAsFavourite(common: FormCommon, { canOffer, startName }: 
     setName: entry.unlessSaving(setName),
     remember,
     setRemember,
+    /** As the draft of the payment keeps them. */
+    choices: { wanted, name: typedName, remember },
     save,
     isReady: !isOn || name.trim() !== '',
     /** The button once the payment is saved: it says what it still does. */

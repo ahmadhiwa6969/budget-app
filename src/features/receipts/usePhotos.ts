@@ -4,7 +4,9 @@ import { uuidv7 } from 'uuidv7';
 import { NOT_A_PHOTO, PHOTO_TOO_BIG } from '../../data/receiptStore';
 import { PHOTO_NOT_SENT, PHOTO_NOT_TAKEN } from '../../data/receiptsWeb';
 import { RECEIPT_LIMIT_REACHED } from '../../domain/receipts';
-import { type PhotoSource, pickPhoto, type PreparedPhoto } from '../../platform/pickPhoto';
+import type { DraftPhoto } from '../../domain/draft';
+import type { LatePhoto } from '../transactions/draftPhotos';
+import { openPhotoTemp, type PhotoSource, pickPhoto, type PreparedPhoto } from '../../platform/pickPhoto';
 import { PHOTO_NOT_SAVED } from '../../platform/receiptFiles';
 import { useReceiptActions } from './useReceipts';
 
@@ -14,6 +16,7 @@ type Removed = { id: string; draft: PhotoDraft | null };
 
 const NOT_ADDED = "The photo couldn't be added. Try again.";
 const NOT_REMOVED = "The photo couldn't be removed. Try again.";
+const GONE = 'A photo of this payment is no longer on this phone. Add it again.';
 const NOT_UNDONE = "The photo couldn't be brought back. Try again.";
 const OWN_WORDS = [NOT_A_PHOTO, PHOTO_TOO_BIG, PHOTO_NOT_SENT, PHOTO_NOT_TAKEN, PHOTO_NOT_SAVED, RECEIPT_LIMIT_REACHED];
 /** Other errors come from the database or the server. */
@@ -25,14 +28,20 @@ const SLOW_MS = 700;
 /**
  * The photos of a payment while its form is open. It lives in the screen around the form, for they outlast a look at another tab.
  * With `transactionId` they are added at once; without, send() does it once the payment is saved. A photo that is picked while the
- * payment is being saved goes with it.
+ * payment is being saved goes with it. `resumed`: those of an unfinished payment; `late`: one more that Android may still deliver. `onPicking` hears when the camera or the picker opens and
+ * when it has answered.
  */
-export function usePhotos() {
+export function usePhotos({
+  resumed = [],
+  late = null,
+  onPicking,
+}: { resumed?: DraftPhoto[]; late?: LatePhoto | null; onPicking?: (isPicking: boolean) => void } = {}) {
   const { add, remove, undoRemove } = useReceiptActions();
   // The list itself is a ref: a save goes on after the screen has closed.
   const list = useRef<PhotoDraft[]>([]);
   const [drafts, setDrafts] = useState<PhotoDraft[]>([]);
   const [isPreparing, setPreparing] = useState(false);
+  const [isOpening, setOpening] = useState(resumed.length > 0 || late !== null);
   const [isSlow, setSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Removed | null>(null);
@@ -58,6 +67,35 @@ export function usePhotos() {
       undoable.current?.discard();
     };
   }, []);
+
+  // Taken as they are when the form opens. A save waits for them, as for one that is being made small.
+  const first = useRef({ resumed, late, onPicking });
+  first.current.onPicking = onPicking;
+  useEffect(() => {
+    const { resumed, late } = first.current;
+    if (!resumed.length && !late) return;
+    const open = async () => {
+      const found = await Promise.all(resumed.map(openPhotoTemp));
+      const there = found.flatMap((p, i): PhotoDraft[] => (p ? [{ ...p, id: resumed[i].id, isSending: false, error: null }] : []));
+      if (!isMounted.current) for (const d of there) d.discard();
+      if (there.length < resumed.length) setError(GONE);
+      update(there);
+      const last = await late;
+      // The draft can have got it already when it was opened.
+      if (last && !resumed.some((p) => p.id === last.id)) {
+        if (!isMounted.current) last.discard();
+        update([...list.current, { ...last, isSending: false, error: null }]);
+      }
+      preparing.current = null;
+      isPicking.current = false;
+      setPreparing(false);
+      setOpening(false);
+      return there.length === resumed.length;
+    };
+    isPicking.current = true; // not now
+    setPreparing(true);
+    preparing.current = open();
+  }, [update]);
 
   /** True when it is with the payment. Twice at a time is once. */
   const sendOne = useCallback(
@@ -126,6 +164,7 @@ export function usePhotos() {
           isPicking.current = true;
           preparing.current = new Promise((resolve) => (done = resolve));
           setPreparing(true);
+          first.current.onPicking?.(true);
           onOpen?.();
         });
         if (result.state === 'refused') return { canAskAgain: result.canAskAgain };
@@ -143,6 +182,7 @@ export function usePhotos() {
         isPicking.current = false;
         preparing.current = null;
         setPreparing(false);
+        first.current.onPicking?.(false);
         done(isReady);
       }
       return null;
@@ -180,8 +220,8 @@ export function usePhotos() {
   }, [removed, setUndoable, undoRemove, update]);
 
   return useMemo(
-    () => ({ drafts, isPreparing, isSlow, error, canUndo: removed !== null, pick, send, remove: removePhoto, undo }),
-    [drafts, isPreparing, isSlow, error, removed, pick, send, removePhoto, undo],
+    () => ({ drafts, isOpening, isPreparing, isSlow, error, canUndo: removed !== null, pick, send, remove: removePhoto, undo }),
+    [drafts, isOpening, isPreparing, isSlow, error, removed, pick, send, removePhoto, undo],
   );
 }
 export type Photos = ReturnType<typeof usePhotos>;

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { StyleSheet, Text, View } from 'react-native';
 import { isInflowCategory, today } from '../../data/serviceUtils';
 import type { CurrencyCode } from '../../domain/currency';
+import type { DraftForm } from '../../domain/draft';
 import { type Favourite, fillFrom } from '../../domain/favourites';
 import { keypadToMinor } from '../../domain/keypad';
 import { parseRate } from '../../domain/money';
@@ -28,6 +29,7 @@ import { SaveAsFavourite, useSaveAsFavourite } from './SaveAsFavourite';
 import { SavedPayment } from './SavedPayment';
 import { SplitEditor } from './SplitEditor';
 import { checkSplits, draftsOf, EMPTY_PART, isOffInDinars, isSameSplit, partsToSave, splitCategories, type SplitDraft } from './splits';
+import type { DraftKeeper } from './useDraftKeeper';
 import { categoryName, onBudgetAccounts, payeeNamed, type QuickAddData, suggestedCategories } from './useQuickAddDefaults';
 
 /** State shared by every tab of the add screen (kept when switching tabs). */
@@ -39,8 +41,8 @@ export type FormCommon = {
   setDigits: (d: string) => void;
   /** The amount a favourite gives, in the currency the form then has. Null (it gives none) leaves an amount typed in that currency. */
   fillDigits: (d: string | null, from: CurrencyCode, to: CurrencyCode) => void;
-  /** Told by every tab: an amount that a favourite filled in is cleared when the form's currency is another one. */
-  onCurrency: (c: CurrencyCode) => void;
+  /** Told by every tab: an amount that a favourite or a draft filled in is cleared when the form's currency is another one. True then. */
+  onCurrency: (c: CurrencyCode) => boolean;
   name: string;
   setName: (s: string) => void;
   date: string;
@@ -57,6 +59,12 @@ export type FormCommon = {
   save: EntrySave;
   /** The photos of the receipt (kept when switching tabs). */
   photos: Photos;
+  /** Told by every tab what it holds; it also lets the payment be saved, together with the end of its draft. */
+  keeper: DraftKeeper;
+  /** What the form starts with when an unfinished payment is continued. Null on every tab that is opened after that. */
+  resumed: React.RefObject<DraftForm | null>;
+  /** The currency while no account is chosen, when a draft has lost its own: the amount stays what it was. */
+  emptyCurrency: CurrencyCode | null;
   onDone: () => void;
 };
 
@@ -66,26 +74,30 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const services = useServices();
   const budget = useBudget(today().slice(0, 7));
   const { run, busy, error } = useAction();
-  const [accountId, setAccountId] = useState(edit?.accountId ?? common.defaultAccountId);
-  const [payee, setPayee] = useState(() => data.payees.find((p) => p.id === edit?.payeeId)?.name ?? '');
-  const [categoryId, setCategoryId] = useState<string | null>(edit?.categoryId ?? null);
+  const [resumed] = useState(() => (common.resumed.current?.kind === 'entry' ? common.resumed.current : null));
+  const [accountId, setAccountId] = useState(resumed ? resumed.accountId : (edit?.accountId ?? common.defaultAccountId));
+  const [payee, setPayee] = useState(() => resumed?.payee ?? data.payees.find((p) => p.id === edit?.payeeId)?.name ?? '');
+  const [categoryId, setCategoryId] = useState<string | null>(resumed?.categoryId ?? edit?.categoryId ?? null);
   // Chosen by the user (picker, suggestion chip) or loaded with the edited row: a payee's default won't replace it.
-  const [explicit, setExplicit] = useState(!!edit);
-  const [rateText, setRateText] = useState<string | null>(null);
+  const [explicit, setExplicit] = useState(resumed?.explicit ?? !!edit);
+  const [rateText, setRateText] = useState<string | null>(resumed?.rateText ?? null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
   const { written, unfinished, unlessSaving } = common.save;
   const { photos } = common;
 
   const account = data.accounts.find((a) => a.id === accountId);
-  const currency = account?.currency ?? 'IQD';
-  useLayoutEffect(() => common.onCurrency(currency));
+  const currency = account?.currency ?? common.emptyCurrency ?? 'IQD';
+  useLayoutEffect(() => {
+    // The parts belong to the amount.
+    if (common.onCurrency(currency)) setSplits((s) => s && s.map((p) => ({ ...p, text: '' })));
+  });
   // The split as the form opened with it: what the user leaves alone isn't written.
   const [stored] = useState<SplitDraft[] | null>(() =>
     edit?.kind === 'split'
       ? draftsOf(data.subtransactions.filter((s) => s.transactionId === edit.id), edit.amount, currency)
       : null,
   );
-  const [splits, setSplits] = useState(stored);
+  const [splits, setSplits] = useState(resumed ? resumed.splits : stored);
   // Once a save of the parts was tried, the web can hold half of it: from then on all of them are written.
   const [isWriteTried, setWriteTried] = useState(false);
 
@@ -122,10 +134,23 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
     setCategoryId(id);
     setExplicit(true);
   };
+  const { keeper } = common;
   const favourite = useSaveAsFavourite(common, {
+    resumed: resumed?.favourite,
     // With Repeat, or entered by a schedule, it is a bill.
     canOffer: canRepeat && !repeat.rule,
     startName: payee.trim() || (selected ? categoryName(selected) : ''),
+  });
+  useLayoutEffect(() => {
+    const isTyped =
+      payee !== '' || explicit || rateText !== null || splits !== null || favourite.choices.wanted || accountId !== common.defaultAccountId;
+    const payeeId = payeeNamed(data.payees, payee)?.id ?? null;
+    const parts = splits && splits.map(({ categoryId, text, note }) => ({ categoryId, text, note }));
+    keeper.form(
+      { kind: 'entry', accountId, payee, payeeId, categoryId, explicit, rateText, splits: parts, favourite: favourite.choices },
+      isTyped,
+      [account],
+    );
   });
   const fill = unlessSaving((f: Favourite) => {
     const filled = fillFrom(f, { ...data, defaultAccountId: common.defaultAccountId });
@@ -194,7 +219,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       if (!edit && scheduleInput && (rate !== undefined || written.current)) {
         // A schedule has no rate: today's row is added at the rate shown, then becomes occurrence 0.
         // Later occurrences use the rate stored when they are entered.
-        const first = await services.addTransaction(row);
+        const first = await keeper.save((also) => services.addTransaction(row, also));
         written.current = { row: first, left: 'schedule' };
         try {
           await services.createSchedule({ ...scheduleInput, firstTransactionId: first.id });
@@ -205,13 +230,13 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         return first;
       } else if (!edit && scheduleInput) {
         // The schedule enters this first occurrence (and any other due ones) itself.
-        const { id, accountId, categoryId, payeeId, name: note } = await services.createSchedule(scheduleInput);
+        const { id, accountId, categoryId, payeeId, name: note } = await keeper.save((also) => services.createSchedule(scheduleInput, undefined, also));
         if (!isEnteredNow) return null;
         // Not read back: the schedule is saved, and nothing may make a retry save it again.
         const first = { id: occurrenceId(id, common.date), date: common.date, time: null, rateMilli: 1000 };
         return { ...first, accountId, categoryId, payeeId, name: note, amount };
       } else if (!edit) {
-        return services.addTransaction(row);
+        return keeper.save((also) => services.addTransaction(row, also));
       } else {
         const force = edit.cleared === 'reconciled';
         // After a try that failed, the stored rate can be the one of that try.

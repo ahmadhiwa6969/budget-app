@@ -28,6 +28,7 @@ import { CapturedCard } from '../capture/CapturedCard';
 import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
 import { ReviewCard } from '../review/ReviewCard';
 import { useRows } from '../shared/useRows';
+import { UnfinishedCard } from '../transactions/UnfinishedPayment';
 
 type Filter = 'all' | 'under' | 'over';
 type Sheet = { kind: 'assign' | 'move' | 'cover'; id: string } | { kind: 'auto' } | null;
@@ -183,6 +184,7 @@ export function PlanScreen() {
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
             <View>
+              <UnfinishedCard />
               <ReviewCard />
               <CapturedCard transactions={transactions} />
               {view && view.needsCategory !== 0 ? (

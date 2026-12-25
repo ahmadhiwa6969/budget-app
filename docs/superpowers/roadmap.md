@@ -27,6 +27,8 @@ reviews → APK → merge to main after tests pass.
   sheet and the form say what is missing. An edit keeps the notes and writes only the parts that changed.
 - 4e (part): photos of receipts (**not yet checked on a phone**). Up to 3 on an expense or income: take or choose one, open it, remove it with
   Undo. The payment is always saved first. Made small and without place or camera details; private, synced, and kept on the phone offline.
+- 4e (part): an unfinished payment is kept (**not yet checked on a phone**). When Android closes the app during a new payment, Plan offers
+  `Unfinished payment · 47,250` with Continue and Discard, for a day. Its prepared photos come back too. Only on the phone, never synced.
 - 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 
@@ -75,8 +77,29 @@ reviews → APK → merge to main after tests pass.
 - 4c: scheduling one of a payee's bills hides suggestions for its others (Ruling 3; could block by payee plus similar amount).
 - 4c: a `budget_settings` pull failure marks the whole sync as failed, as for every synced table: apply 0003 before the app update.
 - 4e receipts: apply 0004 (the private bucket) before the app update. Without it photos wait on the phone and nothing else is affected.
-- 4e receipts: if Android closes the app while the camera is open, the typed form is lost (the photo goes with no payment). Keeping a draft of the
-  form would be the remedy. With the developer option "Don't keep activities" the camera's answer never comes until the app is restarted.
+- 4e unfinished payment: if Android stops the whole app while the camera is open, the form comes back but usually not the picture that was being
+  taken: Android hands it over only when it had closed the screen in an orderly way.
+- 4e unfinished payment: if the app is closed in the seconds between saving a payment and adding its photos, the payment is there without them.
+- 4e unfinished payment: what was typed in the last second before a crash is lost. Going to the background first loses nothing.
+- 4e unfinished payment: with an expired login, what the camera left stays in the app's cache until the owner signs in again.
+- 4e unfinished payment: at twice the text size on a 360x640 screen, the line in an empty Add form leaves no room for the amount until a key is pressed.
+- 4e unfinished payment: the form keeps only the tab that is open; what was typed only on another tab isn't in the draft.
+- 4e unfinished payment: a loan's or a transfer's failed save closed with X is offered again; a schedule that failed after its payment isn't.
+- 4e unfinished payment needs a device check:
+  1. Add: type 47,250, a payee and a category. Press Home, open Recents and swipe Budget away. Open it: Plan has the card. Continue: all is there. Save:
+     one payment, and no card after swiping it away again.
+  2. The same with a photo that shows in the form already; and with a split, a transfer with a fee and a loan.
+  3. The same, started from the widget's + instead of the app. Open Budget from its icon: the card, or the line in the empty form, offers it.
+  4. Type something and close with X, then with the phone's Back: no card, also after swiping the app away.
+  5. Discard on the card: it goes, and stays away.
+  6. Open the camera from the form, and swipe Budget away from Recents instead of taking the picture. The card is there; Continue shows the form.
+  7. Take a photo in the usual way with a few large apps open. The form is still there, or the card offers it.
+  8. With the app lock on: type something, leave for longer than the lock time, come back, cancel the fingerprint and press Back. The app closes. Open
+     it: it is still locked, and after unlocking the form is there, or the card.
+  9. The widget's + after swiping the app away during a payment: the line is there before the first key.
+  10. The largest font size.
+- 4d: `CaptureItemScreen` listens to `beforeRemove`, which this version of the router never sends, so its guard against going back twice after
+  the phone's Back does nothing. Not seen to go wrong; check it with a slow action and Back.
 - 4e receipts: no zoom in the viewer; the see-through part of a PNG turns black; what the camera needs keeps the old permission to write files
   on Android 9 and older only.
 - 4e receipts: with text at twice the size on a 360x640 screen, the Edit form has no room left between Flag and Save, so its fields and photos can't

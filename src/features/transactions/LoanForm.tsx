@@ -38,18 +38,20 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
   const services = useServices();
   const budget = useBudget(today().slice(0, 7));
   const { run, busy, error } = useAction();
-  const [kind, setKind] = useState(initialKind);
+  const [resumed] = useState(() => (common.resumed.current?.kind === 'loan' ? common.resumed.current : null));
+  const [kind, setKind] = useState<LoanKind>(resumed?.loan ?? initialKind);
   // One pick per side, so switching between the choices keeps both.
-  const [picks, setPicks] = useState<{ owesMe: string | null; iOwe: string | null }>({ owesMe: null, iOwe: null });
+  const [picks, setPicks] = useState<{ owesMe: string | null; iOwe: string | null }>({ owesMe: resumed?.owesMe ?? null, iOwe: resumed?.iOwe ?? null });
   const accounts = onBudgetAccounts(data.accounts);
-  const [accountId, setAccountId] = useState(() =>
+  const [startAccountId] = useState(() =>
     accounts.some((a) => a.id === common.defaultAccountId)
       ? common.defaultAccountId
       : defaultAccountId(data.accounts, data.transactions),
   );
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [received, setReceived] = useState('');
-  const [rateText, setRateText] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState(resumed ? resumed.accountId : startAccountId);
+  const [categoryId, setCategoryId] = useState<string | null>(resumed?.categoryId ?? null);
+  const [received, setReceived] = useState(resumed?.received ?? '');
+  const [rateText, setRateText] = useState<string | null>(resumed?.rateText ?? null);
   const [target, setTarget] = useState<'amount' | 'received'>('amount');
   const [sheet, setSheet] = useState<'person' | 'account' | 'category' | null>(null);
 
@@ -65,10 +67,16 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
 
   // The amount leaves `from`: the person's account when borrowing, else the user's.
   const [from, to] = borrowed ? [personAccount, account] : [account, personAccount];
-  const fromCur = (from ?? account)?.currency ?? 'IQD';
+  const fromCur = from?.currency ?? common.emptyCurrency ?? account?.currency ?? 'IQD';
   const toCur = to?.currency ?? fromCur;
   const cross = !!from && !!to && fromCur !== toCur;
-  useLayoutEffect(() => common.onCurrency(fromCur));
+  useLayoutEffect(() => {
+    common.onCurrency(fromCur);
+    const isTyped =
+      picks.owesMe !== null || picks.iOwe !== null || accountId !== startAccountId || categoryId !== null || received !== '' || rateText !== null;
+    const iOwe = data.accounts.find((a) => a.id === picks.iOwe);
+    common.keeper.form({ kind: 'loan', loan: kind, ...picks, accountId, categoryId, received, rateText }, isTyped, [account, iOwe]);
+  });
   const digits = fitDigits(common.digits, fromCur);
   const amount = keypadToMinor(digits, fromCur);
   const receivedDigits = fitDigits(received, toCur);
@@ -122,7 +130,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
 
   const save = () =>
     run(async () => {
-      await writeLoan(repo, services, {
+      const loan = {
         kind,
         amount,
         accountId: account!.id,
@@ -133,7 +141,8 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
         name: common.name.trim() || null,
         rateMilli: lentSide && fromCur !== 'IQD' ? rateMilli! : undefined,
         received: () => receivedMinor,
-      });
+      };
+      await common.keeper.save((also) => writeLoan(repo, services, loan, also));
       common.onDone();
     });
 

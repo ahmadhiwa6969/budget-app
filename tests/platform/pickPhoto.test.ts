@@ -6,11 +6,11 @@ let mockPhone = phoneFiles();
 let mockCamera = phoneCamera(() => mockPhone);
 jest.mock('../../src/platform/nativeFiles', () => ({
   loadFileSystem: async () => mockPhone.fs,
-  loadImagePicker: async () => mockCamera.picker,
+  loadImagePicker: async () => ({ ...mockCamera.picker, getPendingResultAsync: async () => null }),
   loadImageManipulator: async () => mockCamera.manipulator,
 }));
 
-import { CAMERA_FAILED, deletePhotoTemps, type PhotoSource, PHOTO_UNREADABLE, pickPhoto, type PickResult } from '../../src/platform/pickPhoto';
+import { CAMERA_FAILED, deletePhotoTemps, holdPhotoSweeps, pendingPhoto, type PhotoSource, PHOTO_UNREADABLE, pickPhoto, type PickResult } from '../../src/platform/pickPhoto';
 import { PHOTO_TOO_BIG } from '../../src/data/receiptStore';
 
 const opened = jest.fn();
@@ -129,4 +129,30 @@ test('nothing is deleted under a photo that is being picked', async () => {
   finish({ canceled: false, assets: [{ uri }] });
   photoOf(await run).discard();
   expect(mockPhone.names()).toEqual([]);
+});
+
+test('nothing is deleted while the start is held, and all that is left behind at its end; an older hold ends nothing', async () => {
+  const first = holdPhotoSweeps();
+  const second = holdPhotoSweeps();
+  mockCamera.put('ImagePicker', jpeg(10));
+  await deletePhotoTemps();
+  await first();
+  expect(mockPhone.names()).toHaveLength(1);
+  await second();
+  expect(mockPhone.names()).toEqual([]);
+});
+
+test('a question about a pending picture that another start overtakes does not unprotect the camera', async () => {
+  const pending = pendingPhoto();
+  await holdPhotoSweeps()();
+  await pending;
+  let finish = (_: unknown) => {};
+  mockCamera.picker.launchCameraAsync.mockReturnValue(new Promise((r) => (finish = r)));
+  const run = pick('camera');
+  await new Promise((r) => setTimeout(r, 5));
+  const uri = mockCamera.put('ImagePicker', jpeg(10));
+  await deletePhotoTemps();
+  expect(mockPhone.names()).toHaveLength(1);
+  finish({ canceled: false, assets: [{ uri }] });
+  photoOf(await run).discard();
 });

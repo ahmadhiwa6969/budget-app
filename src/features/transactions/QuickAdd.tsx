@@ -1,34 +1,40 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { today } from '../../data/serviceUtils';
 import type { BillFreq } from '../../domain/bills';
 import type { CurrencyCode } from '../../domain/currency';
+import type { PaymentDraft } from '../../domain/draft';
 import type { Favourite } from '../../domain/favourites';
 import type { Transaction } from '../../domain/types';
 import { Button, Chip, KeyboardSpace, Sheet, useScreenKeyboard } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { moneyLabel } from '../accounts/balances';
-import { useServices } from '../data';
+import { useDraftStore, useServices } from '../data';
 import { useFavourites } from '../favourites/useFavourites';
 import { usePhotos } from '../receipts/usePhotos';
 import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
+import { useSession } from '../session';
 import { useAction } from '../shared/useAction';
 import { useLeaveOnce } from '../shared/useLeaveOnce';
+import { claimLatePhoto, draftPhotoOf } from './draftPhotos';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { useEntrySave } from './entrySave';
 import { dateLabel, minorToDigits, nowTime } from './format';
 import type { LoanKind } from './loan';
 import { LoanForm } from './LoanForm';
 import { type AddMode, ModeTabs } from './parts';
+import { fitDraft } from './resume';
 import { TransferForm } from './TransferForm';
+import { UnfinishedRow } from './UnfinishedPayment';
+import { useDraftKeeper } from './useDraftKeeper';
 import { defaultAccountId, type QuickAddData, useQuickAddData } from './useQuickAddDefaults';
 
 /**
  * The add screen: Expense / Income / Transfer / Loan, or edit mode for `id` (from the register).
  * Adjustment and revaluation rows open read-only. `repeat` (from a bill suggestion) presets Repeat
- * when editing a plain row that has no schedule yet; `loan` the Loan tab's choice.
+ * when editing a plain row that has no schedule yet; `loan` the Loan tab's choice; `isResumed` fills in the unfinished payment.
  */
 export function QuickAdd({
   mode,
@@ -36,16 +42,24 @@ export function QuickAdd({
   accountId,
   id,
   repeat,
+  isResumed = false,
 }: {
   mode?: AddMode;
   loan?: LoanKind;
   accountId?: string;
   id?: string;
   repeat?: BillFreq;
+  isResumed?: boolean;
 }) {
   const router = useRouter();
   const data = useQuickAddData();
   const favourites = useFavourites({ emptyOnError: true });
+  const drafts = useDraftStore();
+  // Decided once, when a new payment is first shown: a link that comes while it is open changes nothing in it.
+  const [resumed, setResumed] = useState<PaymentDraft | null | undefined>(undefined);
+  const isReady = data !== null && favourites !== null;
+  if (isReady && !id && resumed === undefined) setResumed((isResumed && drafts?.offered()) || null);
+  if (id && resumed !== undefined) setResumed(undefined); // a link turned the screen to a saved payment
   // Set when a delete starts: the row then vanishes from `data` while the screen closes.
   const deleting = useRef(false);
   const leave = useLeaveOnce(
@@ -61,13 +75,15 @@ export function QuickAdd({
   return (
     <Editor
       // A link (the widget's +) can turn this screen from editing one payment to a new one: nothing typed or loaded carries over.
-      key={id ?? 'new'}
+      key={id ?? resumed?.id ?? 'new'}
       data={data}
       favourites={favourites}
       initialMode={mode ?? 'expense'}
       initialLoan={loan ?? 'lent'}
       accountId={accountId}
       edit={edit}
+      resumed={edit ? null : (resumed ?? null)}
+      onResume={setResumed}
       presetFreq={edit?.kind === 'normal' && edit.scheduleId === null ? repeat : undefined}
       deleting={deleting}
       onDone={leave}
@@ -82,6 +98,8 @@ function Editor({
   initialLoan,
   accountId,
   edit,
+  resumed: stored,
+  onResume,
   presetFreq,
   deleting,
   onDone,
@@ -92,31 +110,50 @@ function Editor({
   initialLoan: LoanKind;
   accountId?: string;
   edit?: Transaction;
+  /** The unfinished payment that the form is filled in with. */
+  resumed: PaymentDraft | null;
+  /** The owner chose it in the empty form. */
+  onResume: (draft: PaymentDraft) => void;
   /** Repeat starts on this rhythm (a bill suggestion's Schedule it). */
   presetFreq?: BillFreq;
   deleting: React.MutableRefObject<boolean>;
   onDone: () => void;
 }) {
-  const [mode, setMode] = useState<AddMode>(() => (!edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
+  const [resumed] = useState(() => stored && fitDraft(stored, data));
+  const drafts = useDraftStore();
+  const { budgetId } = useSession();
+  // Before the photos: when the screen goes, it still has to name their files.
+  const keeper = useDraftKeeper(edit ? null : drafts, budgetId, resumed);
+  // The form's own part of the draft, for the first form that is shown: a look at another tab starts anew, as always.
+  const resumedForm = useRef(resumed?.form ?? null);
+  const [mode, setMode] = useState<AddMode>(() => (resumed ? resumed.mode : !edit ? initialMode : edit.kind === 'transfer' ? 'transfer' : edit.amount < 0 ? 'expense' : 'income'));
   const [digits, putDigits] = useState(() => {
-    if (!edit) return '';
+    if (!edit) return resumed?.digits ?? '';
     const peer = data.transactions.find((t) => t.id === edit.transferPeerId);
     const row = edit.kind === 'transfer' && peer && peer.amount < 0 ? peer : edit;
     const currency = data.accounts.find((a) => a.id === row.accountId)?.currency ?? 'IQD';
     return minorToDigits(Math.abs(row.amount), currency);
   });
-  const [name, setName] = useState(edit?.name ?? '');
-  const [date, setDate] = useState(edit?.date ?? today());
-  const [time] = useState(() => (edit ? edit.time : nowTime()));
+  const [name, setName] = useState(edit?.name ?? resumed?.name ?? '');
+  const [startDate] = useState(today);
+  const [date, setDate] = useState(edit?.date ?? resumed?.date ?? startDate);
+  const [time] = useState(() => (edit ? edit.time : resumed ? resumed.time : nowTime()));
   const [defaultAccount] = useState(() => defaultAccountId(data.accounts, data.transactions, accountId));
   const [repeat, setRepeat] = useState<RepeatDraft>(() =>
-    presetFreq ? { ...NO_REPEAT, rule: { freq: presetFreq, every: 1 } } : NO_REPEAT,
+    presetFreq ? { ...NO_REPEAT, rule: { freq: presetFreq, every: 1 } } : (resumed?.repeat ?? NO_REPEAT),
   );
+  // X. The phone's Back does the same (useDraftKeeper).
+  const close = () => {
+    keeper.close();
+    onDone();
+  };
   const save = useEntrySave(onDone);
-  const photos = usePhotos();
+  const [late] = useState(() => claimLatePhoto(drafts, resumed?.id));
+  const photos = usePhotos({ resumed: resumed?.photos, late, onPicking: keeper.picking });
   // The currency of an amount that a favourite filled in; null for a typed one. Here, not in the form: it has to outlast
   // a look at another tab.
-  const filledIn = useRef<CurrencyCode | null>(null);
+  const filledIn = useRef<CurrencyCode | null>(resumed?.filledIn ?? null);
+  const shownCurrency = useRef<CurrencyCode>('IQD');
   const putAmount = (d: string, filled: CurrencyCode | null) => {
     filledIn.current = filled;
     putDigits(d);
@@ -132,7 +169,10 @@ function Editor({
       else if (filledIn.current || from !== to) putAmount('', null);
     },
     onCurrency: (c) => {
-      if (filledIn.current && filledIn.current !== c) putAmount('', null);
+      shownCurrency.current = c;
+      if (!filledIn.current || filledIn.current === c) return false;
+      putAmount('', null);
+      return true;
     },
     name,
     setName: unlessSaving(setName),
@@ -146,8 +186,24 @@ function Editor({
     edit,
     save,
     photos,
+    keeper,
+    resumed: resumedForm,
+    emptyCurrency: resumed?.emptyCurrency ?? null,
     onDone,
   };
+  const isTyped = digits !== '' || name !== '' || date !== startDate || repeat.rule !== null;
+  // After the form, which says its currency first.
+  useLayoutEffect(() => {
+    const shown = shownCurrency.current;
+    keeper.common(
+      { mode, digits, currency: shown, filledIn: filledIn.current, emptyCurrency: resumed?.emptyCurrency ?? null, name, date, time, repeat },
+      isTyped,
+    );
+  });
+  const { drafts: picked, isOpening } = photos;
+  useEffect(() => {
+    if (!isOpening) keeper.photos(picked.map((p) => draftPhotoOf(p, p.id)));
+  }, [keeper, picked, isOpening]);
   const allowed: AddMode[] = save.unfinished ? [mode] : !edit ? ['expense', 'income', 'transfer', 'loan'] : edit.kind === 'transfer' ? ['transfer'] : ['expense', 'income'];
   // Nothing can be changed while a save runs. Close still works.
   const touch = save.isSaving ? 'none' : 'auto';
@@ -155,9 +211,26 @@ function Editor({
   const hidden = useScreenKeyboard().isTight && styles.hidden;
   return (
     <KeyboardSpace testID="quick-add" style={styles.root}>
-      <Header title={edit ? 'Edit transaction' : 'Add'} onClose={onDone} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
+      <Header title={edit ? 'Edit transaction' : 'Add'} onClose={close} right={edit ? <DeleteButton tx={edit} data={data} deleting={deleting} onDeleted={onDone} /> : null} />
+      {!edit && !resumed && !isTyped && !picked.length ? (
+        <View style={hidden}>
+          <UnfinishedRow
+            onResume={(draft) => {
+              keeper.close(); // what this form holds by now must not take the place of the draft
+              onResume(draft);
+            }}
+          />
+        </View>
+      ) : null}
       <View style={hidden} pointerEvents={touch}>
-        <ModeTabs mode={mode} allowed={allowed} onChange={unlessSaving(setMode)} />
+        <ModeTabs
+          mode={mode}
+          allowed={allowed}
+          onChange={unlessSaving((m) => {
+            if (m === 'transfer' || m === 'loan' || mode === 'transfer' || mode === 'loan') resumedForm.current = null;
+            setMode(m);
+          })}
+        />
       </View>
       {edit ? (
         <View style={[styles.flagRow, hidden]}>

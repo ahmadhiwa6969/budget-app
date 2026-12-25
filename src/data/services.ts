@@ -311,8 +311,13 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       await setBudgetSetting(billSettingKey(billKey), '1');
     },
 
-    addTransaction(input: AddTransactionInput): Promise<Transaction> {
-      return repo.transaction((tx) => writeTransaction(tx, input));
+    /** `also` runs in the same transaction, after the payment is written: both happen or neither. The same for the others that take it. */
+    addTransaction(input: AddTransactionInput, also?: () => Promise<void>): Promise<Transaction> {
+      return repo.transaction(async (tx) => {
+        const saved = await writeTransaction(tx, input);
+        await also?.();
+        return saved;
+      });
     },
 
     /**
@@ -418,8 +423,12 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       await repo.transaction((tx) => removeTransaction(tx, id, opts));
     },
 
-    addTransfer(input: AddTransferInput): Promise<Transaction[]> {
-      return repo.transaction((tx) => writeTransfer(tx, input));
+    addTransfer(input: AddTransferInput, also?: () => Promise<void>): Promise<Transaction[]> {
+      return repo.transaction(async (tx) => {
+        const saved = await writeTransfer(tx, input);
+        await also?.();
+        return saved;
+      });
     },
 
     /**
