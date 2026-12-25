@@ -215,3 +215,17 @@ The EAS cloud quota is used up until 2027-01-01, so APKs build on GitHub Actions
 secret added by the user) and publishes `budget.apk` as a prerelease `apk-N`. Dispatch with
 `gh api -X POST repos/ahmadhiwa6969/budget-app/actions/workflows/android-apk.yml/dispatches -f ref=main`.
 Payment capture is included by default; add `-F 'inputs[capture]=false'` to leave it out.
+
+## Virtual phone (2026-12-25)
+`.github/workflows/device-tests.yml` builds a test APK (the same code, no Supabase settings, its own application id) and drives it on Android 15
+emulators, with the driver in `tests/device/`. Everything it makes is public: invented data only, and no secret.
+- **Run it:** Actions → "Device tests" → Run workflow (once it is on main), or push a change in `tests/device/` or the workflow to `feat/**`. A
+  change of the app alone doesn't start it. About 20 minutes with a new APK, 12 when the app is the same as in an earlier run.
+- **Read it:** the job "Journeys" says `passed` or `FAILED` for each; the artifacts `results-…` have a picture of each step and the phone's log.
+- **Covers:** first start, tabs, a payment with the keypad and with the phone's keyboard; a split with Rest; an unfinished payment after the app was
+  killed; photos from the camera and the picker after a restart; permissions; export, compare, Cancel, Replace and back from the copy; the app lock's
+  cover, Back and PIN; the quick add widget; the Add form at 720x1280 with large text. Each journey was seen to fail on a build with a fault in it.
+- **Can't:** sign-in, sync and anything else with the server (the phone is offline); payment capture; fingerprint; a maker's own Android (battery rules,
+  launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since the emulator has no app that saves a shared file.
+- `NOTE … first press on Continue had no effect` in the log: happens rarely right after the first start, and why isn't known.
+- One trace of a rare crash on the way back into the locked app (2026-12-25, run 51818613897): not explained yet.
