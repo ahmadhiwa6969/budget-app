@@ -82,8 +82,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: apk
-      - name: Let the emulator use the processor (KVM)
-        run: sudo chmod 666 /dev/kvm
+      - name: Let the emulator use the processor (KVM), and find adb
+        run: |
+          sudo chmod 666 /dev/kvm
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Start the phone
         run: tests/device/start-emulator.sh ${{ matrix.screen }}
       - name: Journeys
@@ -96,3 +98,6 @@ jobs:
             device-results
             emulator.log
           retention-days: 14
+      - name: The results in small, for who reads the log over the API and can't reach the artifacts
+        if: always()
+        run: tests/device/print-results.sh device-results

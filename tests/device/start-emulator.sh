@@ -5,6 +5,7 @@ width=$1 height=$2 dpi=$3 font=$4
 image='system-images;android-35;google_apis;x86_64'
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
 mkdir -p "$ANDROID_AVD_HOME"
 
 yes | "$tools/sdkmanager" --licenses >/dev/null || true
