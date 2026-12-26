@@ -1,4 +1,6 @@
 import { UndoRefused } from '../../data/deletion';
+import { Unanswered } from '../../data/repository';
+import { onceOnly } from '../../data/unanswered';
 import type { Transaction } from '../../domain/types';
 import { timeToAct } from '../../platform/timeToAct';
 
@@ -14,7 +16,8 @@ export type UndoState = { state: 'offered' | 'undoing' | 'failed' | 'refused'; m
 export type UndoWords = { done: string; back: string; failed: string };
 /** A text says that not all of it could be undone, and why; it can't be tried again. */
 type Undo = () => Promise<void | string>;
-export type Undoable = { undo: Undo; words: UndoWords };
+/** Without words it is about one deleted payment. */
+export type Undoable = { undo: Undo; words?: UndoWords };
 type Offer = { ids: string[]; undo: Undo; shown: UndoState; timer?: ReturnType<typeof setTimeout> };
 
 let offer: Offer | null = null;
@@ -93,14 +96,6 @@ function hideAfter(o: Offer, ms: number): void {
   o.timer = setTimeout(() => offer === o && close(), ms);
 }
 
-/** Offers an undo, unless the budget that is there now went meanwhile. */
-export function offerFor(): (o: Undoable) => void {
-  const mine = era;
-  return (o) => {
-    if (mine === era) void withUndo([], async () => o);
-  };
-}
-
 /** Thrown for an action that wrote nothing. `about` says which it was, for the owner who can't see that any more. */
 export class NotDone extends Error {
   constructor(message: string, readonly about: string) {
@@ -113,6 +108,43 @@ export function sayNotDone({ message, about }: NotDone): void {
   if (offer) earlier.push(mine);
   else set(mine);
 }
+
+/**
+ * Runs an action for withUndo. `offer` says how to undo what it did, or null for nothing to undo. `isUnsure`, on the web: nobody answered,
+ * so it may be done. The undo finds that out first; and it can be called again after an error, without undoing anything twice: so its `undo`
+ * is one call of a service, and `text` makes the text of what that returns.
+ */
+export async function undoable<D, U>(
+  act: () => Promise<D>,
+  offer: (done: D, isUnsure: boolean) => { undo: () => Promise<U>; text?: (undone: U) => string | undefined; words?: UndoWords } | null,
+): Promise<Undoable | null> {
+  let open: Unanswered | null = null;
+  const done = await act().catch((e) => {
+    if (!(e instanceof Unanswered)) throw e;
+    open = e;
+    return e.result as D;
+  });
+  const o = offer(done, open !== null);
+  if (!o) return null;
+  const undo = onceOnly(o.undo);
+  const settle = async () => {
+    const state = open ? await open.settle() : 'done';
+    if (state === 'unknown') throw new UndoRefused('This was changed on another device meanwhile, so it is left as it is.');
+    if (state === 'done') open = null;
+    return state;
+  };
+  return {
+    words: o.words,
+    undo: async () => {
+      if ((await settle()) === 'never') return;
+      const undone = await undo();
+      return o.text?.(undone);
+    },
+  };
+}
+
+/** What the bar says when nobody answered the undo itself. */
+export const MAYBE_UNDONE = "The server didn't answer, so this may be undone already. You can safely try again.";
 
 /**
  * Runs `remove`, which deletes or changes the rows `ids` and returns how to undo that (null when it did nothing), and then offers the
@@ -159,7 +191,7 @@ export async function takeUndo(): Promise<boolean> {
     const partly = await track(mine.undo());
     if (partly) return say({ state: 'refused', message: partly });
   } catch (e) {
-    return say({ state: e instanceof UndoRefused ? 'refused' : 'failed', message: e instanceof Error ? e.message : String(e) });
+    return say({ state: e instanceof UndoRefused ? 'refused' : 'failed', message: e instanceof Unanswered ? MAYBE_UNDONE : e instanceof Error ? e.message : String(e) });
   }
   earlier = earlier.filter((o) => o !== mine);
   if (offer === mine) close();

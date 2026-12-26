@@ -1,4 +1,4 @@
-import { inChunks, keptFromCategory, keptFromDelete, paymentsOf, peopleCategories, sortOut, totalsOf } from '../../src/domain/many';
+import { keptFromCategory, keptFromDelete, paymentsOf, peopleCategories, sortOut, totalsOf } from '../../src/domain/many';
 import type { Account, Category, CategoryGroup, Transaction } from '../../src/domain/types';
 
 const row = (id: string, over: Partial<Transaction> = {}): Transaction => ({
@@ -58,9 +58,4 @@ test('totals: each currency by itself, in whole minor units, and transfers apart
     moved: [{ currency: 'IQD', amount: 131_000 }],
     transfers: 1,
   });
-});
-
-test('chunks never cut a payment in two', () => {
-  expect(inChunks([1, 2, 2, 1, 5, 1], 3, (n) => n)).toEqual([[1, 2], [2, 1], [5], [1]]);
-  expect(inChunks([], 3)).toEqual([]);
 });

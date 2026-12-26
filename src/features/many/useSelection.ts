@@ -15,8 +15,6 @@ export type Selection = {
   start(id?: string): void;
   toggle(id: string): void;
   all(): void;
-  /** Leaves only these chosen. */
-  keep(ids: string[]): void;
   end(): void;
 };
 
@@ -58,7 +56,6 @@ export function useSelection(rows: Transaction[] | null): Selection {
         if (!next.delete(id)) next.add(id);
         return next;
       }),
-    keep: (ids) => setMarks(new Set(ids.filter((id) => rows?.some((t) => t.id === id)))),
     all: () => change(() => new Set(rows?.map((t) => t.id))),
     end,
   };

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { createEntryTries } from '../../data/entryTries';
+import { uuidv7 } from 'uuidv7';
+import { createTries } from '../../data/unanswered';
 import type { Transaction } from '../../domain/types';
 import { useRepo } from '../data';
 
@@ -13,19 +14,23 @@ export type SavedRow = Pick<Transaction, 'id' | 'accountId' | 'categoryId' | 'pa
 export type Written = { row: SavedRow } & ({ left: 'schedule' } | { left: 'extras'; isFavouriteLeft: boolean });
 
 /**
- * The save of all tabs: one at a time, for they share the ids in `tries`. What is `written` and `unfinished` is of Expense and Income. It lives in the screen around the form, so a form that goes away can't take
- * with it what is already written. `leave` closes the screen after a save that did everything.
+ * The save of all tabs: one at a time, for they share `attempt`. What is `written` and `unfinished` is of Expense and Income. It lives in
+ * the screen around the form, so a form that goes away can't take with it what is already written. `leave` closes the screen after a save that did everything.
  */
 export function useEntrySave(leave: () => void) {
   /** Set by the save itself as soon as a row is written; what a retry goes by. */
   const written = useRef<Written | null>(null);
   const repo = useRepo();
-  const [tries] = useState(() => createEntryTries(repo));
+  const [attempt] = useState(() => createTries(repo));
+  const [paymentId] = useState(uuidv7);
   const isLocked = useRef(false);
   const [state, setState] = useState<{ isSaving: boolean; unfinished: Written | null }>({ isSaving: false, unfinished: null });
   return {
     written,
-    tries,
+    /** What writes goes through it: after a try that nobody answered (web), the next one doesn't save anything twice. */
+    attempt,
+    /** Of a new payment, the same at every try: when something after it failed, it gets what the form says now, instead of a second one. */
+    paymentId,
     /** True until the save has failed; after one that did everything the screen closes, so it stays true. */
     isSaving: state.isSaving,
     /** What is written, once something after it has failed. */

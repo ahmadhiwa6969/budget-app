@@ -12,15 +12,13 @@ const payments = (n: number) => count(n, 'payment');
 const pastOf = (action: ManyAction) => (action === 'delete' ? 'deleted' : 'changed');
 export const doneText = (action: ManyAction, n: number) => `${payments(n)} ${pastOf(action)}`;
 
-/** `unsure`: how many more may be done, for the server didn't say. */
-export function manyWords(action: ManyAction, n: number, unsure = 0): UndoWords {
+/** `isUnsure`, on the web: the server didn't say whether it is done. */
+export function manyWords(action: ManyAction, n: number, isUnsure = false): UndoWords {
   const back = action === 'delete' ? 'brought back' : 'changed back';
-  const isOne = n + unsure === 1;
-  const maybe = n ? `${doneText(action, n)}, and maybe ${number(unsure)} more` : `${payments(unsure)} may be ${pastOf(action)}`;
   return {
-    done: unsure ? maybe : doneText(action, n),
-    back: !unsure ? `${payments(n)} ${back}.` : isOne ? 'The payment is as it was.' : 'The payments are as they were.',
-    failed: `The payment${isOne ? '' : 's'} couldn't be ${back}.`,
+    done: isUnsure ? `${payments(n)} may be ${pastOf(action)}` : doneText(action, n),
+    back: !isUnsure ? `${payments(n)} ${back}.` : n === 1 ? 'The payment is as it was.' : 'The payments are as they were.',
+    failed: `The payment${n === 1 ? '' : 's'} couldn't be ${back}.`,
   };
 }
 
@@ -31,18 +29,6 @@ export function undoneText(action: ManyAction, { back, cant }: Undone): string |
   const first = back === 0 ? 'None are' : `${payments(back)} ${back === 1 ? 'is' : 'are'}`;
   const rest = cant.map((c) => `${number(c.count)} ${isDelete ? "can't be" : c.count === 1 ? 'stays as it is' : 'stay as they are'}: ${c.why}`);
   return [`${first} ${isDelete ? 'back' : back === 1 ? 'as it was' : 'as they were'}.`, ...rest].join(' ');
-}
-
-/** On the web, when a request failed: what is known of the payments, `left` of which are not done, or `unsure` whether they are. */
-export function partlyDone(action: ManyAction, done: number, { left, unsure }: { left: number; unsure: number }): string {
-  const past = pastOf(action);
-  if (!done && !unsure) return `Nothing was ${past}. You can try again.`;
-  const isDone = done ? [`${payments(done)} ${done === 1 ? 'was' : 'were'} ${past}.`] : [];
-  const rest = left - unsure;
-  const others = `The other ${rest === 1 ? 'one was not' : `${number(rest)} were not`}`;
-  if (!unsure) return [...isDone, `${others}: ${rest === 1 ? 'it is' : 'they are'} still selected, and you can try again.`].join(' ');
-  const some = !done ? payments(unsure) : unsure === 1 ? 'another one' : `another ${number(unsure)}`;
-  return [...isDone, `The server didn't answer, so ${some} may be ${past} already.`, ...(rest ? [`${others}.`] : []), 'You can try again, or undo it.'].join(' ');
 }
 
 const ORDER: Kept[] = ['reconciled', 'transfer', 'debt', 'split', 'loan', 'spending', 'automatic', 'empty'];

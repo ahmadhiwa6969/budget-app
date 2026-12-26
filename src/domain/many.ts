@@ -85,22 +85,6 @@ export function totalsOf(payments: Payment[], accounts: Account[]): { net: Total
   return { net: list(net), moved: list(moved), transfers };
 }
 
-/** Lists of whole payments with at most `size` rows each, unless one payment alone has more. */
-export function inChunks<T>(list: T[], size: number, rowsOf: (item: T) => number = () => 1): T[][] {
-  const out: T[][] = [];
-  let left = 0;
-  for (const item of list) {
-    const n = rowsOf(item);
-    if (!out.length || n > left) {
-      out.push([]);
-      left = size;
-    }
-    out[out.length - 1].push(item);
-    left -= n;
-  }
-  return out;
-}
-
 export function groupBy<T, K>(list: T[], keyOf: (item: T) => K): Map<K, T[]> {
   const out = new Map<K, T[]>();
   for (const item of list) {

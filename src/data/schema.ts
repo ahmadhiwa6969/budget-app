@@ -1,5 +1,5 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { sql } from 'drizzle-orm';
+import { getTableColumns, sql } from 'drizzle-orm';
 import type { CaptureAction, CaptureCurrency, CheckReason, ItemStatus, Reading } from '../domain/capture/types';
 import type { ScheduleRule, Target } from '../domain/types';
 
@@ -227,3 +227,16 @@ export const tables = {
   rates,
   budget_settings: budgetSettings,
 } as const;
+
+type Defaults = Record<string, unknown>;
+const defaults = new Map<keyof typeof tables, Defaults>();
+/** What a column has that a new row doesn't give: its default, else null. As SQLite does it. */
+export function defaultsOf(table: keyof typeof tables): Defaults {
+  let d = defaults.get(table);
+  if (!d) {
+    d = {};
+    for (const [key, col] of Object.entries(getTableColumns(tables[table]))) d[key] = col.hasDefault ? col.default : null;
+    defaults.set(table, d);
+  }
+  return d;
+}

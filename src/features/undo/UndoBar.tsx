@@ -2,11 +2,10 @@ import { usePathname, useSegments } from 'expo-router';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NOT_ITS_PHOTOS, NOT_THEIR_PHOTOS } from '../../data/deletion';
 import { useKeyboardLift } from '../../ui/components/KeyboardSpace';
 import { theme } from '../../ui/theme';
 import { useWideLayout } from '../shell/useWideLayout';
-import { bottomCover, closeUndo, currentUndo, setUndoHeight, takeUndo, type UndoState, type UndoWords, watchUndo } from './undoOffer';
+import { bottomCover, closeUndo, currentUndo, MAYBE_UNDONE, setUndoHeight, takeUndo, type UndoState, type UndoWords, watchUndo } from './undoOffer';
 
 const GAP = theme.space(3);
 /** As the tab bar draws itself: this high, or 49 above the phone's navigation bar. */
@@ -21,7 +20,7 @@ function wordsOf({ state, message, isEarlier, words = ONE_DELETED }: UndoState):
   if (state === 'refused') return message!;
   if (state !== 'failed') return words.done;
   // Any other error can be the database's own, with the values of the row.
-  if (message === NOT_ITS_PHOTOS || message === NOT_THEIR_PHOTOS) return message;
+  if (message === MAYBE_UNDONE) return message;
   return isEarlier ? words.failed.replace('The ', 'The earlier ') : words.failed;
 }
 

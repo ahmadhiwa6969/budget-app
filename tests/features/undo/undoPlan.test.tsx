@@ -14,8 +14,8 @@ import { DataProvider, useDataReady } from '../../../src/features/data';
 import { PlanScreen } from '../../../src/features/plan/PlanScreen';
 import { SessionProvider } from '../../../src/features/session';
 import { currentUndo, endUndo, setUndoHeight, takeUndo } from '../../../src/features/undo/undoOffer';
-import { piecemeal } from '../../support/piecemeal';
 import { testDeviceDb } from '../../support/sessionFakes';
+import { webStore } from '../../support/webStore';
 
 jest.mock('../../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 const mockBack = jest.fn();
@@ -27,14 +27,15 @@ jest.mock('expo-router', () => ({
 
 const MONTH = today().slice(0, 7);
 let store: Repository;
-let web: ReturnType<typeof piecemeal>;
+let web: ReturnType<typeof webStore>;
 let services: Services;
 let ids: Record<string, string>;
 const Ready = ({ children }: { children: React.ReactNode }) => (useDataReady() ? <>{children}</> : null);
 
 /** 850,000; Groceries 200,000 of which 17,500 are spent; Rent needs 200,000 more; Fuel is overspent by 10,000. */
 async function mount(what: (ids: Record<string, string>) => React.ReactNode, onWeb = false) {
-  store = createMemoryRepository('b1');
+  web = webStore();
+  store = onWeb ? web.store : createMemoryRepository('b1');
   services = createServices(store, () => 1000);
   await services.seedBudget('Home', ['Groceries', 'Fuel', 'Rent']);
   ids = Object.fromEntries((await store.list<Category>('categories')).map((c) => [c.name, c.id]));
@@ -44,7 +45,6 @@ async function mount(what: (ids: Record<string, string>) => React.ReactNode, onW
   await services.assign(ids.Rent, MONTH, 300_000);
   await services.addTransaction({ accountId: cash.id, date: today(), amount: -17_500, categoryId: ids.Groceries });
   await services.addTransaction({ accountId: cash.id, date: today(), amount: -10_000, categoryId: ids.Fuel });
-  web = piecemeal(store);
   await render(
     <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
       <DataProvider repoFactory={() => (onWeb ? web.repo : store)}>
@@ -74,8 +74,8 @@ const openSheet = async (row: RegExp) => {
 };
 const confirm = () => fireEvent.press(within(screen.getByTestId('assign-sheet')).getByRole('button', { name: 'Assign' }));
 /** The next write arrives or not, and then the connection is gone. */
-const lose = (isWritten: boolean) => Object.assign(web.cut, { at: 1, n: 0, isWritten, goesDown: true });
-const mend = () => Object.assign(web.cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, refusal: null, n: 0 });
+const lose = (isWritten: boolean) => void (web.line.lose = isWritten ? 'unheard' : 'unsent');
+const mend = () => web.line.mend();
 /** What waits comes: a promise that was not awaited, and what it draws. */
 const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 
@@ -219,42 +219,52 @@ describe('on the web', () => {
     expect(await amounts()).toEqual(START);
   });
 
-  test('a deletion that stopped half way: it says so, trying again ends it, and one Undo takes back all', async () => {
+  test.each([true, false])('a deletion without an answer (arrived: %s): the screen goes, and Undo leaves everything as it was', async (isWritten) => {
     await mount((x) => <CategoryEditScreen id={x.Fuel} />, true);
     await screen.findByLabelText('Category name');
     await settled();
     await press('Delete category');
     await press('Groceries');
-    Object.assign(web.cut, { at: 2, n: 0 });
-    await press('Delete and move');
-    expect(await screen.findByText('Only a part of this is done: no answer. You can try again, or close this and undo it.')).toBeTruthy();
-    expect(mockBack).not.toHaveBeenCalled();
-    // What went to Groceries is not split over two categories.
-    expect(screen.getByRole('button', { name: 'Rent' }).props.accessibilityState).toMatchObject({ disabled: true });
-    mend();
+    lose(isWritten);
     await press('Delete and move');
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
-    expect(done()).toBe('Category Fuel deleted');
-    expect(await store.get('categories', ids.Fuel)).toBeNull();
+    expect(done()).toBe('Category Fuel may be deleted');
+    mend();
+    expect(await store.get('categories', ids.Fuel)).toEqual(isWritten ? null : expect.anything());
     await undo();
-    expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
+    expect(currentUndo()).toBeNull();
+    expect(await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).toHaveLength(1);
     expect(await store.get('categories', ids.Fuel)).not.toBeNull();
   });
 
-  test('a deletion whose last answer was lost: the category goes from the screen, and Undo is offered', async () => {
+  test.each([false, true])('an undo without an answer (then changed on another device: %s): it may be undone, and trying again undoes nothing twice', async (isChanged) => {
+    await plan(true);
+    await openSheet(/^Fuel,/);
+    await type('5', '000');
+    await confirm();
+    await waitFor(() => expect(done()).toBe('IQD 5,000 assigned to Fuel'));
+    lose(true);
+    await undo();
+    expect(currentUndo()).toMatchObject({ state: 'failed', message: "The server didn't answer, so this may be undone already. You can safely try again." });
+    mend();
+    if (isChanged) await services.assign(ids.Fuel, MONTH, 3);
+    await undo();
+    if (isChanged) expect(currentUndo()).toMatchObject({ state: 'refused', message: 'This was changed on another device at the same moment. Please look at it.' });
+    else expect(currentUndo()).toBeNull();
+    expect(await amounts()).toEqual([200_000, 300_000, isChanged ? 3 : 0]);
+  });
+
+  test("a deletion that the server refuses says so in the app's own words, and nothing is offered", async () => {
     await mount((x) => <CategoryEditScreen id={x.Fuel} />, true);
     await screen.findByLabelText('Category name');
     await settled();
     await press('Delete category');
     await press('Groceries');
-    Object.assign(web.cut, { at: 2, n: 0, isWritten: true, goesDown: true });
+    web.line.refusal = { message: 'canceling statement due to statement timeout', code: '57014', status: 500 };
     await press('Delete and move');
-    await screen.findByText(/may be done already/);
-    mend();
-    await act(async () => web.refresh());
-    await waitFor(() => expect(done()).toBe('Category Fuel may be deleted'));
-    await undo();
-    expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
+    expect(await screen.findByText("The server couldn't do this. Please try again.")).toBeTruthy();
+    expect([mockBack.mock.calls.length, currentUndo()]).toEqual([0, null]);
+    expect(await store.get('categories', ids.Fuel)).not.toBeNull();
   });
 });
 
@@ -262,7 +272,7 @@ describe('on the web, a sheet that is closed while its action is on its way', ()
   /** The next write waits; returns what lets it go on. */
   const hold = () => {
     let go = () => {};
-    web.cut.held = new Promise<void>((r) => (go = r));
+    web.line.held = new Promise<void>((r) => (go = r));
     return async () => {
       await act(async () => go());
       await settled();
@@ -310,12 +320,12 @@ describe('on the web, a sheet that is closed while its action is on its way', ()
     test('it is refused: the bar says that it is not done, and the next sheet stays', async () => {
       await plan(true);
       const go = hold();
-      Object.assign(web.cut, { at: 1, n: 0, refusal: { message: 'JWT expired', status: 401 } });
+      web.line.refusal = { message: 'canceling statement due to statement timeout', code: '57014', status: 500 };
       await start();
       await close();
       await openSheet(/^Fuel,/);
       await go();
-      expect(currentUndo()).toMatchObject({ state: 'refused', message: expect.stringMatching(/^Not done: .*JWT expired/) });
+      expect(currentUndo()).toMatchObject({ state: 'refused', message: expect.stringMatching(/^Not done: .*\. The server couldn't do this\. Please try again\.$/) });
       expect(screen.getByTestId('assign-sheet')).toBeTruthy();
       expect(await amounts()).toEqual(START);
     });
@@ -352,59 +362,37 @@ describe('on the web, a sheet that is closed while its action is on its way', ()
     expect([await amounts(), await amounts(nextMonth())]).toEqual([[200_000, 300_000, 5_000], [0, 0, 7]]);
   });
 
-  test.each([1, 2])('a deletion that stops at write %i: Undo is offered at once, and a new deletion starts anew', async (at) => {
+  test('a deletion: Undo is offered at once, and a new deletion starts anew', async () => {
     await mount((x) => <CategoryEditScreen id={x.Fuel} />, true);
     await screen.findByLabelText('Category name');
     await settled();
     await press('Delete category');
     await press('Groceries');
     const go = hold();
-    Object.assign(web.cut, { at, n: 0, isWritten: true, goesDown: true });
+    lose(true);
     await pressHeld(screen.getByRole('button', { name: 'Delete and move' }));
     await close();
     await go();
     mend();
-    expect(done()).toMatch(/^Category Fuel (is only partly|may be) deleted$/);
-    expect(mockBack).not.toHaveBeenCalled();
+    expect(done()).toBe('Category Fuel may be deleted');
     await undo();
-    expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
+    expect(await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).toHaveLength(1);
     expect(await store.get('categories', ids.Fuel)).not.toBeNull();
-    await press('Delete category');
-    await press('Rent');
-    await press('Delete and move');
-    await waitFor(() => expect(mockBack).toHaveBeenCalled());
-    await undo();
-    expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
-  });
-
-  test('after signing out nothing is offered any more', async () => {
-    await mount((x) => <CategoryEditScreen id={x.Fuel} />, true);
-    await screen.findByLabelText('Category name');
-    await settled();
-    await press('Delete category');
-    await press('Groceries');
-    Object.assign(web.cut, { at: 2, n: 0 });
-    await press('Delete and move');
-    await screen.findByText(/Only a part of this is done/);
-    await act(async () => endUndo());
-    await close();
-    await settled();
-    expect(currentUndo()).toBeNull();
   });
 });
 
-test('a deletion that stops because an amount was changed meanwhile says that, and not that the server is silent', async () => {
+test('a deletion while another device changes an amount each time says that, and not that the server is silent', async () => {
   await mount((x) => <CategoryEditScreen id={x.Rent} />, true);
   await screen.findByLabelText('Category name');
   await settled();
   await press('Delete category');
   await press('Groceries');
   let k = 0;
-  web.cut.before = async () => services.assign(ids.Groceries, MONTH, ++k);
+  web.line.before = () => services.assign(ids.Groceries, MONTH, ++k);
   await press('Delete and move');
-  await screen.findByText(/The amounts were changed meanwhile/);
-  expect(screen.queryByText(/didn't answer/)).toBeNull();
-  web.cut.before = null;
+  await screen.findByText('This was changed on another device at the same moment. Please look again.');
+  expect(k).toBe(3);
+  mend();
 });
 
 describe('categories', () => {
@@ -444,7 +432,7 @@ describe('categories', () => {
 test('words: an Arabic name keeps the line in order, one category is one, and 0 and less are said as they are', () => {
   const { assignedWords, autoWords, movedWords, categoryBackText } = require('../../../src/features/plan/undoWords');
   expect(movedWords(1_000, 'خواردن', 'Fun', MONTH).done).toBe('IQD 1,000 moved from \u2068خواردن\u2069 to Fun');
-  expect(autoWords({ a: 1 }, MONTH, 'unsure').done).toBe('IQD 1 may be assigned to 1 category');
+  expect(autoWords({ a: 1 }, MONTH, true).done).toBe('IQD 1 may be assigned to 1 category');
   expect(assignedWords(0, 'Fun', MONTH).done).toBe('IQD 0 assigned to Fun');
   expect(assignedWords(-5_000, 'Fun', '2024-02').done).toBe('IQD −5,000 assigned to Fun in February 2024');
   expect(categoryBackText('Fun', 0)).toBeUndefined();

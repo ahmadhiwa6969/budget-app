@@ -136,33 +136,37 @@ export function TransferForm({ common }: { common: FormCommon }) {
               remind: repeat.remind ?? defaultRemind('transfer', to),
             }
           : null;
+        const { attempt } = common.save;
         if (edit) {
           const force = edit.cleared === 'reconciled' || peer?.cleared === 'reconciled';
-          await services.updateTransfer(edit.id, { ...input, force });
-          if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
-          // Saving an auto-entered transfer confirms both sides.
-          if (!edit.approved || (peer && !peer.approved)) await services.approveTransaction(edit.id);
+          await attempt(async () => {
+            await services.updateTransfer(edit.id, { ...input, force });
+            if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
+            // Saving an auto-entered transfer confirms both sides.
+            if (!edit.approved || (peer && !peer.approved)) await services.approveTransaction(edit.id);
+          });
         } else {
           if (!added.current) {
             // A schedule enters this first occurrence itself.
-            const { ids, attempt } = common.save.tries;
-            await attempt(scheduleInput ? ['schedule'] : feeMinor ? ['payment', 'peer', 'fee'] : ['payment', 'peer'], (isAgain) =>
+            await attempt(() =>
               common.keeper.save(async (also) => {
-                if (scheduleInput) await services.createSchedule({ ...scheduleInput, id: ids.schedule, isAgain }, undefined, also);
-                else await services.addTransfer({ ...input, id: ids.payment, peerId: ids.peer, feeId: ids.fee, fee: feeMinor || undefined }, also);
+                if (scheduleInput) await services.createSchedule(scheduleInput, undefined, also);
+                else await services.addTransfer({ ...input, fee: feeMinor || undefined }, also);
               }),
             );
             added.current = true;
           }
           if (asShortcut) {
             try {
-              await services.saveShortcut({
-                name: `${from!.name} → ${to!.name}`,
-                fromAccountId: from!.id,
-                toAccountId: to!.id,
-                amount,
-                fee: repeating ? null : feeMinor || null, // the Fee row is hidden while repeating
-              });
+              await attempt(() =>
+                services.saveShortcut({
+                  name: `${from!.name} → ${to!.name}`,
+                  fromAccountId: from!.id,
+                  toAccountId: to!.id,
+                  amount,
+                  fee: repeating ? null : feeMinor || null, // the Fee row is hidden while repeating
+                }),
+              );
             } catch {
               setSaved(true);
               throw new Error("Transfer saved, but the shortcut couldn't be saved.");

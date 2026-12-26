@@ -11,10 +11,10 @@ import type {
   CategoryGroup,
   Transaction,
 } from '../domain/types';
-import { bringCategoryBack, type CategoryBack, type CategoryDeleted, type CategoryDeletion, removeCategory } from './categoryDeletion';
+import { bringCategoryBack, type CategoryBack, type CategoryDeletion, removeCategory } from './categoryDeletion';
 import { removeReceiptsOf } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
-import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable, isWritten, must, systemCategory, today } from './serviceUtils';
+import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable, must, systemCategory, today } from './serviceUtils';
 
 /** A budget is seeded once it has all of these. */
 const SYSTEM_KEYS = SYSTEM_CATEGORIES.map((c) => c.systemKey);
@@ -133,20 +133,19 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       });
     },
 
-    /** Only an empty, user-made group can go; the built-in groups stay. `isUnsure`, web only: the server was gone before it could say. */
-    async deleteGroup(id: string): Promise<{ undo: CategoryGroup; isUnsure: boolean }> {
+    /** Only an empty, user-made group can go; the built-in groups stay. Returns it as it was. */
+    async deleteGroup(id: string): Promise<CategoryGroup> {
       return repo.transaction(async (tx) => {
         const g = await must<CategoryGroup>(tx, 'category_groups', id, 'Category group');
         if ([SYSTEM_GROUP, MONEY_OWED_GROUP, FEES_GROUP].includes(g.name))
           throw new Error(`The ${g.name} group cannot be deleted`);
         if ((await tx.list<Category>('categories', { groupId: id })).length > 0)
           throw new Error("Move or delete this group's categories first");
-        const isKnown = await isWritten(tx, 'category_groups', () => tx.softDelete('category_groups', id));
-        return { undo: g, isUnsure: !isKnown };
+        await tx.softDelete('category_groups', id);
+        return g;
       });
     },
 
-    /** After an error it can be called again. */
     async undoGroupDeletion(group: CategoryGroup): Promise<void> {
       await repo.transaction(async (tx) => {
         if (!(await tx.get('category_groups', group.id))) await tx.upsert<CategoryGroup>('category_groups', editable(group));
@@ -189,13 +188,12 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       });
     },
 
-    /** `earlier`: what it returned when it `failed` (web). */
-    deleteCategory(id: string, replacementId: string, earlier?: CategoryDeleted | null): Promise<CategoryDeleted> {
-      return repo.transaction((tx) => removeCategory(tx, id, replacementId, earlier));
+    deleteCategory(id: string, replacementId: string): Promise<CategoryDeletion> {
+      return repo.transaction((tx) => removeCategory(tx, id, replacementId));
     },
 
-    mergeCategories(sourceId: string, targetId: string, earlier?: CategoryDeleted | null): Promise<CategoryDeleted> {
-      return repo.transaction((tx) => removeCategory(tx, sourceId, targetId, earlier));
+    mergeCategories(sourceId: string, targetId: string): Promise<CategoryDeletion> {
+      return repo.transaction((tx) => removeCategory(tx, sourceId, targetId));
     },
 
     /** Takes back one of the two above. */
@@ -286,10 +284,9 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
 
     /**
      * Creates the budget, the selected starter categories, and the always-created groups (Money
-     * owed, System, Fees & charges). Idempotent per item, so a run that failed part-way (web writes
-     * are not atomic) can simply run again: existing groups (by name) and categories (by system key,
-     * else by name within the group) are reused and only the missing ones are written, one write
-     * per table. Refuses only a budget that already has all three system categories.
+     * owed, System, Fees & charges). Idempotent per item, so that a budget which an earlier version left half made can
+     * be finished: existing groups (by name) and categories (by system key, else by name within the group) are reused
+     * and only the missing ones are written. Refuses only a budget that already has all three system categories.
      */
     async seedBudget(name: string, selectedStarter: string[]): Promise<Budget> {
       const selected = new Set(selectedStarter);
@@ -306,8 +303,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
 
     /**
      * Gives every live category with a null icon or colour its default look, leaving user-chosen
-     * values alone. Rows are read at call time and written in one upsertMany (a single statement on
-     * the web, so no per-row read-then-write window). On a synced device it must run only after a
+     * values alone. On a synced device it must run only after a
      * sync has pulled (see backfillLooksAfterFirstSync). Returns the number of rows written.
      */
     async fillMissingLooks(): Promise<number> {

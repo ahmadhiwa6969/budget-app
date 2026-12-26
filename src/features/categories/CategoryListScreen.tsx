@@ -11,7 +11,7 @@ import { groupWords } from '../plan/undoWords';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
 import { LENT_PREFIX } from '../transactions/loan';
-import { undoRoom, watchUndo, withUndo } from '../undo/undoOffer';
+import { undoable, undoRoom, watchUndo, withUndo } from '../undo/undoOffer';
 import { CategoryBadge } from '../../ui/components/CategoryBadge';
 import { NameSheet } from './NameSheet';
 import { ScreenHeader } from './ScreenHeader';
@@ -42,10 +42,9 @@ export function CategoryListScreen() {
   const shown = (g: CategoryGroup) => catsOf(g).filter((c) => showHidden || !c.hidden);
 
   const deleteGroup = (g: CategoryGroup) =>
-    withUndo([], async () => {
-      const { undo, isUnsure } = await services.deleteGroup(g.id);
-      return { words: groupWords(g.name, isUnsure ? 'unsure' : null), undo: () => services.undoGroupDeletion(undo) };
-    });
+    withUndo([], () =>
+      undoable(() => services.deleteGroup(g.id), (deleted, isUnsure) => ({ words: groupWords(g.name, isUnsure), undo: () => services.undoGroupDeletion(deleted) })),
+    );
   const moveGroup = (g: CategoryGroup, delta: -1 | 1) => {
     const vis = visibleGroups.map((x) => x.id);
     const neighbour = vis[vis.indexOf(g.id) + delta];

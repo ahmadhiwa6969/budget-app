@@ -56,15 +56,17 @@ export function useSaveAsFavourite(common: FormCommon, { canOffer, startName, re
         if (now.isFavouriteLeft && isOn)
           try {
             // All from the payment as it was saved.
-            await services.saveFavourite({
-              name,
-              mode: saved.amount < 0 ? 'expense' : 'income',
-              amount: remember ? Math.abs(saved.amount) : null,
-              accountId: saved.accountId,
-              payeeId: saved.payeeId,
-              categoryId: saved.categoryId,
-              memo: saved.name,
-            }, entry.tries.ids.favourite);
+            await entry.attempt(() =>
+              services.saveFavourite({
+                name,
+                mode: saved.amount < 0 ? 'expense' : 'income',
+                amount: remember ? Math.abs(saved.amount) : null,
+                accountId: saved.accountId,
+                payeeId: saved.payeeId,
+                categoryId: saved.categoryId,
+                memo: saved.name,
+              }),
+            );
             written.current = { ...now, isFavouriteLeft: false };
           } catch (e) {
             console.warn('Could not save the favourite:', e);

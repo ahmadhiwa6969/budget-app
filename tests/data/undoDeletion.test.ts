@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { NOT_ITS_PHOTOS, UndoRefused } from '../../src/data/deletion';
+import { UndoRefused } from '../../src/data/deletion';
 import { createReceiptServices } from '../../src/data/receiptServices';
 import { editable } from '../../src/data/serviceUtils';
 import { parseReceipts } from '../../src/domain/receipts';
@@ -224,136 +224,6 @@ test('on the phone a write that fails in the middle of an undo leaves nothing be
   expect(await w.all()).toEqual(before);
   await w.s.undoDeletion(deletion);
   expect((await w.repo.list<Transaction>('transactions')).map((x) => x.id)).toContain(t.id);
-});
-
-describe('on the web, where any write can be the last', () => {
-  const cuts = [1, 2, 3, 4].flatMap((at) => [[at, false], [at, true]] as const);
-  const twoLegs = async (w: Awaited<ReturnType<typeof world>>) => (await w.s.addTransfer({ fromAccountId: w.cash.id, toAccountId: w.card.id, amount: 40_000, date: D }))[0].id;
-  const splitWithPhotos = async (w: Awaited<ReturnType<typeof world>>) => {
-    const t = await w.s.addTransaction({ accountId: w.cash.id, date: D, amount: -300, splits: [{ categoryId: w.cat('Fuel'), amount: -100 }, { categoryId: w.cat('Rent'), amount: -200 }] });
-    for (const n of [1, 2]) await w.r.addReceipt(photo(n, t.id));
-    return t.id;
-  };
-
-  test.each(cuts)('an undo that is cut at write %i (written: %s) shows no half payment, and works the second time', async (at, isWritten) => {
-    for (const make of [twoLegs, splitWithPhotos]) {
-      const w = await world('web');
-      const id = await make(w);
-      const before = await w.all();
-      const deletion = await w.s.deleteTransaction(id);
-      const without = await w.all();
-      Object.assign(w.cut!, { at, isWritten, n: 0 });
-      const e = await w.s.undoDeletion(deletion).then(() => null, (x: Error) => x);
-      w.cut!.at = Infinity;
-      const now = await w.all();
-      // The money is either as before the deletion or as after it.
-      expect([before, without].map((x) => ({ b: x.balances, m: x.budget }))).toContainEqual({ b: now.balances, m: now.budget });
-      if (e) expect(e.message === NOT_ITS_PHOTOS).toBe(now.rows.transactions.length === before.rows.transactions.length && make === splitWithPhotos && at > 2);
-      await w.s.undoDeletion(deletion);
-      expect(await w.all()).toEqual(before);
-    }
-  });
-
-  describe('the payment is back, but not its photos', () => {
-    const setUp = async () => {
-      const w = await world('web');
-      const id = await splitWithPhotos(w);
-      const deletion = await w.s.deleteTransaction(id);
-      Object.assign(w.cut!, { at: 3, isWritten: false, n: 0 });
-      await expect(w.s.undoDeletion(deletion)).rejects.toThrow(NOT_ITS_PHOTOS);
-      w.cut!.at = Infinity;
-      const photos = async () => parseReceipts(await w.repo.list<BudgetSetting>('budget_settings')).map((r) => r.id).sort();
-      expect(await photos()).toEqual([]);
-      return { w, id, deletion, photos };
-    };
-
-    test('it was edited meanwhile: trying again brings the photos and leaves the rest', async () => {
-      const { w, id, deletion, photos } = await setUp();
-      await w.s.replaceSplits(id, { amount: -500, splits: [{ categoryId: w.cat('Groceries'), amount: -400 }, { categoryId: w.cat('Rent'), amount: -100 }] });
-      const { rows } = await w.all();
-      await w.s.undoDeletion(deletion);
-      expect(await photos()).toEqual([photoId(1), photoId(2)]);
-      const now = (await w.all()).rows;
-      expect([now.transactions, now.subtransactions]).toEqual([rows.transactions, rows.subtransactions]);
-    });
-
-    test('it was deleted again, or has other photos by now: says so, and brings none', async () => {
-      const one = await setUp();
-      for (const n of [3, 4]) await one.w.r.addReceipt(photo(n, one.id));
-      await expect(one.w.s.undoDeletion(one.deletion)).rejects.toThrow(new UndoRefused('The payment has other photos now, so the deleted ones stay deleted.'));
-      expect(await one.photos()).toEqual([photoId(3), photoId(4)]);
-      const two = await setUp();
-      await two.w.s.deleteTransaction(two.id);
-      await expect(two.w.s.undoDeletion(two.deletion)).rejects.toThrow(new UndoRefused('The payment was deleted again, and its photos with it.'));
-      expect(await two.photos()).toEqual([]);
-    });
-  });
-
-  test.each(cuts)('a deletion that is cut at write %i (written: %s) never leaves half a transfer or a split without parts', async (at, isWritten) => {
-    for (const make of [twoLegs, splitWithPhotos]) {
-      const w = await world('web');
-      const id = await make(w);
-      const before = await w.all();
-      Object.assign(w.cut!, { at, isWritten, n: 0 });
-      const deletion = await w.s.deleteTransaction(id).catch(() => null);
-      w.cut!.at = Infinity;
-      const live = (await w.inner.list<Transaction>('transactions')).filter((t) => t.kind !== 'adjustment');
-      // Only the first write can fail it: after that the payment is gone, and what is left of it counts nowhere. When its answer is lost, the
-      // server is asked what became of it.
-      expect(deletion === null).toBe(at === 1 && !isWritten);
-      expect(live.length === 0).toBe(at > 1 || isWritten);
-      if (live.length) expect(await w.all()).toEqual(before);
-      if (!deletion) continue;
-      await w.s.undoDeletion(deletion);
-      expect(await w.all()).toEqual(before);
-    }
-  });
-});
-
-describe('on the web, with another device at the same moment', () => {
-  const transfer = async () => {
-    const w = await world('web');
-    const legs = await w.s.addTransfer({ fromAccountId: w.cash.id, toAccountId: w.card.id, amount: 40_000, date: D });
-    const live = async () => (await w.inner.listIn<Transaction>('transactions', 'id', legs.map((t) => t.id))).length;
-    const touch = async (n: number) => w.inner.upsert<Transaction>('transactions', { ...editable((await w.inner.get<Transaction>('transactions', legs[n].id))!), name: 'there' });
-    w.cut!.n = 0;
-    return { ...w, cut: w.cut!, legs, live, touch };
-  };
-
-  test('refused by the server while the other leg was changed there: the deletion failed, and says so', async () => {
-    const w = await transfer();
-    Object.assign(w.cut, { at: 1, refusal: { message: 'JWT expired', status: 401 }, before: () => w.inner.softDelete('transactions', w.legs[1].id) });
-    await expect(w.s.deleteTransaction(w.legs[0].id)).rejects.toThrow('JWT expired');
-  });
-
-  test.each([0, 1])('leg %i of a transfer gets a newer time while it is being deleted: both go, or it is not called done', async (n) => {
-    const w = await transfer();
-    w.cut.before = async (k) => k === 1 && w.touch(n);
-    const deletion = await w.s.deleteTransaction(w.legs[0].id);
-    expect(await w.live()).toBe(0);
-    w.cut.before = null;
-    await w.s.undoDeletion(deletion);
-    expect(await w.live()).toBe(2);
-  });
-
-  test('that happens every time: nobody says that it is done, and Undo brings back both', async () => {
-    const w = await transfer();
-    w.cut.before = () => w.touch(1);
-    const deletion = await w.s.deleteTransaction(w.legs[0].id);
-    expect(deletion.isUnsure).toBe(true);
-    w.cut.before = null;
-    await w.s.undoDeletion(deletion);
-    expect(await w.live()).toBe(2);
-  });
-
-  test.each([0, 1])('leg %i was deleted there again while the undo is on its way: both come back', async (n) => {
-    const w = await transfer();
-    const deletion = await w.s.deleteTransaction(w.legs[0].id);
-    w.cut.n = 0;
-    w.cut.before = async (k) => k === 1 && w.inner.softDelete('transactions', w.legs[n].id);
-    await w.s.undoDeletion(deletion);
-    expect(await w.live()).toBe(2);
-  });
 });
 
 describe('with the server', () => {

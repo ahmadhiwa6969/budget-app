@@ -281,7 +281,7 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
         autoEnterServices.current = { repo, services };
         autoEnter();
         void reconnectCapture(db);
-        // A budget seeded only part-way (web seeding is not atomic) gets its system categories back.
+        // A budget seeded only part-way (earlier versions on the web could) gets its system categories back.
         services
           .repairSystemCategories()
           .catch((e) => {

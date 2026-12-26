@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import type { CategoryDeleted } from '../../data/categoryDeletion';
+import type { CategoryBack } from '../../data/categoryDeletion';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button, Chip, KeyboardScrollView, KeyboardSpace } from '../../ui/components';
 import { theme } from '../../ui/theme';
@@ -10,7 +10,7 @@ import { useAction } from '../shared/useAction';
 import { targetLabel } from '../plan/targetLabel';
 import { categoryBackText, categoryWords } from '../plan/undoWords';
 import { useRows } from '../shared/useRows';
-import { MAYBE_DONE, type Outcome, partlyDone } from '../undo/useUnfinished';
+import { undoable, withUndo } from '../undo/undoOffer';
 import { ColorPicker } from './ColorPicker';
 import { IconPicker } from './IconPicker';
 import { ReplacementPicker } from './ReplacementPicker';
@@ -84,14 +84,21 @@ function Form({
 
   /** Deletes the category, or merges it, which writes the same. */
   const nameOf = (id: string) => categories.find((c) => c.id === id)?.name ?? '';
-  const wordsFor = (was: string, action: 'delete' | 'merge', to: string, failed: CategoryDeleted['failed'] = null) => categoryWords(was, action === 'delete' ? null : nameOf(to), failed);
-  const remove = async ({ id, name: was }: Category, action: 'delete' | 'merge', to: string, earlier: CategoryDeleted | null): Promise<Outcome<CategoryDeleted>> => {
-    const done = await services[action === 'delete' ? 'deleteCategory' : 'mergeCategories'](id, to, earlier);
-    return {
-      done,
-      unfinished: done.failed && (done.failed === 'unsure' ? MAYBE_DONE : partlyDone(done.why)),
-      offer: { words: wordsFor(was, action, to, done.failed), undo: async () => categoryBackText(was, (await services.undoCategoryDeletion(done.undo)).changed) },
-    };
+  const remove = ({ id, name: was }: Category, action: 'delete' | 'merge', to: string) => {
+    const words = (isUnsure = false) => categoryWords(was, action === 'delete' ? null : nameOf(to), isUnsure);
+    return withUndo(
+      [],
+      () =>
+        undoable(
+          () => services[action === 'delete' ? 'deleteCategory' : 'mergeCategories'](id, to),
+          (deletion, isUnsure) => ({
+            words: words(isUnsure),
+            undo: () => services.undoCategoryDeletion(deletion),
+            text: ({ changed }: CategoryBack) => categoryBackText(was, changed),
+          }),
+        ),
+      words().done,
+    );
   };
 
   return (
@@ -159,8 +166,7 @@ function Form({
           source={category}
           categories={categories}
           groups={groups}
-          about={(to) => wordsFor(category.name, picker, to).done}
-          onConfirm={(to, earlier) => remove(category, picker, to, earlier)}
+          onConfirm={(to) => remove(category, picker, to)}
           onDone={onDeleted}
           onClose={() => setPicker(null)}
         />

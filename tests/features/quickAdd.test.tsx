@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import AddRoute from '../../app/add';
 import { currentUndo, endUndo } from '../../src/features/undo/undoOffer';
-import type { Repository } from '../../src/data/repository';
+import { type Repository, Unanswered } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
 import { occurrenceAt } from '../../src/domain/schedule';
@@ -647,7 +647,9 @@ describe('quick add: fix round 1', () => {
       return { id };
     });
     const { deleteTransaction } = services;
-    jest.spyOn(services, 'deleteTransaction').mockImplementationOnce(async (...a) => ({ ...(await deleteTransaction(...a)), isUnsure: true }));
+    jest.spyOn(services, 'deleteTransaction').mockImplementationOnce(async (...a) => {
+      throw new Unanswered(await deleteTransaction(...a), [], async () => 'done');
+    });
     await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
     await fireEvent.press(await screen.findByRole('button', { name: 'Delete transaction' }));
     await waitFor(() => expect(mockBack).toHaveBeenCalled());

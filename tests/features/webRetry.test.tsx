@@ -5,11 +5,12 @@ import AddRoute, { ErrorBoundary } from '../../app/add';
 import { createMemoryRepository } from '../../src/data/memoryRepository';
 import type { Repository } from '../../src/data/repository';
 import { createServices, type Services } from '../../src/data/services';
-import type { Account, Category, Payee, ScheduledTransaction, Transaction } from '../../src/domain/types';
-import { DataProvider } from '../../src/features/data';
+import type { Account, Category, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
+import { AccountsScreen } from '../../src/features/accounts/AccountsScreen';
+import { DataProvider, useDataReady } from '../../src/features/data';
 import { SessionProvider } from '../../src/features/session';
-import { piecemeal } from '../support/piecemeal';
 import { testDeviceDb } from '../support/sessionFakes';
+import { webStore } from '../support/webStore';
 
 jest.mock('../../src/platform/fx', () => ({ fetchLiveRates: jest.fn(async () => ({})) }));
 let mockParams: Record<string, string | undefined> = {};
@@ -29,18 +30,18 @@ class Boundary extends React.Component<{ children: React.ReactNode }, { error: E
 }
 
 let store: Repository;
-let web: ReturnType<typeof piecemeal>;
+let web: ReturnType<typeof webStore>;
 let seed: Services;
 async function mount(params: Record<string, string> = {}, { onPhone = false, before = async () => {} } = {}) {
   mockParams = params;
-  store = createMemoryRepository('b1');
+  web = webStore();
+  store = onPhone ? createMemoryRepository('b1') : web.store;
   seed = createServices(store, () => 1_500_000);
   await seed.seedBudget('Home', ['Groceries', 'Fuel']);
   await seed.setManualRate('USD', 1_500_000);
   await seed.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
   await seed.createAccount({ name: 'Bank', type: 'cash', currency: 'IQD', startingBalance: 0 });
   await seed.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });
-  web = piecemeal(store);
   await before();
   await render(
     <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
@@ -63,22 +64,22 @@ const payments = async () => (await store.list<Transaction>('transactions')).fil
 const amounts = async () => (await payments()).map((t) => t.amount).sort((a, b) => a - b);
 const schedules = () => store.list<ScheduledTransaction>('scheduled_transactions');
 const closed = () => waitFor(() => expect(mockBack).toHaveBeenCalled());
-/** Everything reaches the server, but the answer to write number `at` is lost, and then the connection for a while. */
-async function loseAnswer(save: string, at = 1) {
-  Object.assign(web.cut, { at, isWritten: true, n: 0 });
-  const before = web.cut.n;
+const MAYBE = "The server didn't answer, so this may be saved already. You can safely try again: it isn't saved twice.";
+/** The save reaches the server, but its answer is lost. `at`: which of its transactions. */
+async function loseAnswer(save: string, at = 1, says = MAYBE) {
+  let n = 0;
+  web.line.before = async () => void (++n === at && (web.line.lose = 'unheard'));
   await press(save);
-  await screen.findByText(/no answer|couldn't be saved/);
-  expect(web.cut.n).toBeGreaterThan(before);
-  web.cut.at = Infinity;
+  await screen.findByText(says);
+  web.line.mend();
 }
 const readInVain = async () => {
-  web.cut.isDown = true;
+  web.line.isDown = true;
   await act(async () => {
-    web.refresh();
+    web.repo.refresh!();
     await new Promise((r) => setTimeout(r, 20));
   });
-  web.cut.isDown = false;
+  web.line.isDown = false;
 };
 
 let warn: jest.SpyInstance;
@@ -110,7 +111,7 @@ test('with Repeat: one schedule and one payment', async () => {
   await type('5', '000');
   await press(/^Repeat, /);
   await press('Every month');
-  await loseAnswer('Save expense', 2);
+  await loseAnswer('Save expense');
   await press('Save expense');
   await closed();
   expect(await amounts()).toEqual([-5000]);
@@ -151,10 +152,10 @@ test('a loan, and the person that it is with', async () => {
   };
   await press(/^(Person|From|To), /);
   if (!screen.queryByTestId('add-person-sheet')) await press(/Add person/);
-  Object.assign(web.cut, { at: 1, isWritten: true, n: 0 });
+  web.line.lose = 'unheard';
   await add('Aly');
-  await screen.findByText('no answer');
-  web.cut.at = Infinity;
+  await screen.findByText(MAYBE);
+  web.line.mend();
   await add('Ali');
   await waitFor(() => expect(screen.queryByTestId('add-person-sheet')).toBeNull());
   expect((await store.list<Account>('accounts')).filter((a) => a.type === 'liability').map((a) => a.name)).toEqual(['Ali']);
@@ -168,7 +169,7 @@ test('a new payee whose name was put right: only the right one is there', async 
   await mount();
   await type('5', '000');
   await fireEvent.changeText(screen.getByLabelText('Payee'), 'Bakry');
-  await loseAnswer('Save expense', 2);
+  await loseAnswer('Save expense');
   await fireEvent.changeText(screen.getByLabelText('Payee'), 'Bakery');
   await press('Save expense');
   await closed();
@@ -182,18 +183,112 @@ test('its favourite is there once', async () => {
   await type('5', '000');
   await fireEvent(screen.getByLabelText('Save as favourite'), 'valueChange', true);
   await fireEvent.changeText(screen.getByLabelText('Name'), 'Lunch');
-  await loseAnswer('Save expense', 2);
+  await loseAnswer('Save expense', 2, "Saved, but the favourite couldn't be saved. Try again.");
   await press('Save favourite');
   await closed();
   expect((await store.list<{ key: string }>('budget_settings' as never)).filter((s) => s.key.startsWith('favourite:'))).toHaveLength(1);
   expect(await amounts()).toEqual([-5000]);
 });
 
+const Ready = () => (useDataReady() ? <AccountsScreen /> : null);
+test('an account with a starting balance, and the balance put right: one account with the right money', async () => {
+  web = webStore();
+  store = web.store;
+  await createServices(store, () => 1_500_000).seedBudget('Home', []);
+  await render(
+    <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
+      <DataProvider repoFactory={() => web.repo}>
+        <Ready />
+      </DataProvider>
+    </SessionProvider>,
+  );
+  await fireEvent.press(await screen.findByRole('button', { name: 'Add account' }));
+  await fireEvent.changeText(screen.getByLabelText('Account name'), 'Bank');
+  const key = (k: string) => fireEvent.press(within(screen.getByTestId('add-account-sheet')).getByText(k));
+  await key('5');
+  await loseAnswer('Create');
+  await key('0');
+  await press('Create');
+  await waitFor(() => expect(screen.queryByTestId('add-account-sheet')).toBeNull());
+  expect((await store.list<Account>('accounts')).map((a) => a.name)).toEqual(['Bank']);
+  expect((await store.list<Transaction>('transactions')).map((t) => t.amount)).toEqual([50]);
+});
+
+test.each([1, 2])('dollars with Repeat are a payment and then a schedule; the answer to the %i. is lost, and the amount put right', async (at) => {
+  await mount();
+  await press(/^From, /);
+  await fireEvent.press(within(await screen.findByTestId('account-picker')).getByText('Dollars'));
+  await type('5');
+  await press(/^Repeat, /);
+  await press('Every month');
+  await loseAnswer('Save expense', at);
+  await type('0');
+  await press('Save expense');
+  await closed();
+  expect(await amounts()).toEqual([-5000]);
+  expect(await schedules()).toMatchObject([{ enteredCount: 1, amount: -5000 }]);
+});
+
+describe('a change of a payment whose answer is lost, on a form that does not hear of it', () => {
+  const ID = '01a2ad5a-0000-7000-8000-000000000001';
+  const named = async (table: 'accounts' | 'categories', name: string) => (await store.list<Account>(table)).find((x) => x.name === name)!.id;
+  const edit = (isSplit = false) =>
+    mount({}, {
+      before: async () => {
+        const [accountId, food, fuel] = [await named('accounts', 'Dollars'), await named('categories', 'Groceries'), await named('categories', 'Fuel')];
+        const splits = [{ categoryId: food, amount: -750 }, { categoryId: fuel, amount: -250 }];
+        await seed.addTransaction({ id: ID, accountId, date: '2026-12-20', amount: -1000, ...(isSplit ? { splits } : { categoryId: fuel }) });
+        mockParams = { id: ID };
+      },
+    });
+  const rate = async (r: string) => {
+    if (!screen.queryByLabelText('Rate')) await press(/^Rate, /);
+    await fireEvent.changeText(screen.getByLabelText('Rate'), r);
+  };
+  const parts = async () => (await store.list<Subtransaction>('subtransactions')).map((p) => [p.amount, p.amountIqd]).sort((a, b) => a[0] - b[0]);
+
+  test.each([false, true])('a new rate, then the old one (split: %s): the old one is stored', async (isSplit) => {
+    await edit(isSplit);
+    await rate('1400');
+    await loseAnswer('Save changes');
+    expect(await store.get('transactions', ID)).toMatchObject({ rateMilli: 1_400_000, amountIqd: -14_000 });
+    await rate('1500');
+    await press('Save changes');
+    await closed();
+    expect(await store.get('transactions', ID)).toMatchObject({ rateMilli: 1_500_000, amountIqd: -15_000 });
+    expect(await parts()).toEqual(isSplit ? [[-750, -11_250], [-250, -3_750]] : []);
+  });
+
+  test("split, then Don't split: it is one payment again, with its category and without parts", async () => {
+    await edit();
+    await press('Split');
+    const part = async (...keys: string[]) => {
+      for (const k of keys) await fireEvent.press(within(screen.getByTestId('split-keypad')).getByText(k));
+    };
+    await press(/^Part 1, /);
+    await part('4');
+    await press(/^Part 2 category/);
+    await fireEvent.changeText(screen.getByLabelText('Search categories'), 'Groceries');
+    await press('Groceries');
+    await press(/^Part 2, /);
+    await press('Rest · $6.00');
+    await press('Done');
+    await loseAnswer('Save changes');
+    expect(await parts()).toEqual([[-600, -9_000], [-400, -6_000]]);
+    await press(/^Category, Split/);
+    await press("Don't split");
+    await press('Save changes');
+    await closed();
+    expect(await store.get('transactions', ID)).toMatchObject({ kind: 'normal', categoryId: await named('categories', 'Fuel'), amount: -1000 });
+    expect(await parts()).toEqual([]);
+  });
+});
+
 describe('one save at a time', () => {
   /** The next write waits for the end of it. */
   const hold = () => {
     let release!: () => void;
-    web.cut.held = new Promise((ok) => (release = ok));
+    web.line.held = new Promise<void>((ok) => (release = ok));
     return async () =>
       act(async () => {
         release();
@@ -272,11 +367,11 @@ describe('one save at a time', () => {
     await type('5', '000');
     await toBank();
     const release = hold();
-    Object.assign(web.cut, { at: 1, isWritten: true, n: 0 });
+    web.line.lose = 'unheard';
     await tap('Save transfer');
     await release();
-    await screen.findByText('no answer');
-    web.cut.at = Infinity;
+    await screen.findByText(MAYBE);
+    web.line.mend();
     await tab('Expense');
     await press('Save expense');
     await closed();
@@ -288,7 +383,7 @@ test.each([['Transfer', 'transfer'], ['Loan', 'loan']])('the %s tab opened while
   await mount();
   await type('5', '000');
   await loseAnswer('Save expense');
-  web.cut.isDown = true;
+  web.line.isDown = true;
   await tab(name);
   expect(await screen.findByText("Couldn't load your budget. Check your connection.")).toBeTruthy();
   expect(screen.getByTestId('amount')).toHaveTextContent('5,000');
@@ -296,7 +391,7 @@ test.each([['Transfer', 'transfer'], ['Loan', 'loan']])('the %s tab opened while
   expect(await screen.findByText("Couldn't load your budget. Check your connection.")).toBeTruthy();
   await tab('Expense');
   expect(await screen.findByText("Couldn't load your budget. Check your connection.")).toBeTruthy();
-  web.cut.isDown = false;
+  web.line.isDown = false;
   await press('Try again');
   await waitFor(() => expect(screen.queryByText("Couldn't load your budget. Check your connection.")).toBeNull());
   await press('Save expense');
