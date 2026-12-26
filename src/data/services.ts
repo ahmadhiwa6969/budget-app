@@ -8,6 +8,7 @@ import { createCategoryServices } from './categoryServices';
 import { type Deletion, RECONCILED, removeTransaction, restoreDeletion } from './deletion';
 import { createFavouriteServices } from './favouriteServices';
 import { createImportServices } from './importServices';
+import { createManyServices, learnPayees } from './manyServices';
 import { createRateServices } from './rateServices';
 import { moveReceipts } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
@@ -15,7 +16,7 @@ import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
-export { type Deletion, NOT_ITS_PHOTOS, RECONCILED, UndoRefused } from './deletion';
+export { type Deletion, NOT_ITS_PHOTOS, RECONCILED, type Undone, UndoRefused } from './deletion';
 export type { FavouriteInput, FavouritePatch } from './favouriteServices';
 export type { ScheduleInput, SchedulePatch } from './scheduleServices';
 export type { ImportResult } from './importServices';
@@ -197,12 +198,6 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     for (const old of stored) if (!was.includes(old)) await tx.softDelete('subtransactions', old.id);
   }
 
-  async function learnPayee(tx: Repository, payeeId: string, categoryId: string): Promise<void> {
-    const p = await tx.get<Payee>('payees', payeeId);
-    if (p && p.defaultCategoryId !== categoryId)
-      await tx.upsert<Payee>('payees', { ...editable(p), defaultCategoryId: categoryId });
-  }
-
   /** addTransaction's body, inside the caller's transaction. */
   async function writeTransaction(tx: Repository, input: AddTransactionInput): Promise<Transaction> {
     assertDate(input.date);
@@ -298,6 +293,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     ...categoryServices,
     ...createRateServices(repo),
     ...createFavouriteServices(repo),
+    ...createManyServices(repo),
     ...createScheduleServices(repo, { writeTransaction, writeTransfer, resolvePayee }),
     ...createImportServices(repo, {
       rateFor,
@@ -369,7 +365,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         }
         if (changes.categoryId !== undefined) {
           next.categorySource = 'manual';
-          if (changes.categoryId && next.payeeId) await learnPayee(tx, next.payeeId, changes.categoryId);
+          if (changes.categoryId && next.payeeId) await learnPayees(tx, [next.payeeId], changes.categoryId);
         }
         const saved = await tx.upsert<Transaction>('transactions', next);
         if (isUnsplit)

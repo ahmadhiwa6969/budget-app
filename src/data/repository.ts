@@ -28,6 +28,8 @@ export const UNDONE_FLAG = 'undone';
 
 /** Rows that the web can change by their ids in one request, for the ids stand in its address. */
 export const ID_WRITE = 200;
+/** Rows that the web sends whole in one request. */
+export const ROW_WRITE = 500;
 
 export interface Repository {
   /** Excludes deleted rows. */

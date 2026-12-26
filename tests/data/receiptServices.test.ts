@@ -127,7 +127,11 @@ describe.each<[string, () => Repository]>([
               if (t === 'budget_settings' && isBroken) throw new Error('disk I/O error');
               return tx.upsert(t, row);
             },
-            upsertMany: async (t: never, rows: never) => (written.push(t), tx.upsertMany(t, rows)),
+            upsertMany: async (t: never, rows: never) => {
+              written.push(t);
+              if (t === 'budget_settings' && isBroken) throw new Error('disk I/O error');
+              return tx.upsertMany(t, rows);
+            },
           } as unknown as Repository;
           return fn(inside);
         }),
