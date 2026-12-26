@@ -15,11 +15,11 @@ const TAB_BAR = { min: 56, aboveInset: 49 };
 const ADD_BUTTON = theme.space(5) + 56;
 
 export const BROUGHT_BACK = 'Payment brought back.';
-const FAILED = "The payment couldn't be brought back.";
+const failed = (isEarlier = false) => `The ${isEarlier ? 'earlier ' : ''}payment couldn't be brought back.`;
 
 /** Any other error can be the database's own, with the values of the row. */
-const wordsOf = ({ state, message }: UndoState): string =>
-  state === 'refused' ? message! : state === 'failed' ? (message === NOT_ITS_PHOTOS ? NOT_ITS_PHOTOS : FAILED) : 'Payment deleted';
+const wordsOf = ({ state, message, isEarlier }: UndoState): string =>
+  state === 'refused' ? message! : state === 'failed' ? (message === NOT_ITS_PHOTOS ? NOT_ITS_PHOTOS : failed(isEarlier)) : 'Payment deleted';
 
 const isWeb = Platform.OS === 'web';
 const say = (text: string) => {
@@ -40,11 +40,12 @@ export function UndoBar() {
 
   const text = shown && wordsOf(shown);
   const state = shown?.state;
+  // Each state is an object of its own, so that a second deletion is read out too.
   useEffect(() => {
-    if (state === undefined || state === 'undoing') return;
+    if (!shown || shown.state === 'undoing') return;
     setBack(false);
-    say(state === 'offered' ? `${text}. Undo is at the bottom of the screen.` : text!);
-  }, [state, text]);
+    say(shown.state === 'offered' ? `${wordsOf(shown)}. Undo is at the bottom of the screen.` : wordsOf(shown));
+  }, [shown]);
   const undo = async () => {
     if (!(await takeUndo())) return;
     setBack(true);

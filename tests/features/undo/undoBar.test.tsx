@@ -1,6 +1,6 @@
 // The bar over the real app: on the screen that the owner lands on after a deletion.
 import React from 'react';
-import { AccessibilityInfo, AppState, type AppStateStatus, StyleSheet } from 'react-native';
+import { AccessibilityInfo, AppState, type AppStateStatus, BackHandler, StyleSheet } from 'react-native';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { router } from 'expo-router';
 import { testDeviceDb } from '../../support/sessionFakes';
@@ -43,7 +43,7 @@ import { createSqliteRepository } from '../../../src/data/sqliteRepository';
 import type { Repository } from '../../../src/data/repository';
 import { today } from '../../../src/data/serviceUtils';
 import type { Transaction } from '../../../src/domain/types';
-import { currentUndo, deleteWithUndo, endUndo } from '../../../src/features/undo/undoOffer';
+import { currentUndo, deleteWithUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 
 let services: Services;
 let repo: Repository;
@@ -174,6 +174,49 @@ test('says when it fails, and can be tried again; what can never work can only b
   expect(bar()).toBeNull();
 });
 
+test('an earlier payment that could not be brought back is called so, and each message is read out', async () => {
+  await open('/reports');
+  announced.mockClear();
+  let fail: (e: Error) => void = () => {};
+  await act(() => deleteWithUndo(['a'], async () => () => new Promise<void>((_, no) => (fail = no))));
+  await act(async () => void takeUndo());
+  await act(() => deleteWithUndo(['b'], async () => async () => {}));
+  await act(() => deleteWithUndo(['c'], async () => async () => {}));
+  expect(announced.mock.calls.filter(([t]) => t.startsWith('Payment deleted'))).toHaveLength(3);
+  await act(async () => fail(new Error('no')));
+  expect(screen.getByText('Payment deleted')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText("The earlier payment couldn't be brought back.")).toBeTruthy();
+  expect(announced).toHaveBeenLastCalledWith("The earlier payment couldn't be brought back.");
+  await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+  expect(bar()).toBeNull();
+});
+
+test('Back just after the return does nothing while the app decides about its lock, and leaves it when that takes long', async () => {
+  const listeners: (() => boolean | null | undefined)[] = [];
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, l) => {
+    listeners.push(l as never);
+    return { remove: () => void listeners.splice(listeners.indexOf(l as never), 1) };
+  });
+  await open('/reports');
+  const exit = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+  const auth = require('expo-local-authentication');
+  let decide: (level: number) => void = () => {};
+  auth.getEnrolledLevelAsync.mockImplementationOnce(() => new Promise((yes) => (decide = yes)));
+  const start = performance.now();
+  const clock = jest.spyOn(performance, 'now').mockReturnValue(start);
+  await act(async () => onState.forEach((cb) => cb('background')));
+  await act(async () => onState.forEach((cb) => cb('active')));
+  const press = () => act(async () => void [...listeners].reverse().some((l) => l()));
+  await press();
+  expect(exit).not.toHaveBeenCalled();
+  clock.mockReturnValue(start + 2_100);
+  await press();
+  expect(exit).toHaveBeenCalledTimes(1);
+  await act(async () => decide(0));
+  expect(screen).toHavePathname('/reports');
+});
+
 test('nothing of it shows over the app lock', async () => {
   await open('/reports');
   await remove();
@@ -188,7 +231,7 @@ test('nothing of it shows over the app lock', async () => {
   clock.mockRestore();
 });
 
-test('it ends when the budget does (sign-out)', async () => {
+test('it ends when the app goes from the budget by itself', async () => {
   const view = await open('/reports');
   await remove();
   expect(currentUndo()).not.toBeNull();

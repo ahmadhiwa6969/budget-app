@@ -1,5 +1,5 @@
 import { UndoRefused } from '../../../src/data/deletion';
-import { closeUndo, currentUndo, deleteWithUndo, endUndo, isUndoable, takeUndo, UNDO_MS, watchUndo } from '../../../src/features/undo/undoOffer';
+import { closeUndo, currentUndo, deleteWithUndo, endUndo, holdUndo, isUndoable, takeUndo, UNDO_MS, watchUndo } from '../../../src/features/undo/undoOffer';
 
 let mockMs: number | Promise<number> = 8_000;
 jest.mock('../../../src/platform/timeToAct', () => ({ timeToAct: async () => mockMs }));
@@ -102,14 +102,88 @@ test('the next deletion takes the place of the one before, with the full time', 
   expect([one.mock.calls.length, two.mock.calls.length]).toEqual([0, 1]);
 });
 
-test('an undo that ends after another deletion says nothing about it', async () => {
-  let fail: (e: Error) => void = () => {};
-  await deleteWithUndo(['a'], gone(() => new Promise<void>((_, no) => (fail = no))));
+/** Deletes a and presses Undo, which hangs; then deletes b. */
+async function undoingThenAnother() {
+  let end: { fail: (e: Error) => void; done: () => void } = null!;
+  const undo = jest.fn(() => new Promise<void>((done, fail) => (end = { fail, done })));
+  await deleteWithUndo(['a'], gone(undo));
   const run = takeUndo();
   await deleteWithUndo(['b'], gone());
-  fail(new Error('late'));
-  await run;
+  return { undo, run, end };
+}
+
+test.each([
+  ['before', 'the time of the next offer is over'],
+  ['before', 'the next offer is undone'],
+  ['before', 'the next offer is closed'],
+  ['after', 'the time of the next offer is over'],
+])('an undo that fails after another deletion says so once that offer is gone (it fails %s: %s)', async (when, how) => {
+  const { undo, run, end } = await undoingThenAnother();
+  const fail = async () => (end.fail(new Error('late')), await run);
+  if (when === 'before') await fail();
   expect(currentUndo()).toEqual({ state: 'offered', message: null });
+  expect([isUndoable('a'), isUndoable('b')]).toEqual([true, true]);
+  if (how.endsWith('over')) await jest.advanceTimersByTimeAsync(UNDO_MS + 100);
+  else if (how.endsWith('undone')) await takeUndo();
+  else closeUndo();
+  if (when === 'after') await fail();
+  expect(currentUndo()).toEqual({ state: 'failed', message: 'late', isEarlier: true });
+  expect([isUndoable('a'), isUndoable('b')]).toEqual([true, false]);
+  undo.mockResolvedValueOnce(undefined);
+  expect(await takeUndo()).toBe(true);
+  expect([currentUndo(), isUndoable('a')]).toEqual([null, false]);
+});
+
+test('one that failed already waits behind the next deletion too, and one that works is never heard of again', async () => {
+  await deleteWithUndo(['a'], gone(async () => Promise.reject(new Error('no'))));
+  await takeUndo();
+  await deleteWithUndo(['b'], gone());
+  expect(currentUndo()?.state).toBe('offered');
+  closeUndo();
+  expect(currentUndo()).toMatchObject({ state: 'failed', isEarlier: true });
+  closeUndo();
+  expect(currentUndo()).toBeNull();
+
+  const { run, end } = await undoingThenAnother();
+  end.done();
+  expect(await run).toBe(true);
+  expect([currentUndo()?.state, isUndoable('a')]).toEqual(['offered', false]);
+  closeUndo();
+  expect(currentUndo()).toBeNull();
+});
+
+test('ending it also silences an undo that fails later', async () => {
+  const { run, end } = await undoingThenAnother();
+  endUndo();
+  end.fail(new Error('late'));
+  await run;
+  expect([currentUndo(), isUndoable('a')]).toEqual([null, false]);
+});
+
+test('while it is held (signing out) the offer is gone, a deletion opens none, and what runs already is waited for', async () => {
+  let done: () => void = () => {};
+  await deleteWithUndo(['a'], gone(() => new Promise<void>((yes) => (done = yes))));
+  const run = takeUndo();
+  const steps: string[] = [];
+  const hold = holdUndo();
+  void hold.settled.then(() => steps.push('settled'));
+  expect(currentUndo()).toBeNull();
+  await settle();
+  expect(steps).toEqual([]);
+  done();
+  await run;
+  await settle();
+  expect(steps).toEqual(['settled']);
+  let deleted: (undo: () => Promise<void>) => void = () => {};
+  const across = deleteWithUndo(['c'], () => new Promise((yes) => (deleted = yes)));
+  await deleteWithUndo(['b'], gone());
+  expect(currentUndo()).toBeNull();
+  hold.release();
+  deleted(async () => {}); // begun while it was held: the budget may be gone
+  await across;
+  expect(currentUndo()).toBeNull();
+  await deleteWithUndo(['d'], gone());
+  expect(currentUndo()?.state).toBe('offered');
 });
 
 test('ending it (signing out, a restore) also ends the offer of a deletion that is still going on', async () => {

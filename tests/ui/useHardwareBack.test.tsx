@@ -58,6 +58,26 @@ test('while it is being decided whether to lock, Back does nothing: it neither l
   expect([onBack, router, exit].map((f) => f.mock.calls.length)).toEqual([1, 0, 1]);
 });
 
+test('when the decision takes longer than two seconds, Back leaves the app; the next decision has its own two seconds', async () => {
+  const exit = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+  const router = jest.fn(() => true);
+  listeners.push(router);
+  const clock = jest.spyOn(performance, 'now').mockReturnValue(5_000);
+  const app = await render(<App isCovered isLoaded isDeciding />);
+  clock.mockReturnValue(6_900);
+  await app.rerender(<App isCovered isLoaded isDeciding />);
+  await press();
+  expect(exit).toHaveBeenCalledTimes(0);
+  clock.mockReturnValue(7_100);
+  await press();
+  expect(exit).toHaveBeenCalledTimes(1);
+  await app.rerender(<App isCovered={false} isLoaded />);
+  await app.rerender(<App isCovered isLoaded isDeciding />);
+  await press();
+  expect(exit).toHaveBeenCalledTimes(1);
+  expect(router).not.toHaveBeenCalled();
+});
+
 test('Back is caught from the moment that the cover is drawn', async () => {
   let duringLayout = -1;
   const Cover = () => {
