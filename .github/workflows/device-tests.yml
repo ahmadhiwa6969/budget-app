@@ -116,7 +116,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: money, screen: 1080 2340 480 1.0, journeys: first_start split_with_rest unfinished_payment }
+          - { name: files, screen: 1080 2340 480 1.0, journeys: permissions photos backup }
+          - { name: system, screen: 1080 2340 480 1.0, journeys: app_lock widget }
+          - { name: update, screen: 1080 2340 480 1.0, journeys: update }
+          - { name: capture, screen: 1080 2340 480 1.0, journeys: capture }
           - { name: chaos, screen: 1080 2340 480 1.0, journeys: chaos }
+          - { name: days, screen: 1080 2340 480 1.0, journeys: everyday bill }
+          - { name: looks, screen: 1080 2340 480 1.0, journeys: looks }
+          - { name: small, screen: 720 1280 320 1.5, journeys: small_phone }
     name: phone (${{ matrix.name }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

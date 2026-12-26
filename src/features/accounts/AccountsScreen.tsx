@@ -49,7 +49,6 @@ function AccountList() {
   }, [ledger]);
 
   if (!model) return <View style={styles.root} />;
-  if (adding) throw new Error("A fault for the test of the tests");
   const open = (a: Account) => router.push({ pathname: '/accounts/[id]', params: { id: a.id } } as unknown as Href);
   const list = (rows: typeof model.open) =>
     rows.map((r, i) => (
