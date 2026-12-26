@@ -13,13 +13,17 @@ const CLEARED_LABEL: Record<Transaction['cleared'], string> = {
   reconciled: 'Reconciled',
 };
 
-/** One register line: cleared indicator (tap to toggle) and the transaction (tap to edit). */
+const nothing = () => {};
+
+/** One register line: cleared indicator (tap to toggle) and the transaction (tap to edit). A long press starts choosing rows. */
 export function RegisterRow({
   item,
   onToggleCleared,
   onPress,
   owed,
   hasPhoto,
+  isChosen = null,
+  onChoose,
 }: {
   item: RegisterItem;
   onToggleCleared: () => void;
@@ -27,7 +31,12 @@ export function RegisterRow({
   /** Liability register: the running balance is a fact, shown in ink. */
   owed?: boolean;
   hasPhoto?: boolean;
+  /** Null while no rows are being chosen. Otherwise a press anywhere on the row calls `onChoose`, and does nothing else. */
+  isChosen?: boolean | null;
+  /** Also a long press, which starts choosing. */
+  onChoose: () => void;
 }) {
+  const isChoosing = isChosen !== null;
   const { tx, currency } = item;
   const amount = formatMoney(tx.amount, currency);
   const detail = item.running !== null ? `balance ${formatMoney(item.running, currency)}` : item.accountName;
@@ -35,16 +44,26 @@ export function RegisterRow({
   /** Entered by a schedule or from a payment app, and not yet looked at (approved by opening and saving it, or Approve). */
   const pending = tx.approved ? null : tx.scheduleId ? 'Scheduled' : tx.categorySource === 'captured' ? 'Captured' : null;
   return (
-    <View testID={`tx-${tx.id}`} style={styles.row}>
+    <View testID={`tx-${tx.id}`} style={[styles.row, isChosen && styles.chosen]}>
       <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={CLEARED_LABEL[tx.cleared]}
-        accessibilityState={{ checked: tx.cleared !== 'uncleared', disabled: tx.cleared === 'reconciled' }}
-        disabled={tx.cleared === 'reconciled'}
-        onPress={onToggleCleared}
+        // The lock only says something, but it isn't disabled: that would take the long press from it too.
+        accessibilityRole={tx.cleared === 'reconciled' ? 'image' : 'button'}
+        accessibilityLabel={isChoosing ? undefined : CLEARED_LABEL[tx.cleared]}
+        accessibilityState={tx.cleared === 'reconciled' ? undefined : { checked: tx.cleared !== 'uncleared' }}
+        // The rest of the row says whether it is chosen.
+        accessible={!isChoosing}
+        focusable={!isChoosing}
+        aria-hidden={isChoosing}
+        importantForAccessibility={isChoosing ? 'no-hide-descendants' : 'auto'}
+        onPress={isChoosing ? onChoose : tx.cleared === 'reconciled' ? nothing : onToggleCleared}
+        onLongPress={onChoose}
         style={styles.toggle}
       >
-        {tx.cleared === 'reconciled' ? (
+        {isChoosing ? (
+          <View testID="mark" style={[styles.mark, isChosen && styles.dotCleared]}>
+            {isChosen ? <Feather name="check" size={15} color={theme.color.onAccent} /> : null}
+          </View>
+        ) : tx.cleared === 'reconciled' ? (
           <Feather name="lock" size={14} color={theme.color.muted} />
         ) : (
           <View style={[styles.dot, tx.cleared === 'cleared' && styles.dotCleared]}>
@@ -53,9 +72,11 @@ export function RegisterRow({
         )}
       </Pressable>
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole={isChoosing ? 'checkbox' : 'button'}
+        aria-checked={isChosen ?? undefined} // a browser takes no accessibilityState
         accessibilityLabel={`${item.title}, ${amount}, ${detail}${tx.kind === 'split' && item.needsCategory ? `, ${item.label}` : ''}${hasPhoto ? ', has a photo' : ''}${pending ? `, ${pending}` : ''}`}
-        onPress={onPress}
+        onPress={isChoosing ? onChoose : onPress}
+        onLongPress={onChoose}
         style={styles.body}
       >
         {item.category ? (
@@ -106,6 +127,7 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.color.line,
     paddingLeft: theme.space(1),
   },
+  chosen: { backgroundColor: theme.color.chip },
   toggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   dot: {
     width: 18,
@@ -116,6 +138,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  mark: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: theme.color.muted, alignItems: 'center', justifyContent: 'center' },
   dotCleared: { backgroundColor: theme.color.accent, borderColor: theme.color.accent },
   body: {
     flex: 1,

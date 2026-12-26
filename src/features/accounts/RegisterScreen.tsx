@@ -9,6 +9,9 @@ import { Button, Chip, KeyboardSpace, Sheet } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useRateServices, useServices } from '../data';
 import { NameSheet } from '../categories/NameSheet';
+import { ManyBar } from '../many/ManyBar';
+import { SelectButton, SelectionHeader } from '../many/SelectionHeader';
+import { choiceOf, type Selection, useSelection } from '../many/useSelection';
 import { usePaymentsWithPhoto } from '../receipts/useReceipts';
 import { useRows } from '../shared/useRows';
 import { useAction } from '../shared/useAction';
@@ -41,6 +44,15 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
     () => (ledger ? accountTotals(ledger.transactions).get(id) : undefined) ?? { balance: 0, cleared: 0 },
     [ledger, id],
   );
+  const visible = useMemo(
+    () =>
+      items.filter(
+        (i) => (filter === 'all' || (filter === 'uncleared' ? i.tx.cleared === 'uncleared' : i.tx.flag !== null)) && matchesSearch(i, query),
+      ),
+    [items, filter, query],
+  );
+  const rows = useMemo(() => visible.map((i) => i.tx), [visible]);
+  const selection = useSelection(ledger && rows);
   const back = () => router.navigate('/accounts' as Href);
   const onBack = embedded ? undefined : back;
 
@@ -55,19 +67,14 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
 
   const owed = isLiability(account);
   const show = (minor: number) => (owed ? owedLabel(minor, account.currency) : formatMoney(minor, account.currency));
-  const visible = items.filter(
-    (i) =>
-      (filter === 'all' || (filter === 'uncleared' ? i.tx.cleared === 'uncleared' : i.tx.flag !== null)) &&
-      matchesSearch(i, query),
-  );
 
   return (
     <KeyboardSpace style={styles.root}>
-      <Header
-        title={account.name}
-        onBack={onBack}
-        onActions={() => setSheet('actions')}
-      />
+      {selection.isOn ? (
+        <SelectionHeader selection={selection} />
+      ) : (
+        <Header title={account.name} onBack={onBack} selection={rows.length ? selection : undefined} onActions={() => setSheet('actions')} />
+      )}
       <FlatList
         data={visible}
         keyExtractor={(i) => i.tx.id}
@@ -83,7 +90,9 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Set balance"
-                  style={styles.iconButton}
+                  accessibilityState={{ disabled: selection.isOn }}
+                  disabled={selection.isOn}
+                  style={[styles.iconButton, selection.isOn && styles.off]}
                   onPress={() => setSheet('setBalance')}
                 >
                   <Feather name="edit-2" size={18} color={theme.color.ink2} />
@@ -95,8 +104,8 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
               {account.closed ? <Text style={styles.cleared}>Closed</Text> : null}
               {notice ? <Text style={styles.notice}>{notice}</Text> : null}
               <View style={styles.reconcile}>
-                <Button variant="chip" label="Reconcile" onPress={() => setSheet('reconcile')} />
-                {owed ? <Button variant="chip" label="Payoff plan" onPress={() => setSheet('payoff')} /> : null}
+                <Button variant="chip" label="Reconcile" disabled={selection.isOn} onPress={() => setSheet('reconcile')} />
+                {owed ? <Button variant="chip" label="Payoff plan" disabled={selection.isOn} onPress={() => setSheet('payoff')} /> : null}
               </View>
             </View>
             <TextInput
@@ -118,6 +127,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
         renderItem={({ item }) => (
           <RegisterRow
             item={item}
+            {...choiceOf(selection, item.tx.id)}
             owed={owed}
             hasPhoto={withPhoto.has(item.tx.id) && item.tx.kind !== 'transfer'} // a transfer's form shows none
             onToggleCleared={() => toggle(item.tx)}
@@ -125,6 +135,7 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
           />
         )}
       />
+      <ManyBar selection={selection} ledger={ledger} />
       {sheet === 'reconcile' ? (
         <ReconcileSheet
           account={account}
@@ -271,9 +282,12 @@ function Header({
   title,
   onBack,
   onActions,
+  selection,
 }: {
   title: string;
   onBack?: () => void;
+  /** Offers to choose rows of the list. */
+  selection?: Selection;
   onActions?: () => void;
 }) {
   return (
@@ -286,6 +300,7 @@ function Header({
       <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
         {title}
       </Text>
+      {selection ? <SelectButton selection={selection} /> : null}
       {onActions ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Account actions" style={styles.iconButton} onPress={onActions}>
           <Feather name="more-horizontal" size={22} color={theme.color.ink2} />
@@ -305,6 +320,7 @@ const styles = StyleSheet.create({
     paddingBottom: theme.space(1),
   },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  off: { opacity: 0.5 },
   title: { flex: 1, fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, marginLeft: theme.space(1) },
   summary: { paddingHorizontal: theme.space(5), paddingBottom: theme.space(2) },
   balanceRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space(1) },

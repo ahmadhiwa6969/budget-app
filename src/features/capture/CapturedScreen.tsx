@@ -14,7 +14,7 @@ import { ScreenHeader } from '../categories/ScreenHeader';
 import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
 import { dateLabel } from '../transactions/format';
-import { deleteWithUndo, legsOf } from '../undo/undoOffer';
+import { withUndo, legsOf } from '../undo/undoOffer';
 import { GONE, keepBoth, removeDuplicate, whyNotRemoved } from './actions';
 import { isolated, messageDirection } from './bidi';
 import { isInPair, isOpen, readyToApprove } from './captured';
@@ -146,7 +146,7 @@ export function CapturedScreen() {
                 accessibilityLabel={`Remove the captured one: ${name}`}
                 busy={isBusy('remove')}
                 disabled={isWaiting}
-                onPress={() => act(row.key, 'remove', onItem((t) => deleteWithUndo(legsOf(entry.tx), () => removeDuplicate(t, row.itemId, Date.now()))))}
+                onPress={() => act(row.key, 'remove', onItem((t) => withUndo(legsOf(entry.tx), () => removeDuplicate(t, row.itemId, Date.now()))))}
               />
             </View>
           )}

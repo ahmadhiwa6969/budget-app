@@ -25,7 +25,7 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
   }),
 }));
 
-import { deleteWithUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
+import { withUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 import { ackCaptureQueue, clearNativeCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
 import { registerItems } from '../../../src/features/accounts/balances';
@@ -156,11 +156,28 @@ describe('what a message becomes', () => {
     expect((await s.store.items()).map((i) => [i.id, i.text === null])).toEqual([[a, true], [b, true], [c, false]]);
   });
 
+  test('nor while its approval, by a category for many payments, can still be undone', async () => {
+    await s.store.saveRule(rule());
+    const [id] = post(queued());
+    await drain();
+    await withUndo([id], async () => {
+      const change = (await s.services.changeCategory([id], s.cat('Fuel'))).undo!;
+      await drain();
+      return async () => void (await s.services.undoCategoryChange(change));
+    });
+    await drain();
+    expect(await s.stored(id)).toMatchObject({ approved: true, categoryId: s.cat('Fuel') });
+    expect(await takeUndo()).toBe(true);
+    await drain();
+    expect(await s.stored(id)).toMatchObject({ approved: false, categoryId: s.cat('Groceries'), categorySource: 'captured' });
+    expect((await s.store.item(id))!.text).toBe(paid());
+  });
+
   test('but not while its deletion can still be undone', async () => {
     await s.store.saveRule(rule());
     const [id] = post(queued());
     await drain();
-    await deleteWithUndo([id], async () => {
+    await withUndo([id], async () => {
       const deletion = await s.services.deleteTransaction(id);
       await drain(); // Plan looks for messages as soon as the form has closed
       return () => s.services.undoDeletion(deletion);
@@ -171,7 +188,7 @@ describe('what a message becomes', () => {
     await drain();
     expect(await s.store.item(id)).toMatchObject({ status: 'entered', transactionId: id, text: paid() });
     const deletion = await s.services.deleteTransaction(id);
-    await deleteWithUndo([id], async () => () => s.services.undoDeletion(deletion));
+    await withUndo([id], async () => () => s.services.undoDeletion(deletion));
     endUndo();
     await drain();
     expect((await s.store.item(id))!.text).toBeNull();

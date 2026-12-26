@@ -6,6 +6,7 @@ import { shareFile } from '../../platform/export';
 import { pickBackup } from '../../platform/pickBackup';
 import { listCopies, type RestoreCopy } from '../../platform/restoreCopies';
 import { useHardwareBack, useIsInFront } from '../../ui/components';
+import { painted } from '../../ui/painted';
 import { useRestoreDeps } from '../data';
 import { type PreparedRestore, prepareRestore } from './restore';
 import { COPY_NOT_SHARED, COPY_UNREADABLE, failureText, FILE_UNREADABLE } from './words';
@@ -23,10 +24,6 @@ type Attempt = { text: string; restore: PreparedRestore | null };
 
 type Routes = { index: number; routes: { key?: string; name: string }[] };
 type Navigation = { getState(): Routes; reset(state: Routes): void };
-
-/** Long enough for the phone to show what was just set, before work that may keep it from drawing. */
-const PAINT_MS = 100;
-const painted = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, PAINT_MS)));
 
 /** The steps of a restore (restore spec, Rulings 6 to 9). Whatever way it is left, `cancel` is called. */
 export function useRestore() {

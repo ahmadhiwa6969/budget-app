@@ -1,8 +1,9 @@
 import { budgetSettingId } from '../domain/budgetSettings';
+import { inChunks } from '../domain/many';
 import { parseReceipts, readReceipt, type Receipt, RECEIPT_LIMIT, RECEIPT_LIMIT_REACHED, RECEIPT_PREFIX, receiptValue } from '../domain/receipts';
 import type { BudgetSetting, Transaction } from '../domain/types';
 import { NOT_A_PHOTO } from './receiptStore';
-import type { Repository } from './repository';
+import { ID_WRITE, type Repository } from './repository';
 import { must, systemCategory } from './serviceUtils';
 
 // The rows of the photos. The pictures themselves are the business of receiptQueue.ts (phone) and receiptsWeb.ts.
@@ -19,10 +20,11 @@ async function liveRows(tx: Repository): Promise<Row[]> {
 const write = (tx: Repository, { id, key }: Pick<BudgetSetting, 'id' | 'key'>, value: string) =>
   tx.upsert<BudgetSetting>('budget_settings', { id, key, value });
 
-async function removeRow(tx: Repository, { row, receipt }: Row): Promise<void> {
-  // Two writes: on the web a cut between them leaves a photo that nobody sees, and whose picture stays.
-  await write(tx, row, receiptValue(receipt, new Date().toISOString()));
-  await tx.softDelete('budget_settings', row.id);
+async function removeRows(tx: Repository, rows: Row[]): Promise<void> {
+  // Two writes: on the web a cut between them leaves photos that nobody sees, and whose pictures stay.
+  const at = new Date().toISOString();
+  await tx.upsertMany<BudgetSetting>('budget_settings', rows.map(({ row: { id, key }, receipt }) => ({ id, key, value: receiptValue(receipt, at) })));
+  await tx.softDeleteMany('budget_settings', rows.map((r) => r.row.id));
 }
 
 /**
@@ -30,20 +32,26 @@ async function removeRow(tx: Repository, { row, receipt }: Row): Promise<void> {
  * and a photo never stands in the way of the money: what fails leaves a photo without its payment, which nobody sees and nothing deletes.
  * In a real transaction an error undoes all of it. SQLite may have ended the transaction itself, and nothing may be written after that.
  */
-async function eachOf(tx: Repository, transactionIds: string[], change: (r: Row) => Promise<unknown>): Promise<BudgetSetting[]> {
+async function allOf(tx: Repository, transactionIds: string[], change: (found: Row[]) => Promise<unknown>): Promise<BudgetSetting[]> {
   let found: Row[] = [];
   try {
-    found = (await liveRows(tx)).filter((r) => transactionIds.includes(r.receipt.transactionId));
-    for (const r of found) await change(r);
+    const wanted = new Set(transactionIds);
+    found = (await liveRows(tx)).filter((r) => wanted.has(r.receipt.transactionId));
+    await change(found);
   } catch (e) {
     if (!tx.isPiecemeal) throw e;
   }
   return found.map((r) => r.row);
 }
 /** Returns the rows as they were. */
-export const removeReceiptsOf = (tx: Repository, transactionIds: string[]) => eachOf(tx, transactionIds, (r) => removeRow(tx, r));
+export const removeReceiptsOf = (tx: Repository, transactionIds: string[]) =>
+  allOf(tx, transactionIds, async (found) => {
+    for (const chunk of inChunks(found, ID_WRITE)) await removeRows(tx, chunk);
+  });
 export const moveReceipts = (tx: Repository, from: string, to: string) =>
-  eachOf(tx, [from], ({ row, receipt }) => write(tx, row, receiptValue({ ...receipt, transactionId: to })));
+  allOf(tx, [from], async (found) => {
+    for (const { row, receipt } of found) await write(tx, row, receiptValue({ ...receipt, transactionId: to }));
+  });
 
 /** The row's key and value, checked before anything is written: on the web a write can't be taken back. */
 function rowOf({ id, transactionId, size, width, height }: NewReceipt): Pick<BudgetSetting, 'key' | 'value'> {
@@ -97,7 +105,7 @@ export function createReceiptServices(repo: Repository) {
     async removeReceipt(photoId: string): Promise<void> {
       await repo.transaction(async (tx) => {
         const row = (await liveRows(tx)).find((r) => r.receipt.id === photoId);
-        if (row) await removeRow(tx, row);
+        if (row) await removeRows(tx, [row]);
       });
     },
 

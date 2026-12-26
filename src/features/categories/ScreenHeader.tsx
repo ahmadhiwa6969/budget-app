@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { theme } from '../../ui/theme';
 
 /** Paper header for stack screens: back chevron and a title. */
-export function ScreenHeader({ title, onBack, backDisabled }: { title: string; onBack: () => void; backDisabled?: boolean }) {
+export function ScreenHeader({ title, onBack, backDisabled, right }: { title: string; onBack: () => void; backDisabled?: boolean; right?: React.ReactNode }) {
   return (
     <View style={styles.row}>
       <Pressable
@@ -20,6 +20,7 @@ export function ScreenHeader({ title, onBack, backDisabled }: { title: string; o
       <Text accessibilityRole="header" style={styles.title}>
         {title}
       </Text>
+      {right}
     </View>
   );
 }

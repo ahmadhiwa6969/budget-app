@@ -60,6 +60,11 @@ export function createMemoryRepository(budgetId: string): Repository {
         return copy(live(table).filter((r) => matches(r, (where ?? {}) as Row))) as T[];
       },
 
+      async listIn<T>(table: TableName, column: keyof T & string, values: string[]): Promise<T[]> {
+        const wanted = new Set(values);
+        return copy(live(table).filter((r) => wanted.has(r[column]))) as T[];
+      },
+
       async get<T>(table: TableName, id: string): Promise<T | null> {
         const r = rows(table).get(id);
         return r && !r.deleted ? (copy(r) as T) : null;
@@ -120,6 +125,17 @@ export function createMemoryRepository(budgetId: string): Repository {
         if (ids.length === 0) return;
         if (!touched) return repo.transaction((tx) => tx.softDeleteMany(table, ids));
         for (const id of ids) await repo.softDelete(table, id);
+      },
+
+      async updateMany<T>(table: TableName, ids: string[], values: Partial<T>): Promise<void> {
+        if (ids.length === 0) return;
+        if (!touched) return repo.transaction((tx) => tx.updateMany<T>(table, ids, values));
+        const t = rows(table, true);
+        for (const id of ids) {
+          const r = t.get(id);
+          if (r && !r.deleted) t.set(id, { ...r, ...copy(values), updatedAt: stamp(r.updatedAt) });
+        }
+        touched.add(table);
       },
 
       /** Atomic: fn writes to a copy that replaces the store on success. Use only the tx repo inside fn. */

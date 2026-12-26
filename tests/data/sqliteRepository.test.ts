@@ -35,6 +35,31 @@ describe('sqliteRepository', () => {
     expect(await readOutbox(db, 10)).toEqual([]);
   });
 
+  test('many rows at once: each is in the outbox once, with the time it is stored with, and a few statements do it', async () => {
+    const statements: string[] = [];
+    const db = drizzle(new Database(':memory:'), { logger: { logQuery: (q) => statements.push(q) } });
+    migrate(db, { migrationsFolder: './drizzle' });
+    const repo = createSqliteRepository(db, BUDGET);
+    const ahead = '2999-01-01T00:00:00.000Z'; // of a device whose clock runs ahead
+    await applyRemote(db, 'accounts', [{ id: 'r1', budgetId: BUDGET, updatedAt: ahead, deleted: false, ...acct }]);
+    const check = async () => {
+      const stored = await readRows(db, 'accounts', rows.map((r) => r.id));
+      const box = await readOutbox(db, 1000);
+      expect(box.map((e) => [e.rowId, e.updatedAt]).sort()).toEqual(stored.map((r) => [r.id, r.updatedAt]).sort());
+      expect(box).toHaveLength(501);
+      expect(stored.find((r) => r.id === 'r1')!.updatedAt > ahead).toBe(true);
+    };
+    statements.length = 0;
+    const rows = await repo.upsertMany<Account>('accounts', [{ ...acct, id: 'r1' }, ...Array.from({ length: 500 }, (_, sort) => ({ ...acct, sort }))]);
+    expect(statements.length).toBeLessThan(12);
+    await check();
+    statements.length = 0;
+    await repo.softDeleteMany('accounts', rows.map((r) => r.id));
+    expect(statements.length).toBeLessThan(12);
+    await check();
+    expect(await repo.list('accounts')).toEqual([]);
+  });
+
   test('a change listener that throws never makes a stored write look failed, and the others still run', async () => {
     const { repo } = setup();
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});

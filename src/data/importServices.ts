@@ -4,7 +4,7 @@ import type { MlFile } from '../domain/moneyLover';
 import { normaliseText } from '../domain/search';
 import type { Account, Category, CategoryGroup, Payee, Transaction } from '../domain/types';
 import type { CategoryInput, CreateAccountInput } from './categoryServices';
-import type { Repository } from './repository';
+import { type Repository, ROW_WRITE } from './repository';
 import { systemCategory } from './serviceUtils';
 
 export type ImportResult = { imported: number; alreadyImported: number; bad: number; adjustments: number };
@@ -18,7 +18,7 @@ export type ImportDeps = {
 
 export const IMPORTED_GROUP = 'Imported';
 /** Rows per upsertMany (spec Ruling 36). */
-export const IMPORT_CHUNK = 500;
+export const IMPORT_CHUNK = ROW_WRITE;
 
 /** 20000 → `20,000`, without Intl. */
 const count = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');

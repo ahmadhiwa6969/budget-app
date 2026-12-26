@@ -17,9 +17,10 @@ from capture import capture
 from chaos import chaos
 from everyday import bill, everyday
 from looks import looks
+from many import many
 from phone import APP, Failed, Phone
 from steps import (
-    ACCOUNT, START, chips, enter_split, equal, is_orange, labels, leave_register, make_budget, money, names, new_payment, payments, pick_category, place_widget,
+    ACCOUNT, START, chips, choose_and_ask, enter_split, equal, is_orange, labels, leave_register, make_budget, money, names, new_payment, payments, pick_category, place_widget,
     push_receipt, tab,
 )
 from update import update
@@ -429,12 +430,15 @@ def small_phone(p: Phone) -> None:
     p.see("Save changes")
     p.shot("edit")
     labels(p, "Expense", "Income")
+    p.back()
+    p.see("Select")
+    choose_and_ask(p, re.compile("−47,250, balance"), "Delete 1 payment?")
 
 
 JOURNEYS = {
     f.__name__: f
     for f in (
-        first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, update, capture, chaos, everyday, bill, looks,
+        first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, update, capture, chaos, everyday, bill, many, looks,
     )
 }
 

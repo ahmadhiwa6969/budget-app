@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createSupabaseRepository } from '../../src/data/supabaseRepository';
-import type { Account, Assignment, Budget, Category } from '../../src/domain/types';
+import type { Account, Assignment, Budget, Category, Transaction } from '../../src/domain/types';
 
 const BUDGET = '01900000-0000-7000-8000-0000000000a1';
 
@@ -254,6 +254,20 @@ describe('supabaseRepository', () => {
     expect(seen).toEqual(['transactions']);
   });
 
+  test('updateMany sends only the given columns, in one statement, for live rows', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const { client, calls } = fakeClient((c) => (op(c, 'update') ? { data: null } : { data: [{ id: 't1', updated_at: future }] }));
+    const repo = createSupabaseRepository(client, BUDGET);
+    await repo.updateMany<Transaction>('transactions', ['t1', 't2'], { categoryId: 'c', approved: true });
+    const writes = calls.filter((c) => op(c, 'update'));
+    expect(writes).toHaveLength(1);
+    const [, patch] = op(writes[0], 'update')!;
+    expect(patch).toEqual({ category_id: 'c', approved: true, updated_at: expect.any(String) });
+    expect(patch.updated_at > future).toBe(true);
+    expect(ops(writes[0], 'in')).toEqual([['in', 'id', ['t1', 't2']]]);
+    expect(ops(writes[0], 'eq')).toEqual([['eq', 'budget_id', BUDGET], ['eq', 'deleted', false]]);
+  });
+
   test('throws with the Supabase error message', async () => {
     const { client } = fakeClient(() => ({ error: { message: 'new row violates row-level security' } }));
     const repo = createSupabaseRepository(client, BUDGET);
@@ -380,6 +394,21 @@ describe('supabaseRepository', () => {
     const writes = calls.filter((c) => op(c, 'upsert'));
     expect(writes).toHaveLength(1);
     expect(op(writes[0], 'upsert')![1]).toHaveLength(500);
+  });
+
+  test('listIn asks for 200 values at a time, and for the next page of each while there is one', async () => {
+    const values = Array.from({ length: 250 }, (_, i) => `t${i}`);
+    const { client, calls } = fakeClient((c) => {
+      const [, from] = op(c, 'range')!;
+      const isFirst = op(c, 'in')![2].length === 200;
+      return { data: Array.from({ length: isFirst && from === 0 ? 1000 : 3 }, (_, i) => ({ id: `${isFirst}${from + i}`, updated_at: '2026-01-01T00:00:00Z' })) };
+    });
+    const repo = createSupabaseRepository(client, BUDGET);
+    expect(await repo.listIn<{ transactionId: string }>('subtransactions', 'transactionId', [...values, 't1'])).toHaveLength(1006);
+    expect(calls.map((c) => [op(c, 'in')![1], op(c, 'in')![2].length, op(c, 'range')![1]])).toEqual([['transaction_id', 200, 0], ['transaction_id', 200, 1000], ['transaction_id', 50, 0]]);
+    for (const c of calls) expect(ops(c, 'eq')).toEqual([['eq', 'deleted', false], ['eq', 'budget_id', BUDGET]]);
+    expect(await repo.listIn('subtransactions', 'id' as never, [])).toEqual([]);
+    expect(calls).toHaveLength(3);
   });
 
   test('refresh() announces every table so views re-read', async () => {

@@ -92,6 +92,70 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       expect(await repo.list<Account>('accounts')).toEqual([b]);
     });
 
+    test('updateMany writes only the given columns of the live rows, stamps each past itself, and tells once', async () => {
+      const repo = make();
+      const input = Array.from({ length: 4 }, (_, i) => ({ accountId: 'a', date: '2026-12-01', amount: -i - 1, amountIqd: -i - 1, name: `n${i}`, approved: false }));
+      const rows = await repo.upsertMany<Transaction>('transactions', input as any);
+      const [a, b, c, gone] = rows;
+      await repo.softDelete('transactions', gone.id);
+      const dead = await repo.getIncludingDeleted<Transaction>('transactions', gone.id);
+      const seen: string[] = [];
+      repo.onChange((t) => seen.push(t));
+      await repo.updateMany<Transaction>('transactions', [], { approved: true });
+      expect(seen).toEqual([]);
+      await repo.updateMany<Transaction>('transactions', [a.id, c.id, gone.id], { categoryId: 'food', approved: true });
+      expect(seen).toEqual(['transactions']);
+      for (const row of [a, c]) {
+        const now = (await repo.get<Transaction>('transactions', row.id))!;
+        expect(now).toEqual({ ...row, categoryId: 'food', approved: true, updatedAt: now.updatedAt });
+        expect(now.updatedAt > row.updatedAt).toBe(true);
+      }
+      expect(await repo.get<Transaction>('transactions', b.id)).toEqual(b);
+      expect(await repo.getIncludingDeleted<Transaction>('transactions', gone.id)).toEqual(dead);
+      await expect(
+        repo.transaction(async (tx) => {
+          await tx.updateMany<Transaction>('transactions', [b.id], { categoryId: null, approved: true });
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(await repo.get<Transaction>('transactions', b.id)).toEqual(b);
+    });
+
+    test('listIn gives the live rows with one of the values, also more of them than a request takes', async () => {
+      const repo = make();
+      const payment = (accountId: string) => ({ accountId, date: '2026-12-01', amount: -5, amountIqd: -5 }) as any;
+      const rows = await repo.upsertMany<Transaction>('transactions', Array.from({ length: 450 }, (_, i) => payment(`a${i}`)));
+      expect(await repo.listIn<Transaction>('transactions', 'id', [])).toEqual([]);
+      await repo.softDelete('transactions', rows[0].id);
+      const ids = async (column: 'id' | 'accountId', values: string[]) => (await repo.listIn<Transaction>('transactions', column, values)).map((r) => r.id).sort();
+      expect(await ids('id', [...rows.map((r) => r.id), 'missing'])).toEqual(rows.slice(1).map((r) => r.id).sort());
+      expect(await ids('accountId', ['a0', 'a7', 'a449', 'a7'])).toEqual([rows[7].id, rows[449].id].sort());
+      await repo.transaction(async (tx) => {
+        await tx.softDelete('transactions', rows[7].id);
+        expect(await tx.listIn<Transaction>('transactions', 'accountId', ['a7'])).toEqual([]);
+      });
+    });
+
+    test('upsertMany of many rows: each is stamped past what is stored, keeps the columns that are not given, and tells once', async () => {
+      const repo = make();
+      const input = Array.from({ length: 600 }, (_, i) => ({ accountId: 'a', date: '2026-12-01', amount: -i - 1, amountIqd: -i - 1, name: i % 2 ? `n${i} "ك" '` : null }));
+      const first = await repo.upsertMany<Transaction>('transactions', input as any);
+      expect(first.map((r) => [r.amount, r.name, r.approved, r.rateMilli, r.deleted])).toEqual(input.map((r) => [r.amount, r.name, true, 1000, false]));
+      const seen: string[] = [];
+      repo.onChange((t) => seen.push(t));
+      const second = await repo.upsertMany<Transaction>('transactions', first.map((r) => ({ id: r.id, accountId: 'a', date: r.date, amount: r.amount, amountIqd: r.amountIqd, approved: false })) as any);
+      expect(seen).toEqual(['transactions']);
+      expect(second.map(({ updatedAt: _u, ...r }) => r)).toEqual(first.map(({ updatedAt: _u, ...r }) => ({ ...r, approved: false })));
+      second.forEach((r, i) => expect(r.updatedAt > first[i].updatedAt).toBe(true));
+      expect(await repo.list('transactions')).toHaveLength(600);
+      // Rows that don't give the same columns.
+      const [a, b] = await repo.upsertMany<Transaction>('transactions', [{ ...input[0], id: first[0].id, name: 'x' }, { ...input[1], id: first[1].id, flag: 'flag' }] as any);
+      expect([a.name, a.flag, b.name, b.flag]).toEqual(['x', null, first[1].name, 'flag']);
+      const rule = { freq: 'month', every: 1 } as const;
+      const plan = { accountId: 'a', transferAccountId: null, categoryId: null, payeeId: null, name: null, amount: -1, rule, anchorDay: 1, startDate: '2027-01-01', endDate: null, maxCount: null, enteredCount: 0, nextDate: '2027-01-01', remind: true };
+      expect(await repo.upsertMany<ScheduledTransaction>('scheduled_transactions', [plan, { ...plan, remind: false }])).toMatchObject([{ rule, remind: true }, { rule, remind: false }]);
+    });
+
     test('getIncludingDeleted returns soft-deleted rows; get does not', async () => {
       const repo = make();
       const a = await repo.upsert<Account>('accounts', { ...acct });

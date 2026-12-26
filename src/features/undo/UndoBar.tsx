@@ -2,11 +2,11 @@ import { usePathname, useSegments } from 'expo-router';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NOT_ITS_PHOTOS } from '../../data/deletion';
+import { NOT_ITS_PHOTOS, NOT_THEIR_PHOTOS } from '../../data/deletion';
 import { useKeyboardLift } from '../../ui/components/KeyboardSpace';
 import { theme } from '../../ui/theme';
 import { useWideLayout } from '../shell/useWideLayout';
-import { closeUndo, currentUndo, takeUndo, type UndoState, watchUndo } from './undoOffer';
+import { bottomCover, closeUndo, currentUndo, takeUndo, type UndoState, type UndoWords, watchUndo } from './undoOffer';
 
 const GAP = theme.space(3);
 /** As the tab bar draws itself: this high, or 49 above the phone's navigation bar. */
@@ -15,11 +15,15 @@ const TAB_BAR = { min: 56, aboveInset: 49 };
 const ADD_BUTTON = theme.space(5) + 56;
 
 export const BROUGHT_BACK = 'Payment brought back.';
-const failed = (isEarlier = false) => `The ${isEarlier ? 'earlier ' : ''}payment couldn't be brought back.`;
+const ONE_DELETED: UndoWords = { done: 'Payment deleted', back: BROUGHT_BACK, failed: "The payment couldn't be brought back." };
 
-/** Any other error can be the database's own, with the values of the row. */
-const wordsOf = ({ state, message, isEarlier }: UndoState): string =>
-  state === 'refused' ? message! : state === 'failed' ? (message === NOT_ITS_PHOTOS ? NOT_ITS_PHOTOS : failed(isEarlier)) : 'Payment deleted';
+function wordsOf({ state, message, isEarlier, words = ONE_DELETED }: UndoState): string {
+  if (state === 'refused') return message!;
+  if (state !== 'failed') return words.done;
+  // Any other error can be the database's own, with the values of the row.
+  if (message === NOT_ITS_PHOTOS || message === NOT_THEIR_PHOTOS) return message;
+  return isEarlier ? words.failed.replace('The ', 'The earlier ') : words.failed;
+}
 
 const isWeb = Platform.OS === 'web';
 const say = (text: string) => {
@@ -34,7 +38,8 @@ export function UndoBar() {
   const isWide = useWideLayout();
   const path = usePathname();
   const isInTabs = (useSegments() as string[])[0] === '(tabs)';
-  const [isBack, setBack] = useState(false);
+  const cover = useSyncExternalStore(watchUndo, bottomCover, () => 0);
+  const [back, setBack] = useState<string | null>(null);
   // The next payment's form needs its whole height, and Save is at the bottom of it.
   const shown = path === '/add' ? null : offer;
 
@@ -43,20 +48,21 @@ export function UndoBar() {
   // Each state is an object of its own, so that a second deletion is read out too.
   useEffect(() => {
     if (!shown || shown.state === 'undoing') return;
-    setBack(false);
+    setBack(null);
     say(shown.state === 'offered' ? `${wordsOf(shown)}. Undo is at the bottom of the screen.` : wordsOf(shown));
   }, [shown]);
   const undo = async () => {
+    const words = currentUndo()?.words ?? ONE_DELETED;
     if (!(await takeUndo())) return;
-    setBack(true);
-    say(BROUGHT_BACK);
+    setBack(words.back);
+    say(words.back);
   };
 
   const tabBar = isInTabs && !isWide ? Math.max(TAB_BAR.aboveInset + insets.bottom, TAB_BAR.min) : insets.bottom;
   const covered = Math.max(tabBar + (path === '/plan' ? ADD_BUTTON : 0), lift > 0 ? lift + insets.bottom : 0);
   return (
-    <View testID="undo-place" pointerEvents="box-none" accessibilityLiveRegion={isWeb ? 'polite' : 'none'} style={[styles.place, { bottom: covered + GAP }]}>
-      {isWeb && isBack && !shown ? <Text style={styles.heard}>{BROUGHT_BACK}</Text> : null}
+    <View testID="undo-place" pointerEvents="box-none" accessibilityLiveRegion={isWeb ? 'polite' : 'none'} style={[styles.place, { bottom: covered + cover + GAP }]}>
+      {isWeb && back && !shown ? <Text style={styles.heard}>{back}</Text> : null}
       {shown ? (
         <View testID="undo-bar" style={[styles.bar, state !== 'failed' && state !== 'refused' && styles.row]}>
           <Text style={styles.text}>{text}</Text>

@@ -139,13 +139,13 @@ test('on iOS the reported height includes the home indicator, which the sheet al
   expect(lift()).toBe(300 - BOTTOM);
 });
 
-test('the web is untouched: no lift and no extra scroll view', async () => {
+test('on the web nothing lifts a sheet, but in a short window it scrolls', async () => {
   setOS('web');
   jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false); // as react-native-web's stub
   await render(sheet());
   await show(252);
   expect(lift()).toBe(0);
-  expect(screen.queryByTestId('sheet-scroll')).toBeNull();
+  expect(style(screen.getByTestId('sheet-scroll')).maxHeight).toBeGreaterThan(0);
 });
 
 const groups = [{ id: 'g', name: 'Home', sort: 0, hidden: false, deleted: false }] as any[];
