@@ -9,6 +9,10 @@ object ChipFit {
   /** The size of the text: large text grows only as far as two lines, each [line] high at [size], fit into [height]. */
   fun textSize(size: Float, line: Float, height: Float): Float = if (2 * line <= height) size else size * height / (2 * line)
 
+  /** How far letters stand out of a line that goes [up] and [down] from its foot; [reach] says the same of each name. */
+  fun beyond(up: Float, down: Float, reach: List<Pair<Float, Float>>): Float =
+    reach.maxOfOrNull { (above, below) -> maxOf(above - up, below - down, 0f) } ?: 0f
+
   /** The size of names on one line each, when the [widest] of them, measured at [size], has [room]. */
   fun oneLine(size: Float, widest: Float, room: Float): Float = if (widest <= room) size else size * room / widest
 

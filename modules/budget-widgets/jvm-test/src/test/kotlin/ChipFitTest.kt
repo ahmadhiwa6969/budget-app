@@ -41,6 +41,13 @@ class ChipFitTest {
     assertEquals(15f, ChipFit.textSize(22f, 22f, 30f)) // each line can be 15 high
   }
 
+  @Test fun lettersHigherOrLowerThanTheLineGetRoom() {
+    assertEquals(0f, ChipFit.beyond(10f, 3f, listOf(8f to 2f, 10f to 3f)))
+    assertEquals(2f, ChipFit.beyond(10f, 3f, listOf(8f to 2f, 9f to 5f))) // a tail
+    assertEquals(1f, ChipFit.beyond(10f, 3f, listOf(11f to 3f))) // a hat
+    assertEquals(0f, ChipFit.beyond(10f, 3f, emptyList()))
+  }
+
   @Test fun theChosenOneIsAlwaysThere() {
     assertEquals(listOf("r", "g", "n"), fit("rgnw", "g", 44f).map { it.first }) // it shows: nothing moves
     assertEquals(listOf("w", "r", "g"), fit("rgnw", "w", 40f).map { it.first })

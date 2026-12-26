@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -56,6 +57,7 @@ internal object QuickAddRenderer {
   // Sizes in dp, as in budget_widgets_styles.xml and widget_quick_add.xml.
   private const val CHIP_TEXT_SP = 11f
   private const val CHIP_HEIGHT = 30
+  private const val CHIP_EDGE = 1 // free, above and below together
   private const val CHIP_PADDING = 6
   private const val DOT_CHIP_START = 16 // 5 + the dot's 8 + 3
   private const val DOT_CHIP_END = 5
@@ -211,7 +213,12 @@ internal object QuickAddRenderer {
     var more = false
     val paint = textPaint(context, CHIP_TEXT_SP)
     // Every chip the same, also those with one line.
-    val chipSize = ChipFit.textSize(paint.textSize, paint.descent() - paint.ascent(), dp(context, CHIP_HEIGHT).toFloat())
+    // Kurdish and Arabic tails go below a Latin line. The two lines stand in the middle, so half of what is added is below them.
+    val names = (snap.expenseChips + snap.incomeChips + listOfNotNull(state.categoryId)).mapNotNull { name(it) }.filter { ' ' in it }
+    val beyond = ChipFit.beyond(-paint.ascent(), paint.descent(), names.map { text ->
+      Rect().also { paint.getTextBounds(text, 0, text.length, it) }.let { -it.top.toFloat() to it.bottom.toFloat() }
+    })
+    val chipSize = ChipFit.textSize(paint.textSize, paint.descent() - paint.ascent() + beyond, dp(context, CHIP_HEIGHT - CHIP_EDGE).toFloat())
     paint.textSize = chipSize
     val textWidth = { text: String -> paint.measureText(text) }
     when (state.tab) {
