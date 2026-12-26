@@ -115,4 +115,3 @@ def adds_up(p: Phone, seed: int) -> None:
 def amount(text: str) -> int:
     """The number without its commas and point, as the database has it."""
     return int(re.sub(r"\D", "", text) or 0) * (-1 if "−" in text else 1)
-# faulty build

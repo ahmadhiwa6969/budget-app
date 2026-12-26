@@ -13,7 +13,7 @@ export type PlannedReminder = {
 };
 
 /** Reminders fire at this local hour. */
-const REMIND_HOUR = 12;
+const REMIND_HOUR = 9;
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const localDate = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;

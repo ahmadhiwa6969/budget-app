@@ -26,6 +26,7 @@ object CaptureGate {
   fun check(title: String?, body: String?): GateResult {
     val text = listOfNotNull(title, body).map { BIDI_MARKS.replace(it, "").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
     if (text.length > MAX_LENGTH) return GateResult.Drop("too_long")
+    if (hasCodeWord(text)) return GateResult.Drop("code")
     val amounts = moneyAmounts(text) ?: return GateResult.Drop("code")
     if (amounts.isEmpty()) return GateResult.Drop("no_amount")
     return GateResult.Keep(maskOutside(text, amounts))
