@@ -163,6 +163,7 @@ def everyday(p: Phone) -> None:
     try:
         undone(p, re.compile("^For the week, −100,000"), left, 100_000)
         push_receipt(p)
+        tab(p, "Plan")
         enter_split(p)
         p.tap(p.scroll_to("Receipt, Add a photo"))
         p.tap("Choose a photo")
