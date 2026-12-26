@@ -229,6 +229,49 @@ describe.each(Object.keys(makers) as Place[])('a deleted payment comes back exac
   });
 });
 
+describe.each(Object.keys(makers) as Place[])('a split that another device changed before it heard of the deletion: %s', (place) => {
+  const setUp = async () => {
+    const w = await world(place);
+    const t = await w.s.addTransaction({ accountId: w.cash.id, date: D, amount: -300, splits: [{ categoryId: w.cat('Fuel'), amount: -100 }, { categoryId: w.cat('Rent'), amount: -200 }] });
+    const before = await w.all();
+    const deletion = await w.s.deleteTransaction(t.id);
+    const [fuel] = deletion.subtransactions.filter((p) => p.amount === -100);
+    /** What arrives from there: the payment, and the one part. */
+    const arrives = (part: Partial<Subtransaction>, payment: Partial<Transaction> = {}) => Promise.all([
+      w.repo.upsert<Transaction>('transactions', { ...editable(deletion.transactions[0]), ...payment }),
+      w.repo.upsert<Subtransaction>('subtransactions', { ...editable(fuel), ...part }),
+    ]);
+    return { w, t, before, deletion, fuel, arrives };
+  };
+
+  test('the missing parts come back, the other category stays, and it adds up; also when the old category is gone', async () => {
+    const { w, t, before, deletion, fuel, arrives } = await setUp();
+    await arrives({ categoryId: w.cat('Groceries') }, { name: 'note from there' });
+    await w.repo.softDelete('categories', w.cat('Fuel'));
+    await w.s.undoDeletion(deletion);
+    const parts = await w.repo.list<Subtransaction>('subtransactions', { transactionId: t.id });
+    expect(parts.map((p) => [p.id === fuel.id, p.categoryId, p.amount]).sort()).toEqual([[false, w.cat('Rent'), -200], [true, w.cat('Groceries'), -100]]);
+    const now = await w.repo.get<Transaction>('transactions', t.id);
+    expect(now).toMatchObject({ name: 'note from there', amount: -300 });
+    expect([parts.reduce((n, p) => n + p.amount, 0), parts.reduce((n, p) => n + p.amountIqd, 0)]).toEqual([now!.amount, now!.amountIqd]);
+    expect((await w.all()).balances).toEqual(before.balances);
+    expect((await w.all()).budget.needsCategory).toBe(0);
+  });
+
+  test.each<[string, Partial<Subtransaction>, Partial<Transaction>]>([
+    ['another amount of the part', { amount: -50, amountIqd: -50 }, {}],
+    ['another amount in dinars only', { amountIqd: -99 }, {}],
+    ['another amount of the payment', {}, { amount: -400, amountIqd: -400 }],
+    ['a part that the deletion never saw', { id: '01900000-0000-7000-8000-0000000d0099' }, {}],
+  ])('%s: it is left as it is there', async (_, part, payment) => {
+    const { w, deletion, arrives } = await setUp();
+    await arrives(part, payment);
+    const before = await w.all();
+    await expect(w.s.undoDeletion(deletion)).rejects.toThrow(new UndoRefused('This payment was changed on another device meanwhile, so it is left as it is there.'));
+    expect(await w.all()).toEqual(before);
+  });
+});
+
 test('every payment of a full budget', async () => {
   const { repo, services: s } = await fullBudget();
   const content = () => contentOf((t) => repo.list(t));
@@ -283,6 +326,41 @@ describe('on the web, where any write can be the last', () => {
     }
   });
 
+  describe('the payment is back, but not its photos', () => {
+    const setUp = async () => {
+      const w = await world('web');
+      const id = await splitWithPhotos(w);
+      const deletion = await w.s.deleteTransaction(id);
+      Object.assign(w.cut!, { at: 3, isWritten: false, n: 0 });
+      await expect(w.s.undoDeletion(deletion)).rejects.toThrow(NOT_ITS_PHOTOS);
+      w.cut!.at = Infinity;
+      const photos = async () => parseReceipts(await w.repo.list<BudgetSetting>('budget_settings')).map((r) => r.id).sort();
+      expect(await photos()).toEqual([]);
+      return { w, id, deletion, photos };
+    };
+
+    test('it was edited meanwhile: trying again brings the photos and leaves the rest', async () => {
+      const { w, id, deletion, photos } = await setUp();
+      await w.s.replaceSplits(id, { amount: -500, splits: [{ categoryId: w.cat('Groceries'), amount: -400 }, { categoryId: w.cat('Rent'), amount: -100 }] });
+      const { rows } = await w.all();
+      await w.s.undoDeletion(deletion);
+      expect(await photos()).toEqual([photoId(1), photoId(2)]);
+      const now = (await w.all()).rows;
+      expect([now.transactions, now.subtransactions]).toEqual([rows.transactions, rows.subtransactions]);
+    });
+
+    test('it was deleted again, or has other photos by now: says so, and brings none', async () => {
+      const one = await setUp();
+      for (const n of [3, 4]) await one.w.r.addReceipt(photo(n, one.id));
+      await expect(one.w.s.undoDeletion(one.deletion)).rejects.toThrow(new UndoRefused('The payment has other photos now, so the deleted ones stay deleted.'));
+      expect(await one.photos()).toEqual([photoId(3), photoId(4)]);
+      const two = await setUp();
+      await two.w.s.deleteTransaction(two.id);
+      await expect(two.w.s.undoDeletion(two.deletion)).rejects.toThrow(new UndoRefused('The payment was deleted again, and its photos with it.'));
+      expect(await two.photos()).toEqual([]);
+    });
+  });
+
   test.each(cuts)('a deletion that is cut at write %i (written: %s) never leaves half a transfer or a split without parts', async (at, isWritten) => {
     for (const make of [twoLegs, splitWithPhotos]) {
       const w = await world('web');
@@ -308,6 +386,33 @@ describe('with the server', () => {
   beforeAll(async () => void (server = await pgServer()), 60_000);
   beforeEach(() => server.restart(), 20_000);
   afterAll(() => server.close());
+
+  test('the other device recategorises a part of a split before it hears of the deletion: after the undo both have it whole, with that category', async () => {
+    const mine = await phone(server, BUDGET);
+    await mine.services.seedBudget('Home', ['Groceries', 'Fuel', 'Rent']);
+    const a = await mine.services.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 0 });
+    const cat = async (name: string) => (await mine.repo.list<Category>('categories')).find((c) => c.name === name)!.id;
+    const split = await mine.services.addTransaction({ accountId: a.id, date: D, amount: -300, splits: [{ categoryId: await cat('Fuel'), amount: -100 }, { categoryId: await cat('Rent'), amount: -200 }] });
+    const other = await phone(server, BUDGET);
+    await mine.sync();
+    await other.sync();
+    const deletion = await mine.services.deleteTransaction(split.id);
+    await mine.sync();
+    const parts = await other.repo.list<Subtransaction>('subtransactions', { transactionId: split.id });
+    const groceries = await cat('Groceries');
+    await other.services.replaceSplits(split.id, { amount: -300, splits: parts.map((p) => ({ id: p.id, amount: p.amount, categoryId: p.amount === -100 ? groceries : p.categoryId! })) });
+    await other.sync();
+    await mine.sync();
+    expect(await mine.repo.list('subtransactions', { transactionId: split.id })).toHaveLength(1); // half of it
+    await mine.services.undoDeletion(deletion);
+    await mine.sync();
+    await other.sync();
+    for (const d of [mine, other]) {
+      const now = await d.repo.list<Subtransaction>('subtransactions', { transactionId: split.id });
+      expect(now.map((p) => [p.amount, p.categoryId]).sort()).toEqual([[-100, groceries], [-200, await cat('Rent')]]);
+      expect(await d.repo.get<Transaction>('transactions', split.id)).toMatchObject({ amount: -300 });
+    }
+  });
 
   test.each([true, false])('the undo wins on the other device (deletion synced first: %s)', async (isSynced) => {
     const mine = await phone(server, BUDGET);
