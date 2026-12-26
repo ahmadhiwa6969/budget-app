@@ -15,21 +15,33 @@ object ChipFit {
   /** A choice beside the amount, like the account; [extra] is said only where there is room. */
   class Pick(val name: String, val extra: String = "")
 
+  class Picks(val texts: List<String>, val scale: Float)
+
   /**
-   * The texts of the [picks] side by side in [room], where [around] is what each needs beside its text. Without room for all, the extras
-   * go; then the longest names end in dots, and a short one stays whole.
+   * The [picks] side by side in [room], where [around] is what each needs beside its text. Without room for all, the extras go; then the
+   * text gets smaller, down to [least] of its size; then the arrows go; then the longest names end in dots, and a short one stays whole.
    */
-  fun picks(picks: List<Pick>, room: Float, around: Float, width: (String) -> Float): List<String> {
-    val full = picks.map { it.name + it.extra + ARROW }
-    if (full.sumOf { (width(it) + around).toDouble() } <= room) return full
-    val texts = arrayOfNulls<String>(picks.size)
-    var left = room
-    picks.indices.sortedBy { width(picks[it].name) }.forEachIndexed { done, i ->
-      val share = left / (picks.size - done)
-      texts[i] = shorten(picks[i].name, share - around - width(ARROW), width) + ARROW
-      left -= width(texts[i]!!) + around
+  fun picks(picks: List<Pick>, room: Float, around: Float, least: Float, width: (String) -> Float): Picks {
+    val forText = room - picks.size * around
+    fun fitting(smallest: Float, text: (Pick) -> String): Picks? {
+      val texts = picks.map(text)
+      val scale = minOf(1f, forText / texts.map(width).sum())
+      return if (scale >= smallest) Picks(texts, scale) else null
     }
-    return texts.map { it!! }
+    return fitting(1f) { it.name + it.extra + ARROW }
+      ?: fitting(least) { it.name + ARROW }
+      ?: fitting(least) { it.name }
+      ?: Picks(dotted(picks.map { it.name }, forText / least, width), least)
+  }
+
+  private fun dotted(names: List<String>, room: Float, width: (String) -> Float): List<String> {
+    val texts = names.toMutableList()
+    var left = room
+    names.indices.sortedBy { width(names[it]) }.forEachIndexed { done, i ->
+      texts[i] = shorten(names[i], left / (names.size - done), width)
+      left -= width(texts[i])
+    }
+    return texts
   }
 
   /** One word on one line, more on two, broken where that is narrowest. */

@@ -64,10 +64,15 @@ class ChipFitTest {
     val card = ChipFit.Pick("Qi Card", " · IQD")
     val person = ChipFit.Pick("Person")
     // One unit a letter, and 2 around each.
-    fun shown(room: Int, vararg picks: ChipFit.Pick) = ChipFit.picks(picks.toList(), room.toFloat(), 2f) { it.length.toFloat() }
-    assertEquals(listOf("Person ›", "Qi Card · IQD ›"), shown(27, person, card))
-    // The currency also stands before the amount, so it goes first; then the longest names end in dots, not the short ones.
-    assertEquals(listOf("Person ›", "Qi Card ›"), shown(26, person, card))
-    assertEquals(listOf("Ali ›", "Qi C… ›", "Elec… ›"), shown(25, ChipFit.Pick("Ali"), card, ChipFit.Pick("Electricity")))
+    fun shown(room: Int, least: Float, vararg picks: ChipFit.Pick) =
+      ChipFit.picks(picks.toList(), room.toFloat(), 2f, least) { it.length.toFloat() }.let { it.scale to it.texts }
+    assertEquals(1f to listOf("Person ›", "Qi Card · IQD ›"), shown(27, 0.5f, person, card))
+    // The currency also stands before the amount, so it goes first.
+    assertEquals(1f to listOf("Person ›", "Qi Card ›"), shown(26, 0.5f, person, card))
+    // Then the text gets smaller, then the arrows go: 17 letters with them, 13 without.
+    assertEquals(9f / 17 to listOf("Person ›", "Qi Card ›"), shown(13, 0.5f, person, card))
+    assertEquals(listOf("Person", "Qi Card"), shown(17, 0.9f, person, card).second)
+    // At last the longest names end in dots, not the short ones.
+    assertEquals(1f to listOf("Ali", "Qi C…", "Elec…"), shown(19, 1f, ChipFit.Pick("Ali"), card, ChipFit.Pick("Electricity")))
   }
 }

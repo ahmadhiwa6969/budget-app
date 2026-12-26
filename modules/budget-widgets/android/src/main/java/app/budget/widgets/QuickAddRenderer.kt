@@ -60,7 +60,8 @@ internal object QuickAddRenderer {
   private const val TAB_TEXT_SP = 13f
   private const val TAB_PADDING = 6 // so that the names don't touch each other
   private const val PICK_TEXT_SP = 12f
-  private const val AROUND_PICK = 16 + 4 + 1 // its padding and margin, and 1 for what the launcher rounds
+  private const val PICK_TEXT_LEAST = 11
+  private const val AROUND_PICK = 12 + 4 + 1 // its padding and margin, and 1 for what the launcher rounds
   private const val AMOUNT = 70 + 6 // "IQD 250,000" at its smallest, and the margin
 
   private fun dp(context: Context, v: Int) = (v * context.resources.displayMetrics.density).toInt()
@@ -215,12 +216,14 @@ internal object QuickAddRenderer {
     // The amount comes first: it is never cut for a name.
     val pickPaint = textPaint(context, PICK_TEXT_SP)
     val pickRoom = dp(context, width - PADDING - AMOUNT).toFloat()
-    val pickTexts = ChipFit.picks(picks.map { it.first }, pickRoom, dp(context, AROUND_PICK).toFloat()) { pickPaint.measureText(it) }
+    val least = minOf(1f, dp(context, PICK_TEXT_LEAST) / pickPaint.textSize)
+    val shown = ChipFit.picks(picks.map { it.first }, pickRoom, dp(context, AROUND_PICK).toFloat(), least) { pickPaint.measureText(it) }
     PICKS.forEachIndexed { i, id ->
       val pick = picks.getOrNull(i)
       v.setViewVisibility(id, if (pick == null) View.GONE else View.VISIBLE)
       if (pick != null) {
-        v.setTextViewText(id, pickTexts[i])
+        v.setTextViewText(id, shown.texts[i])
+        v.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_PX, pickPaint.textSize * shown.scale)
         v.setContentDescription(id, pick.first.name + pick.first.extra)
         v.setOnClickPendingIntent(id, pick.second)
       }
