@@ -58,9 +58,9 @@ function isRefusal({ error, status = 0 }: Answer<unknown>): boolean {
 const CHANGED = 'W0001';
 /** The same, and every row has been changed since. */
 const ALL_CHANGED = 'W0002';
-/** Another device has just made one of the rows; or Postgres ended one of two transactions that waited for each other. */
+/** Another device has just made one of the rows; or Postgres ended one of two transactions that waited for each other, or that waited too long. */
 const TAKEN = '23505';
-const STUCK = /^(40001|40P01)$/;
+const STUCK = /^(40001|40P01|55P03)$/;
 /** So often a transaction runs when other devices are faster. */
 const RUNS = 3;
 /** So often a call is sent when nobody answers. */
@@ -155,6 +155,8 @@ export function createSupabaseRepository(client: SupabaseClient, budgetId: strin
       if (!res.error) return 'done';
       if (code === CHANGED || code === TAKEN) return 'never';
       if (code === ALL_CHANGED) return isUnsure ? 'unknown' : 'never';
+      // It never left.
+      if (!isUnsure && toOwner(res.error).message === LOGIN_NOT_RENEWED) throw failure(res);
       if (!isRefusal(res)) isUnsure = true;
       else if (!isUnsure) {
         if (STUCK.test(code)) return 'never';

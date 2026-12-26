@@ -6,7 +6,8 @@
 import { Overtaken, Unanswered } from '../../src/data/repository';
 import { createSupabaseRepository } from '../../src/data/supabaseRepository';
 import type { Account, Assignment, Category, Payee, Transaction } from '../../src/domain/types';
-import { type PgServer, pgServer } from '../support/pgServer';
+import { LOGIN_NOT_RENEWED } from '../../src/platform/limitedFetch';
+import { phone, type PgServer, pgServer } from '../support/pgServer';
 import { CONTRACT_BUDGET, describeRepositoryContract } from '../support/repositoryContract';
 
 let server: PgServer;
@@ -17,7 +18,7 @@ afterAll(() => server.close());
 async function web() {
   const { client, net } = server.connect();
   await client.rpc('create_budget', { p_id: CONTRACT_BUDGET, p_name: 'Home' });
-  return { repo: createSupabaseRepository(client, CONTRACT_BUDGET), net };
+  return { repo: createSupabaseRepository(client, CONTRACT_BUDGET), net, client };
 }
 
 describeRepositoryContract('supabase on Postgres', async () => {
@@ -192,6 +193,47 @@ describe('several devices', () => {
     expect(await a.repo.list('accounts')).toEqual([]);
   });
 
+  test('two devices do the same in the same millisecond: both count', async () => {
+    const { a, move } = await two();
+    const [b, c] = [await web(), await web()];
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_000);
+    let r = 0;
+    const random = jest.spyOn(Math, 'random').mockImplementation(() => (r += 0.01) % 1);
+    b.net.before = async (n) => n === 3 && move(c.repo);
+    await move(b.repo);
+    now.mockRestore();
+    random.mockRestore();
+    expect(await amounts(a.repo)).toEqual({ 1: 20, 2: 110 });
+  });
+
+  test.each(['55P03', '40P01'])('the server waited too long for another one (%s): it runs again', async (code) => {
+    const { a, move } = await two();
+    const { client } = a;
+    const { rpc } = client;
+    client.rpc = (async () => {
+      client.rpc = rpc;
+      return { data: null, error: { message: 'canceling statement due to lock timeout', code }, status: 500 };
+    }) as never;
+    await move();
+    expect(await amounts(a.repo)).toEqual({ 1: 60, 2: 70 });
+  });
+
+  test('a call that never went up, for the login could not be renewed, is not one that may be done', async () => {
+    const { a, move } = await two();
+    const { client } = a;
+    const { rpc } = client;
+    const NOT_RENEWED = { data: null, error: { message: `AbortError: ${LOGIN_NOT_RENEWED}` }, status: 0 };
+    client.rpc = (async () => NOT_RENEWED) as never;
+    const e = await move().catch((x) => x);
+    expect([e.message, e instanceof Unanswered]).toEqual([LOGIN_NOT_RENEWED, false]);
+    // After one that nobody answered it says nothing about that one.
+    let n = 0;
+    client.rpc = ((...args: Parameters<typeof rpc>) => (++n === 1 ? Promise.resolve(rpc(...args)).then(() => ({ data: null, error: { message: 'TypeError: Failed to fetch' }, status: 0 })) : Promise.resolve(NOT_RENEWED))) as never;
+    expect(await move().catch((x) => x)).toBeInstanceOf(Unanswered);
+    client.rpc = rpc;
+    expect(await amounts(a.repo)).toEqual({ 1: 60, 2: 70 });
+  });
+
   test('another device deletes a payment, or changes it, while many get a category: that stays', async () => {
     const { a, b } = await two();
     const rows = await a.repo.upsertMany<Transaction>('transactions', [1, 2, 3].map((n) => ({ accountId: cat(9), date: '2026-12-01', amount: -n, amountIqd: -n }) as never));
@@ -203,6 +245,34 @@ describe('several devices', () => {
     };
     await a.repo.updateMany<Transaction>('transactions', rows.map((r) => r.id), { categoryId: cat(1) });
     expect((await b.repo.list<Transaction>('transactions')).map((t) => [t.amount, t.categoryId]).sort()).toEqual([[-3, cat(1)], [-9, cat(1)]]);
+  });
+
+  test("the times in the server's microseconds: a phone that changed the row in the same millisecond ends with the same as the web", async () => {
+    const { a, place } = await two();
+    const p = await phone(server.connect(), CONTRACT_BUDGET);
+    await p.sync();
+    for (const isPhoneLast of [false, true]) {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      const row = await place(a.repo, 1);
+      const web = () => a.repo.updateMany<Assignment>('assignments', [row.id], { amountIqd: 1 });
+      const onPhone = async () => void (await p.services.assign(cat(1), M, 2));
+      await onPhone();
+      if (isPhoneLast) await p.sync();
+      await web();
+      now.mockRestore();
+      expect(await p.sync()).toMatchObject({ status: 'idle' });
+      await p.sync();
+      const [there, here] = [await place(a.repo, 1), await place(p.repo, 1)];
+      expect(here).toEqual(there);
+      expect(there.updatedAt).toMatch(/\.\d{3}Z$/);
+      // Both can go on from there.
+      await p.services.assign(cat(1), M, 3);
+      await p.sync();
+      expect((await place(a.repo, 1)).amountIqd).toBe(3);
+      await a.repo.updateMany<Assignment>('assignments', [row.id], { amountIqd: 4 });
+      await p.sync();
+      expect((await place(p.repo, 1)).amountIqd).toBe(4);
+    }
   });
 
   test('a place in the plan can go and be filled again in one transaction', async () => {

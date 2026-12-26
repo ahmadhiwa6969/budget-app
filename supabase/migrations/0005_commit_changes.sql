@@ -11,9 +11,10 @@
 --
 -- W0001: something is not as it was read. Nothing is written, and this call never will be: times don't go back.
 -- W0002: the same, but every row to be written is newer by now, so nobody can tell whether this call was done before that.
+-- 55P03: another transaction held what this one needs for 0.9 seconds. Nothing is written; it can be sent again.
 -- The same call again, after an answer that was lost, does nothing and ends like the first.
 create or replace function public.commit_changes(p_budget_id uuid, p_expected jsonb, p_writes jsonb) returns void
-language plpgsql security invoker set search_path = '' as $$
+language plpgsql security invoker set search_path = '' set lock_timeout = '900ms' as $$
 declare
   -- All that the web app writes, in the order in which the rows are locked.
   tables constant text[] := array[
@@ -39,6 +40,9 @@ begin
     raise exception 'commit_changes: not a member of this budget' using errcode = '42501';
   end if;
 
+  if jsonb_array_length(p_expected->'sets') > 1000 then
+    raise exception 'commit_changes: too many lists' using errcode = '22023';
+  end if;
   for t in
     select jsonb_object_keys(p_expected->'rows')
     union all select x->>'table' from jsonb_array_elements(p_expected->'sets') x

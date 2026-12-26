@@ -9,6 +9,7 @@ import { ALL_TABLES } from '../../src/data/repository';
 import { createServices, type Services } from '../../src/data/services';
 import { editable } from '../../src/data/serviceUtils';
 import { createSupabaseRepository } from '../../src/data/supabaseRepository';
+import type { Call } from '../../src/data/webTransaction';
 import { readBackup } from '../../src/domain/backup';
 import type { Assignment, Category, Subtransaction, Transaction } from '../../src/domain/types';
 import { undoneText } from '../../src/features/many/words';
@@ -389,11 +390,11 @@ test.each([500, 5_000])('%i payments, half of them transfers and splits: each ac
   const was = await contentOf((t) => w.inner.list(t));
   const ids = transactions.filter((t) => (t as Transaction).accountId === w.cash.id).map((t) => (t as Transaction).id);
 
-  const commits: { ms: number; kb: number }[] = [];
+  const commits: { ms: number; kb: number; lists: number }[] = [];
   const { rpc } = w.client;
   w.client.rpc = ((name: string, args: unknown) => {
     const from = Date.now();
-    return Promise.resolve(rpc(name, args as never)).then((r) => (commits.push({ ms: Date.now() - from, kb: Math.round(JSON.stringify(args).length / 1024) }), r));
+    return Promise.resolve(rpc(name, args as never)).then((r) => (commits.push({ ms: Date.now() - from, kb: Math.round(JSON.stringify(args).length / 1024), lists: (args as Call).p_expected.sets.length }), r));
   }) as unknown as typeof rpc;
   const steps: [string, () => Promise<unknown>][] = [];
   let done: never;
@@ -404,7 +405,7 @@ test.each([500, 5_000])('%i payments, half of them transfers and splits: each ac
     await run();
     expect(commits).toHaveLength(1);
     const [c] = commits.splice(0);
-    expect({ step, isFast: c.ms < LIMIT_MS / (count === 500 ? 4 : 1), isSmall: c.kb < 4_000 }).toEqual({ step, isFast: true, isSmall: true });
+    expect({ step, isFast: c.ms < LIMIT_MS / (count === 500 ? 4 : 1), isSmall: c.kb < 4_000 && c.lists < 10 }).toEqual({ step, isFast: true, isSmall: true });
   }
   const now = await contentOf((t) => w.inner.list(t));
   expect({ ...now, assignments: now.assignments.filter((a) => a.amountIqd !== 0) }).toEqual({ ...was, assignments: was.assignments.filter((a) => a.amountIqd !== 0) });

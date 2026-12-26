@@ -159,6 +159,9 @@ export function openTransaction(read: Reader, budgetId: string, stamp: (...past:
 
     /** Null when nothing is to be written. */
     call(): Call | null {
+      // Two devices can do the same in the same millisecond. commit_changes knows a call that it has done already by the times in it, so by
+      // chance they differ in their microseconds, which only the server keeps: every device reads times in milliseconds.
+      const micros = String(Math.floor(Math.random() * 1000)).padStart(3, '0');
       const writes = new Map<string, Call['p_writes'][0]>();
       const expected: Call['p_expected']['rows'] = {};
       for (const [table, rows] of held)
@@ -168,6 +171,7 @@ export function openTransaction(read: Reader, budgetId: string, stamp: (...past:
           if (!isWritten) continue;
           // Of a stored row only what changes.
           const row = toDb(was ? Object.fromEntries(Object.entries(now).filter(([k, v]) => k === 'id' || k === 'updatedAt' || !isSame(v, was[k]))) : now);
+          row.updated_at = row.updated_at.replace('Z', `${micros}Z`);
           const key = JSON.stringify([table, !was, row.deleted, Object.keys(row).sort()]);
           if (!writes.has(key)) writes.set(key, { table, is_new: !was, rows: [] });
           writes.get(key)!.rows.push(row);

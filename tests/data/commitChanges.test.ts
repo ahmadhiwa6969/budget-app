@@ -108,10 +108,26 @@ test('the same call again when every row has been changed since: another code, f
   expect(await amounts()).toEqual({ [A]: 500, [B]: 500 });
 });
 
-test('the time alone is no proof: another device whose edit got the same one has not made this call', async () => {
-  await server.pg.query('update assignments set amount_iqd = 5, updated_at = $1 where id = $2', [at(60), A]);
-  await expect(commit(both, move())).rejects.toMatchObject({ code: 'W0001' });
-  expect(await amounts()).toEqual({ [A]: 5, [B]: 30 });
+test('the time alone is no proof: another device whose edits got the same one has not made this call', async () => {
+  await server.pg.query('update assignments set amount_iqd = 5, updated_at = $1', [at(60)]);
+  await expect(commit(both, move())).rejects.toMatchObject({ code: 'W0002' });
+  expect(await amounts()).toEqual({ [A]: 5, [B]: 5 });
+});
+
+// One connection can't show that these are needed. What they are for is in commitLocks.test.ts, which runs only where there is a Postgres.
+test('it locks the budget and the rows that it checks, and waits for neither longer than the web waits for it', async () => {
+  const { rows } = await server.pg.query(`select pg_get_functiondef('public.commit_changes(uuid, jsonb, jsonb)'::regprocedure) as def`);
+  expect(rows[0].def).toMatch(/from public\.budgets b where b\.id = p_budget_id for no key update;/);
+  expect(rows[0].def).toMatch(/order by t\.id for update of t\)/);
+  expect(rows[0].def).toMatch(/SET lock_timeout TO '900ms'/);
+});
+
+test('more than 1,000 lists are refused; one with thousands of values is not', async () => {
+  const list = { table: 'payees', where: { default_category_id: [FOOD] }, count: 0, sum: '0' };
+  await expect(commit({ ...both, sets: Array(1_001).fill(list) }, move())).rejects.toMatchObject({ code: '22023' });
+  expect(await amounts()).toEqual({ [A]: 100, [B]: 30 });
+  await commit({ ...both, sets: [...Array(999).fill(list), { ...list, where: { default_category_id: Array.from({ length: 5_000 }, (_, i) => uuid(1_000 + i)) } }] }, move());
+  expect(await amounts()).toEqual({ [A]: 60, [B]: 70 });
 });
 
 test('a failure at the last row takes back the first', async () => {
@@ -170,7 +186,7 @@ describe('who may', () => {
   test('it runs with the rights of the caller and finds nothing by a search path', async () => {
     await server.pg.exec('reset role');
     const { rows } = await server.pg.query(`select prosecdef, proconfig, proacl::text as acl from pg_proc where proname = 'commit_changes'`);
-    expect(rows).toMatchObject([{ prosecdef: false, proconfig: ['search_path=""'] }]);
+    expect(rows).toMatchObject([{ prosecdef: false, proconfig: ['search_path=""', 'lock_timeout=900ms'] }]);
     expect(rows[0].acl).toContain('authenticated=X');
     expect(rows[0].acl).not.toMatch(/anon=|[{,]=X/);
   });
