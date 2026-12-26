@@ -30,13 +30,17 @@ async function removeRow(tx: Repository, { row, receipt }: Row): Promise<void> {
  * and a photo never stands in the way of the money: what fails leaves a photo without its payment, which nobody sees and nothing deletes.
  * In a real transaction an error undoes all of it. SQLite may have ended the transaction itself, and nothing may be written after that.
  */
-async function eachOf(tx: Repository, transactionIds: string[], change: (r: Row) => Promise<unknown>): Promise<void> {
+async function eachOf(tx: Repository, transactionIds: string[], change: (r: Row) => Promise<unknown>): Promise<BudgetSetting[]> {
+  let found: Row[] = [];
   try {
-    for (const r of await liveRows(tx)) if (transactionIds.includes(r.receipt.transactionId)) await change(r);
+    found = (await liveRows(tx)).filter((r) => transactionIds.includes(r.receipt.transactionId));
+    for (const r of found) await change(r);
   } catch (e) {
     if (!tx.isPiecemeal) throw e;
   }
+  return found.map((r) => r.row);
 }
+/** Returns the rows as they were. */
 export const removeReceiptsOf = (tx: Repository, transactionIds: string[]) => eachOf(tx, transactionIds, (r) => removeRow(tx, r));
 export const moveReceipts = (tx: Repository, from: string, to: string) =>
   eachOf(tx, [from], ({ row, receipt }) => write(tx, row, receiptValue({ ...receipt, transactionId: to })));

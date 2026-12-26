@@ -68,6 +68,30 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       expect(await repo.get<Account>('accounts', a.id)).toBeNull();
     });
 
+    test('softDeleteMany deletes several rows at once, each stamped past itself, and tells once', async () => {
+      const repo = make();
+      const [a, b, c] = await repo.upsertMany<Account>('accounts', ['A', 'B', 'C'].map((name) => ({ ...acct, name })));
+      const seen: string[] = [];
+      repo.onChange((t) => seen.push(t));
+      await repo.softDeleteMany('accounts', []);
+      expect(seen).toEqual([]);
+      await repo.softDeleteMany('accounts', [a.id, c.id]);
+      expect(seen).toEqual(['accounts']);
+      expect(await repo.list<Account>('accounts')).toEqual([b]);
+      for (const row of [a, c]) {
+        const gone = (await repo.getIncludingDeleted<Account>('accounts', row.id))!;
+        expect(gone).toEqual({ ...row, deleted: true, updatedAt: gone.updatedAt });
+        expect(gone.updatedAt > row.updatedAt).toBe(true);
+      }
+      await expect(
+        repo.transaction(async (tx) => {
+          await tx.softDeleteMany('accounts', [b.id]);
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(await repo.list<Account>('accounts')).toEqual([b]);
+    });
+
     test('getIncludingDeleted returns soft-deleted rows; get does not', async () => {
       const repo = make();
       const a = await repo.upsert<Account>('accounts', { ...acct });

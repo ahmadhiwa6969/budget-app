@@ -48,6 +48,8 @@ export interface Repository {
   upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]>;
   /** Stamps updatedAt past the stored row's, so an edit always beats the version it replaces. */
   softDelete(table: TableName, id: string): Promise<void>;
+  /** softDelete() for a handful of rows of one table, as one write (see upsertMany). */
+  softDeleteMany(table: TableName, ids: string[]): Promise<void>;
   transaction<R>(fn: (repo: Repository) => Promise<R>): Promise<R>;
   /** Fires after a write commits (once per touched table per transaction). Returns unsubscribe. */
   onChange(cb: (table: TableName) => void): () => void;

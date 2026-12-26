@@ -5,15 +5,17 @@ import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
 import type { Account, Assignment, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
 import { createCategoryServices } from './categoryServices';
+import { type Deletion, RECONCILED, removeTransaction, restoreDeletion } from './deletion';
 import { createFavouriteServices } from './favouriteServices';
 import { createImportServices } from './importServices';
 import { createRateServices } from './rateServices';
-import { moveReceipts, removeReceiptsOf } from './receiptServices';
+import { moveReceipts } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
+export { type Deletion, NOT_ITS_PHOTOS, RECONCILED, UndoRefused } from './deletion';
 export type { FavouriteInput, FavouritePatch } from './favouriteServices';
 export type { ScheduleInput, SchedulePatch } from './scheduleServices';
 export type { ImportResult } from './importServices';
@@ -109,7 +111,8 @@ export type TransactionWriters = {
   addTransaction(input: AddTransactionInput): Promise<Transaction>;
   addTransfer(input: AddTransferInput): Promise<Transaction[]>;
   replaceWithTransfer(transactionId: string, input: AddTransferInput): Promise<Transaction[]>;
-  deleteTransaction(id: string): Promise<void>;
+  deleteTransaction(id: string): Promise<Deletion>;
+  undoDeletion(deletion: Deletion): Promise<void>;
   /** The schedule's occurrence due on `dueDate`, entered on `date` and approved, unless it is there already. */
   enterBill(scheduleId: string, dueDate: string, date: string): Promise<Transaction>;
 };
@@ -117,7 +120,6 @@ export type TransactionWriters = {
 /** Fields that would desync a transfer pair if edited on one side only. */
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
 
-export const RECONCILED = "This transaction is reconciled, so it can't be changed or deleted here. Your reconciled balance would no longer match.";
 
 const norm = (s: string) => s.trim().toLowerCase();
 
@@ -261,21 +263,6 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     );
     // Both legs (and the fee) in one write: a single statement on the web, so never one-sided.
     return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
-  }
-
-  /** deleteTransaction's body, inside the caller's transaction. */
-  async function removeTransaction(tx: Repository, id: string, { force = false, keepsPhotos = false } = {}): Promise<void> {
-    const t = await must<Transaction>(tx, 'transactions', id, 'Transaction');
-    const peer = t.transferPeerId ? await tx.get<Transaction>('transactions', t.transferPeerId) : null;
-    if ((t.cleared === 'reconciled' || peer?.cleared === 'reconciled') && !force)
-      throw new Error(RECONCILED);
-    const ids = t.transferPeerId ? [t.id, t.transferPeerId] : [t.id];
-    for (const tid of ids) {
-      for (const s of await tx.list<Subtransaction>('subtransactions', { transactionId: tid }))
-        await tx.softDelete('subtransactions', s.id);
-      await tx.softDelete('transactions', tid);
-    }
-    if (!keepsPhotos) await removeReceiptsOf(tx, ids);
   }
 
   /** replaceWithTransfer's body, inside the caller's transaction. */
@@ -436,10 +423,18 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
 
     /**
      * Soft-deletes the row, its subtransactions, its photos, and its transfer peer. Reconciled rows need
-     * `force: true`. A transfer's fee row is an independent expense and is not deleted with it.
+     * `force: true`. A transfer's fee row is an independent expense and is not deleted with it. Returns what undoDeletion needs.
      */
-    async deleteTransaction(id: string, opts?: { force?: boolean }): Promise<void> {
-      await repo.transaction((tx) => removeTransaction(tx, id, opts));
+    deleteTransaction(id: string, opts?: { force?: boolean }): Promise<Deletion> {
+      return repo.transaction((tx) => removeTransaction(tx, id, opts));
+    },
+
+    /**
+     * Brings back exactly what that deletion took away. Throws UndoRefused, in words for the owner, when it can't come back whole;
+     * after any other error it can be called again (on the web it isn't atomic, see NOT_ITS_PHOTOS).
+     */
+    undoDeletion(deletion: Deletion): Promise<void> {
+      return repo.transaction((tx) => restoreDeletion(tx, deletion));
     },
 
     addTransfer(input: AddTransferInput, also?: () => Promise<void>): Promise<Transaction[]> {
@@ -466,6 +461,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
           addTransfer: (input) => writeTransfer(tx, input),
           replaceWithTransfer: (id, input) => rewriteAsTransfer(tx, id, input),
           deleteTransaction: (id) => removeTransaction(tx, id),
+          undoDeletion: (deletion) => restoreDeletion(tx, deletion),
           enterBill: (id, dueDate, date) => enterBill(tx, { writeTransaction, writeTransfer, resolvePayee }, id, dueDate, date),
         }),
       );
