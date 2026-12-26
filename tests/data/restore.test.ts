@@ -109,7 +109,8 @@ test('one assignment for a category and month stays one row, whatever its id was
   const [a1, a2] = await b.repo.list<Assignment>('assignments');
   // Deleted and made again under another id; and the old id now stands for another month.
   await b.repo.softDelete('assignments', a1.id);
-  const again = await b.services.assign(a1.categoryId, '2026-12', 1);
+  await b.services.assign(a1.categoryId, '2026-12', 1);
+  const [again] = await b.repo.list<Assignment>('assignments', { categoryId: a1.categoryId });
   await b.repo.softDelete('assignments', a2.id);
   await b.repo.upsert<Assignment>('assignments', { id: a2.id, categoryId: a2.categoryId, month: '2027-02', amountIqd: 9 });
   await restore(b, rows);

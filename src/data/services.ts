@@ -3,7 +3,8 @@ import { billSettingKey, budgetSettingId } from '../domain/budgetSettings';
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
-import type { Account, Assignment, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
+import type { Account, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
+import { type Assigned, type AssignedDone, changeAssigned, putBackAssigned } from './assigned';
 import { createCategoryServices } from './categoryServices';
 import { type Deletion, RECONCILED, removeTransaction, restoreDeletion } from './deletion';
 import { createFavouriteServices } from './favouriteServices';
@@ -15,6 +16,8 @@ import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices, enterBill } from './scheduleServices';
 import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, NO_ANSWER, systemCategory } from './serviceUtils';
 
+export type { Assigned, AssignedDone } from './assigned';
+export type { CategoryDeleted, CategoryDeletion } from './categoryDeletion';
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
 export { type Deletion, NOT_ITS_PHOTOS, RECONCILED, type Undone, UndoRefused } from './deletion';
 export type { FavouriteInput, FavouritePatch } from './favouriteServices';
@@ -121,6 +124,10 @@ export type TransactionWriters = {
 /** Fields that would desync a transfer pair if edited on one side only. */
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
 
+
+const assertMonth = (month: string) => {
+  if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+};
 
 const norm = (s: string) => s.trim().toLowerCase();
 
@@ -515,37 +522,35 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.list<TransferShortcut>('transfer_shortcuts');
     },
 
-    /** Sets (replaces) the assigned value for a category in a month. */
-    async assign(categoryId: string, month: string, amountIqd: number): Promise<Assignment> {
-      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+    /**
+     * Sets (replaces) the assigned value for a category in a month. This and the two below: null when nothing changes; `earlier` is what
+     * the same action returned when it could not know whether it was done (web).
+     */
+    async assign(categoryId: string, month: string, amountIqd: number, earlier?: AssignedDone | null): Promise<AssignedDone | null> {
+      assertMonth(month);
       assertInt(amountIqd, 'amount');
-      return repo.upsert<Assignment>('assignments', { categoryId, month, amountIqd });
+      return repo.transaction((tx) => changeAssigned(tx, [{ categoryId, month }], () => [amountIqd], earlier));
     },
 
     /** Adds each amount to the category's current assignment for the month, atomically. */
-    async assignMany(month: string, adds: Record<string, number>): Promise<void> {
-      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+    async assignMany(month: string, adds: Record<string, number>, earlier?: AssignedDone | null): Promise<AssignedDone | null> {
+      assertMonth(month);
       for (const v of Object.values(adds)) assertInt(v, 'amount');
-      await repo.transaction(async (tx) => {
-        for (const [categoryId, add] of Object.entries(adds)) {
-          const current = (await tx.list<Assignment>('assignments', { categoryId, month }))[0]?.amountIqd ?? 0;
-          await tx.upsert<Assignment>('assignments', { categoryId, month, amountIqd: current + add });
-        }
-      });
+      const places = Object.keys(adds).map((categoryId) => ({ categoryId, month }));
+      return repo.transaction((tx) => changeAssigned(tx, places, (was) => places.map((p) => was(p) + adds[p.categoryId]), earlier));
     },
 
-    async moveMoney(fromCategoryId: string, toCategoryId: string, month: string, amountIqd: number): Promise<void> {
-      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+    async moveMoney(fromCategoryId: string, toCategoryId: string, month: string, amountIqd: number, earlier?: AssignedDone | null): Promise<AssignedDone | null> {
+      assertMonth(month);
       assertInt(amountIqd, 'amount');
       if (fromCategoryId === toCategoryId) throw new Error('Cannot move money to the same category');
-      await repo.transaction(async (tx) => {
-        const current = async (categoryId: string) =>
-          (await tx.list<Assignment>('assignments', { categoryId, month }))[0]?.amountIqd ?? 0;
-        const fromValue = await current(fromCategoryId);
-        const toValue = await current(toCategoryId);
-        await tx.upsert<Assignment>('assignments', { categoryId: fromCategoryId, month, amountIqd: fromValue - amountIqd });
-        await tx.upsert<Assignment>('assignments', { categoryId: toCategoryId, month, amountIqd: toValue + amountIqd });
-      });
+      const [from, to] = [fromCategoryId, toCategoryId].map((categoryId) => ({ categoryId, month }));
+      return repo.transaction((tx) => changeAssigned(tx, [from, to], (was) => [was(from) - amountIqd, was(to) + amountIqd], earlier));
+    },
+
+    /** Takes back one of the three above, whole or not at all. After an error that isn't UndoRefused it can be called again. */
+    undoAssigned(assigned: Assigned): Promise<void> {
+      return repo.transaction((tx) => putBackAssigned(tx, assigned));
     },
   };
 }

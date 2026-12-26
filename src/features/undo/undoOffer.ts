@@ -2,7 +2,7 @@ import { UndoRefused } from '../../data/deletion';
 import type { Transaction } from '../../domain/types';
 import { timeToAct } from '../../platform/timeToAct';
 
-// The last deletion, or the last change of many payments, which can be undone right now. It lives only in memory, and outlasts the
+// The last deletion, change of many payments or action on the Plan, which can be undone right now. It lives only in memory, and outlasts the
 // screen that did it.
 
 export const UNDO_MS = 8_000;
@@ -14,6 +14,7 @@ export type UndoState = { state: 'offered' | 'undoing' | 'failed' | 'refused'; m
 export type UndoWords = { done: string; back: string; failed: string };
 /** A text says that not all of it could be undone, and why; it can't be tried again. */
 type Undo = () => Promise<void | string>;
+export type Undoable = { undo: Undo; words: UndoWords };
 type Offer = { ids: string[]; undo: Undo; shown: UndoState; timer?: ReturnType<typeof setTimeout> };
 
 let offer: Offer | null = null;
@@ -93,7 +94,7 @@ function hideAfter(o: Offer, ms: number): void {
  * Runs `remove`, which deletes or changes the rows `ids` and returns how to undo that (null when it did nothing), and then offers the
  * undo. Throws what `remove` throws.
  */
-export async function withUndo(ids: string[], remove: () => Promise<Undo | { undo: Undo; words: UndoWords } | null>): Promise<void> {
+export async function withUndo(ids: string[], remove: () => Promise<Undo | Undoable | null>): Promise<void> {
   if (holds > 0) return void (await track(remove()));
   deleting.add(ids);
   let result: Awaited<ReturnType<typeof remove>>;
@@ -141,7 +142,17 @@ export async function takeUndo(): Promise<boolean> {
   return true;
 }
 
-// ---------- What covers the bottom of the screen ----------
+// ---------- The bottom of the screen ----------
+
+let barHeight = 0;
+/** The bar tells how high it is, 0 when there is none. */
+export function setUndoHeight(height: number): void {
+  if (height === barHeight) return;
+  barHeight = height;
+  tell();
+}
+/** The room that a list leaves below its last row, so that the bar doesn't cover it. */
+export const undoRoom = (): number => barHeight;
 
 const covers = new Set<{ height: number }>();
 

@@ -6,7 +6,7 @@ import { NOT_ITS_PHOTOS, NOT_THEIR_PHOTOS } from '../../data/deletion';
 import { useKeyboardLift } from '../../ui/components/KeyboardSpace';
 import { theme } from '../../ui/theme';
 import { useWideLayout } from '../shell/useWideLayout';
-import { bottomCover, closeUndo, currentUndo, takeUndo, type UndoState, type UndoWords, watchUndo } from './undoOffer';
+import { bottomCover, closeUndo, currentUndo, setUndoHeight, takeUndo, type UndoState, type UndoWords, watchUndo } from './undoOffer';
 
 const GAP = theme.space(3);
 /** As the tab bar draws itself: this high, or 49 above the phone's navigation bar. */
@@ -30,7 +30,7 @@ const say = (text: string) => {
   if (!isWeb) AccessibilityInfo.announceForAccessibility(text); // a browser reads the live region below
 };
 
-/** Offers to undo the last deletion, above whatever is at the bottom of the screen in front. Goes last in the app, over the screens. */
+/** Offers to undo the last action that can be undone, above whatever is at the bottom of the screen in front. Goes last in the app, over the screens. */
 export function UndoBar() {
   const offer = useSyncExternalStore(watchUndo, currentUndo, () => null);
   const insets = useSafeAreaInsets();
@@ -51,6 +51,8 @@ export function UndoBar() {
     setBack(null);
     say(shown.state === 'offered' ? `${wordsOf(shown)}. Undo is at the bottom of the screen.` : wordsOf(shown));
   }, [shown]);
+  const isShown = shown !== null;
+  useEffect(() => (isShown ? () => setUndoHeight(0) : undefined), [isShown]);
   const undo = async () => {
     const words = currentUndo()?.words ?? ONE_DELETED;
     if (!(await takeUndo())) return;
@@ -64,7 +66,7 @@ export function UndoBar() {
     <View testID="undo-place" pointerEvents="box-none" accessibilityLiveRegion={isWeb ? 'polite' : 'none'} style={[styles.place, { bottom: covered + cover + GAP }]}>
       {isWeb && back && !shown ? <Text style={styles.heard}>{back}</Text> : null}
       {shown ? (
-        <View testID="undo-bar" style={[styles.bar, state !== 'failed' && state !== 'refused' && styles.row]}>
+        <View testID="undo-bar" onLayout={(e) => setUndoHeight(e.nativeEvent.layout.height + GAP)} style={[styles.bar, state !== 'failed' && state !== 'refused' && styles.row]}>
           <Text style={styles.text}>{text}</Text>
           {state === 'refused' ? (
             <View style={styles.actions}>
