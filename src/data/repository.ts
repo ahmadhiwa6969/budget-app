@@ -57,6 +57,11 @@ export interface Repository {
   softDelete(table: TableName, id: string): Promise<void>;
   /** softDelete() for several rows of one table, as one write (see upsertMany). On the web at most ID_WRITE of them. */
   softDeleteMany(table: TableName, ids: string[]): Promise<void>;
+  /**
+   * Writes `values` into the live rows with these ids, as one write, and leaves their other columns as they are stored, also when another
+   * device changed them a moment ago. On the web at most ID_WRITE rows.
+   */
+  updateMany<T>(table: TableName, ids: string[], values: Partial<Omit<T, SyncMeta | 'id'>>): Promise<void>;
   transaction<R>(fn: (repo: Repository) => Promise<R>): Promise<R>;
   /** Fires after a write commits (once per touched table per transaction). Returns unsubscribe. */
   onChange(cb: (table: TableName) => void): () => void;

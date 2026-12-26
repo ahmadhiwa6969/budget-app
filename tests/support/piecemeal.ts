@@ -44,6 +44,7 @@ export function piecemeal(repo: Repository) {
     upsertMany: write(repo.upsertMany as (...a: unknown[]) => Promise<unknown>) as Repository['upsertMany'],
     softDelete: write(repo.softDelete),
     softDeleteMany: write(repo.softDeleteMany),
+    updateMany: write(repo.updateMany as (...a: unknown[]) => Promise<unknown>) as Repository['updateMany'],
     transaction: (fn) => fn(self),
     onChange(cb) {
       listeners.add(cb);

@@ -127,6 +127,17 @@ export function createMemoryRepository(budgetId: string): Repository {
         for (const id of ids) await repo.softDelete(table, id);
       },
 
+      async updateMany<T>(table: TableName, ids: string[], values: Partial<T>): Promise<void> {
+        if (ids.length === 0) return;
+        if (!touched) return repo.transaction((tx) => tx.updateMany<T>(table, ids, values));
+        const t = rows(table, true);
+        for (const id of ids) {
+          const r = t.get(id);
+          if (r && !r.deleted) t.set(id, { ...r, ...copy(values), updatedAt: stamp(r.updatedAt) });
+        }
+        touched.add(table);
+      },
+
       /** Atomic: fn writes to a copy that replaces the store on success. Use only the tx repo inside fn. */
       transaction<R>(fn: (r: Repository) => Promise<R>): Promise<R> {
         if (touched) return fn(repo); // tx repo: join the open transaction

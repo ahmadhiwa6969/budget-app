@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createSupabaseRepository } from '../../src/data/supabaseRepository';
-import type { Account, Assignment, Budget, Category } from '../../src/domain/types';
+import type { Account, Assignment, Budget, Category, Transaction } from '../../src/domain/types';
 
 const BUDGET = '01900000-0000-7000-8000-0000000000a1';
 
@@ -252,6 +252,20 @@ describe('supabaseRepository', () => {
     expect(ops(writes[0], 'in')).toEqual([['in', 'id', ['t1', 't2']]]);
     expect(ops(writes[0], 'eq')).toEqual([['eq', 'budget_id', BUDGET]]);
     expect(seen).toEqual(['transactions']);
+  });
+
+  test('updateMany sends only the given columns, in one statement, for live rows', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const { client, calls } = fakeClient((c) => (op(c, 'update') ? { data: null } : { data: [{ id: 't1', updated_at: future }] }));
+    const repo = createSupabaseRepository(client, BUDGET);
+    await repo.updateMany<Transaction>('transactions', ['t1', 't2'], { categoryId: 'c', approved: true });
+    const writes = calls.filter((c) => op(c, 'update'));
+    expect(writes).toHaveLength(1);
+    const [, patch] = op(writes[0], 'update')!;
+    expect(patch).toEqual({ category_id: 'c', approved: true, updated_at: expect.any(String) });
+    expect(patch.updated_at > future).toBe(true);
+    expect(ops(writes[0], 'in')).toEqual([['in', 'id', ['t1', 't2']]]);
+    expect(ops(writes[0], 'eq')).toEqual([['eq', 'budget_id', BUDGET], ['eq', 'deleted', false]]);
   });
 
   test('throws with the Supabase error message', async () => {

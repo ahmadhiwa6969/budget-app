@@ -226,6 +226,20 @@ function makeRepo(
       notify(table);
     },
 
+    async updateMany<T>(table: TableName, ids: string[], values: Partial<T>): Promise<void> {
+      if (ids.length === 0) return;
+      const newest = Math.max(0, ...[...(await storedStamps(table, ids)).values()].map(isoMs));
+      check(
+        await client
+          .from(table)
+          .update(toDb({ ...values, updatedAt: stamp(s, new Date(newest).toISOString()) }))
+          .in('id', ids)
+          .eq('budget_id', budgetId)
+          .eq('deleted', false),
+      );
+      notify(table);
+    },
+
     /**
      * NOT atomic: PostgREST has no multi-request transactions, so each write inside fn commits
      * on its own and a failure part-way leaves earlier writes in place (multi-row web writes are

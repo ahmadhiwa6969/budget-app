@@ -297,6 +297,21 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
       });
     },
 
+    async updateMany<T>(table: TableName, ids: string[], values: Partial<T>): Promise<void> {
+      if (ids.length === 0) return;
+      await repo.transaction(async (tx) => {
+        const t = tbl(table);
+        const live: string[] = [];
+        for (const chunk of chunksOf(ids, EXISTING_IDS_CHUNK))
+          for (const r of await d.select({ id: t.id }).from(t).where(and(inArray(t.id, chunk), eq(t.deleted, false)))) live.push(r.id);
+        // One time for all of them, past every one that is stored.
+        const updatedAt = stamp(s, new Date(Math.max(0, ...[...(await storedStamps(t, live)).values()].map(isoMs))).toISOString());
+        for (const chunk of chunksOf(live, EXISTING_IDS_CHUNK)) await d.update(t).set({ ...values, updatedAt }).where(inArray(t.id, chunk));
+        await enqueueMany(d, table, live.map((id) => ({ id, updatedAt })));
+        (tx as any)._touch(table);
+      });
+    },
+
     /**
      * Runs fn atomically; concurrent writes/transactions on the same db queue behind it.
      * Inside fn, use ONLY the provided tx repository. Calling the outer repository, or the

@@ -92,6 +92,35 @@ export function describeRepositoryContract(name: string, make: () => Repository)
       expect(await repo.list<Account>('accounts')).toEqual([b]);
     });
 
+    test('updateMany writes only the given columns of the live rows, stamps each past itself, and tells once', async () => {
+      const repo = make();
+      const input = Array.from({ length: 4 }, (_, i) => ({ accountId: 'a', date: '2026-12-01', amount: -i - 1, amountIqd: -i - 1, name: `n${i}`, approved: false }));
+      const rows = await repo.upsertMany<Transaction>('transactions', input as any);
+      const [a, b, c, gone] = rows;
+      await repo.softDelete('transactions', gone.id);
+      const dead = await repo.getIncludingDeleted<Transaction>('transactions', gone.id);
+      const seen: string[] = [];
+      repo.onChange((t) => seen.push(t));
+      await repo.updateMany<Transaction>('transactions', [], { approved: true });
+      expect(seen).toEqual([]);
+      await repo.updateMany<Transaction>('transactions', [a.id, c.id, gone.id], { categoryId: 'food', approved: true });
+      expect(seen).toEqual(['transactions']);
+      for (const row of [a, c]) {
+        const now = (await repo.get<Transaction>('transactions', row.id))!;
+        expect(now).toEqual({ ...row, categoryId: 'food', approved: true, updatedAt: now.updatedAt });
+        expect(now.updatedAt > row.updatedAt).toBe(true);
+      }
+      expect(await repo.get<Transaction>('transactions', b.id)).toEqual(b);
+      expect(await repo.getIncludingDeleted<Transaction>('transactions', gone.id)).toEqual(dead);
+      await expect(
+        repo.transaction(async (tx) => {
+          await tx.updateMany<Transaction>('transactions', [b.id], { categoryId: null, approved: true });
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(await repo.get<Transaction>('transactions', b.id)).toEqual(b);
+    });
+
     test('listIn gives the live rows with one of the values, also more of them than a request takes', async () => {
       const repo = make();
       const payment = (accountId: string) => ({ accountId, date: '2026-12-01', amount: -5, amountIqd: -5 }) as any;
