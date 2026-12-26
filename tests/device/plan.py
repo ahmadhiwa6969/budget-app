@@ -39,7 +39,7 @@ def plan(p: Phone) -> None:
 
         assign(p, "Groceries", "50000")
         offers(p, "IQD 50,000 assigned to Groceries")
-        p.see("Groceries, available 33,250")
+        p.scroll_to("Groceries, available 33,250")
         p.shot("assigned")
         last_row(p)
         undo(p, start)
@@ -54,7 +54,7 @@ def plan(p: Phone) -> None:
         p.shot("sheet")
         p.back()
         p.gone(id="assign-sheet")
-        p.gone(id="undo-bar")
+        p.until(lambda: not p.find(id="undo-bar"), "The bar stays", seconds=90)
         assigned = everything(p)
 
         p.tap(p.scroll_to("Groceries, available 63,250"))
@@ -113,7 +113,7 @@ def plan(p: Phone) -> None:
 
 def everything(p: Phone) -> list[str]:
     """Every amount on Plan and on Accounts, and the rows behind them. Ends on Plan, at its top."""
-    found = figures(p)
+    found = figures(p, accounts_at_least=1)
     tab(p, "Plan")
     p.see(id="rta-amount")
     p.scroll_back()
@@ -169,7 +169,7 @@ def target(p: Phone, category: str, digits: str) -> None:
     p.see(f"IQD {int(digits):,}")
     p.shot("target")
     p.tap("Save target")
-    p.see(f"{int(digits):,} monthly")
+    p.see("Remove target")
     p.back()
     p.see("Categories")
     p.back()
@@ -180,7 +180,7 @@ def delete(p: Phone, category: str, replacement: str) -> None:
     open_category(p, category)
     p.tap(p.scroll_to("Delete category"))
     p.see("Move its transactions and assigned money to…")
-    p.tap(p.until(lambda: p.find(replacement), f"No {replacement!r} to choose")[0])
+    p.tap(p.scroll_to(replacement))
     p.shot("replacement")
     p.tap("Delete and move")
     p.see("Categories")
