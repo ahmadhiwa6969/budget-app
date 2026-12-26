@@ -69,7 +69,8 @@ def looks(p: Phone) -> None:
     p.home()
     left, top, right, bottom = p.see(id="bal_root").box
     p.sh(f"input swipe {left + 30} {bottom - 30} {left + 30} {bottom - 30} 1500")
-    p.settle()
+    # While it could still be moved, the launcher shows everything smaller.
+    p.until(lambda: [n.box for n in p.find(id="bal_root")] == [(left, top, right, bottom)], "The launcher still moves the widget")
     p.shot("balance-handles")
     p.sh(f"input swipe {right} {(top + bottom) // 2} {left + 60} {(top + bottom) // 2} 1500")
     p.until(lambda: p.see(id="bal_root").box[2] < right - 100, "The balance widget doesn't get narrower")
