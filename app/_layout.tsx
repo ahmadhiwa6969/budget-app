@@ -26,6 +26,7 @@ import {
 import { conflictWords } from '../src/features/receipts/words';
 import { SessionError } from '../src/features/SessionError';
 import { StatusScreen } from '../src/features/StatusScreen';
+import { UndoBar } from '../src/features/undo/UndoBar';
 import { TestBuildBanner } from '../src/features/shell/TestBuildBanner';
 import { useWideLayout } from '../src/features/shell/useWideLayout';
 import { useAppLock } from '../src/platform/appLock';
@@ -154,7 +155,7 @@ function ReadyShell() {
           </Stack>
         </SheetsHidden>
       </View>
-      {cover}
+      {cover ?? (dataReady ? <UndoBar /> : null)}
       {/* Bill reminders: renders nothing on web, which has no notifications. */}
       {dataReady ? <ReminderBridge /> : null}
     </>

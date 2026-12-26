@@ -20,7 +20,7 @@ export type Deletion = {
 /** The payment can't come back, whatever is tried again. The message is for the owner. */
 export class UndoRefused extends Error {}
 /** Web only: the money is back, and undoing again brings the photos. */
-export const NOT_ITS_PHOTOS = "The payment is back, but not its photos. Try again.";
+export const NOT_ITS_PHOTOS = 'The payment is back, but not its photos.';
 
 export const RECONCILED = "This transaction is reconciled, so it can't be changed or deleted here. Your reconciled balance would no longer match.";
 

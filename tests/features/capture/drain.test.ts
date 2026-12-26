@@ -24,6 +24,7 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
   }),
 }));
 
+import { deleteWithUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 import { ackCaptureQueue, clearNativeCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
 import { allowDeciding, type CaptureTarget, drainCaptures, loadContext } from '../../../src/features/capture/drain';
@@ -137,6 +138,27 @@ describe('what a message becomes', () => {
 });
 
 describe('never twice', () => {
+  test('but not while its deletion can still be undone', async () => {
+    await s.store.saveRule(rule());
+    const [id] = post(queued());
+    await drain();
+    await deleteWithUndo([id], async () => {
+      const deletion = await s.services.deleteTransaction(id);
+      await drain(); // Plan looks for messages as soon as the form has closed
+      return () => s.services.undoDeletion(deletion);
+    });
+    await drain();
+    expect((await s.store.item(id))!.text).not.toBeNull();
+    expect(await takeUndo()).toBe(true);
+    await drain();
+    expect(await s.store.item(id)).toMatchObject({ status: 'entered', transactionId: id, text: paid() });
+    const deletion = await s.services.deleteTransaction(id);
+    await deleteWithUndo([id], async () => () => s.services.undoDeletion(deletion));
+    endUndo();
+    await drain();
+    expect((await s.store.item(id))!.text).toBeNull();
+  });
+
   test('running the drain twice, or with the queue delivered again, writes nothing new', async () => {
     await s.store.saveRule(rule());
     const messages = [queued(), queued({ text: SENT, postedAt: POSTED + MINUTE })];

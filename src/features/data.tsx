@@ -28,6 +28,7 @@ import type { RestoreDeps } from './restore/restore';
 import { openReceiptFiles } from '../platform/receiptFiles';
 import { documentsFolder } from '../platform/restoreCopies';
 import { openDraft, watchDraftPhotos } from './transactions/draftPhotos';
+import { endUndo } from './undo/undoOffer';
 import { WidgetBridge } from './widgets/WidgetBridge';
 import { FAKE_REPO } from './fakeRepo';
 import { KEY_DISCOVERED, useSession, useSessionInternals } from './session';
@@ -136,6 +137,9 @@ export function DataProvider({ children, repoFactory }: { children: React.ReactN
     if (!client) void receipts.run();
     return () => void receipts.stop();
   }, [receipts, client]);
+
+  // A deletion can be undone only while its budget is open.
+  useEffect(() => endUndo, [repo]);
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<{ repo: Repository; message: string } | null>(null);

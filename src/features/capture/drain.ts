@@ -8,6 +8,7 @@ import { effectiveRate, noRateMessage } from '../../domain/rates';
 import type { Account, Category, Payee, RateEntry, ScheduledTransaction, Transaction } from '../../domain/types';
 import { uuidv5 } from '../../domain/uuid5';
 import { ackCaptureQueue, captureAvailable, type QueuedNotification, readCaptureQueue } from '../../platform/notificationCapture';
+import { isUndoable } from '../undo/undoOffer';
 import { captureGeneration, isClearingCapture } from './clear';
 import { CaptureStopped, type CaptureStep, type CaptureTarget, captureTransaction, safeMessage } from './transaction';
 
@@ -88,14 +89,14 @@ async function storeQueue(t: CaptureTarget, pass: Pass): Promise<void> {
   await ackCaptureQueue(stored);
 }
 
-/** Erases what is past its time, and the text of entered messages whose row is approved or deleted. */
+/** Erases what is past its time, and the text of entered messages whose row is approved, or deleted for good. */
 async function purge(t: CaptureTarget): Promise<void> {
   const store = captureStore(t.db);
   const entered = (await store.items()).filter((i) => i.status === 'entered' && i.text !== null && i.transactionId !== null);
   const rows = new Map((await readRows(t.db, 'transactions', entered.map((i) => i.transactionId!))).map((r) => [r.id, r]));
   const decided = entered.filter((i) => {
     const row = rows.get(i.transactionId);
-    return row !== undefined && (row.deleted || row.approved);
+    return row !== undefined && (row.approved || (row.deleted && !isUndoable(row.id)));
   });
   await store.purge(Date.now(), new Set(decided.map((i) => i.id)));
 }

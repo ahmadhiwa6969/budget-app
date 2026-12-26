@@ -19,6 +19,7 @@ import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useSession } from '../session';
 import { useAction } from '../shared/useAction';
 import { useLeaveOnce } from '../shared/useLeaveOnce';
+import { deleteWithUndo, legsOf } from '../undo/undoOffer';
 import { claimLatePhoto, draftPhotoOf } from './draftPhotos';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { useEntrySave } from './entrySave';
@@ -317,7 +318,10 @@ function DeleteButton({
     run(async () => {
       deleting.current = true;
       try {
-        await services.deleteTransaction(tx.id, { force: reconciled });
+        await deleteWithUndo(legsOf(tx), async () => {
+          const deletion = await services.deleteTransaction(tx.id, { force: reconciled });
+          return () => services.undoDeletion(deletion);
+        });
       } catch (e) {
         deleting.current = false;
         throw e;
@@ -340,9 +344,7 @@ function DeleteButton({
             <Text style={styles.confirmTitle}>
               {reconciled ? 'Delete a reconciled transaction?' : 'Delete this transaction?'}
             </Text>
-            <Text style={styles.body2}>
-              {reconciled ? 'Your reconciled balance will no longer match.' : "It can't be brought back."}
-            </Text>
+            {reconciled ? <Text style={styles.body2}>Your reconciled balance will no longer match.</Text> : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Button variant="dark" label={reconciled ? 'Delete anyway' : 'Delete transaction'} disabled={busy} onPress={remove} />
             <Button variant="ghost" label="Cancel" onPress={() => setConfirming(false)} />

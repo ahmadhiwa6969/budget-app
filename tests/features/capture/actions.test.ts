@@ -4,7 +4,7 @@ import { decide } from '../../../src/domain/capture/decide';
 import { captureTokens, nameText } from '../../../src/domain/capture/text';
 import type { CaptureApp, CaptureItem } from '../../../src/domain/capture/types';
 import { occurrenceId } from '../../../src/domain/schedule';
-import type { Account, Payee, ScheduledTransaction } from '../../../src/domain/types';
+import type { Account, Payee, ScheduledTransaction, Transaction } from '../../../src/domain/types';
 import {
   type CaptureSetup, captureSetup, DATE, HOUR, item, MINUTE, NOW, paid, PAID_SHAPE, POSTED, PRIVATE, RECEIVED, RECEIVED_SHAPE, rule, SENT, SENT_SHAPE,
 } from '../../support/capture';
@@ -18,6 +18,7 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
   enableCapture: jest.fn(async () => {}),
 }));
 
+import { UndoRefused } from '../../../src/data/deletion';
 import { captureStatus, clearNativeCapture, enableCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import {
   type CaptureForm, isScheduledBill, keepBoth, removeCapture, removeDuplicate, samePayment, saveCapture, turnOffCapture, turnOnCapture, wasAMove,
@@ -570,6 +571,45 @@ describe('Possible duplicates', () => {
     expect(await s.store.item('i1')).toMatchObject({ status: 'done', transactionId: typed.id, text: null });
     await removeDuplicate(s.target, 'i1');
     expect(await s.rows()).toEqual([typed]);
+  });
+
+  test('Remove can be undone: the captured one and its message are as they were', async () => {
+    await s.store.saveRule(rule());
+    await add(item());
+    await drainCaptures(s.target);
+    await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    const before = [await s.rows(), await s.store.items()];
+    expect(before[1]).toMatchObject([{ status: 'entered', text: paid() }]);
+    const undo = (await removeDuplicate(s.target, 'i1'))!;
+    expect(await s.store.item('i1')).toMatchObject({ status: 'done', text: null });
+    await undo();
+    const same = (rows: Transaction[]) => rows.map((t) => ({ ...t, updatedAt: '' })).sort((x, y) => (x.id < y.id ? -1 : 1));
+    expect(same(await s.rows())).toEqual(same(before[0] as Transaction[]));
+    expect(await s.store.items()).toEqual(before[1]);
+    // Settled before: nothing to undo.
+    const again = await removeDuplicate(s.target, 'i1');
+    expect(again).not.toBeNull();
+    expect(await removeDuplicate(s.target, 'i1')).toBeNull();
+  });
+
+  test('Undoing it after capture was turned off brings the payment back, and no message', async () => {
+    await save();
+    await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    const undo = (await removeDuplicate(s.target, 'i1'))!;
+    await turnOffCapture(s.db);
+    await undo();
+    expect((await s.rows()).map((t) => t.amount)).toEqual([-25_000, -25_000]);
+    expect(await s.store.items()).toEqual([]);
+  });
+
+  test('Undoing it says in plain words why it cannot', async () => {
+    await save();
+    await s.services.addTransaction({ accountId: 'Card', date: DATE, amount: -25_000 });
+    const undo = (await removeDuplicate(s.target, 'i1'))!;
+    await close('Card');
+    await expect(undo()).rejects.toThrow(new UndoRefused("This payment can't be brought back: Card is closed now."));
+    await expect(undo()).rejects.toBeInstanceOf(UndoRefused);
+    expect(await s.store.item('i1')).toMatchObject({ status: 'done', text: null });
   });
 
   test('Remove refuses when the other payment is gone, so the last record of it stays', async () => {
