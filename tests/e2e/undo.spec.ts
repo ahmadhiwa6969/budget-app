@@ -110,6 +110,13 @@ test('the month review says what has no category yet, and leads to it', async ({
   await card.getByRole('button', { name: 'Choose categories' }).click();
   await expect(page).toHaveURL(/\/accounts\?.*needs-category/);
   await expect(page.getByText('December 2026').filter({ visible: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^[^,]+, −7,000/ }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Needs a category, −7,000, Qi Card' }).filter({ visible: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('needs.png') });
+  // Plan's own way there, later, is for all months.
+  const show = page.getByRole('button', { name: 'Show all months' }).filter({ visible: true });
+  await expect(show).toBeVisible();
+  await (wide ? page.getByTestId('side-nav').getByRole('tab', { name: 'Plan' }) : page.getByRole('tab', { name: /Plan/ })).click();
+  await page.getByRole('button', { name: 'Needs a category', exact: true }).filter({ visible: true }).click();
+  await expect(page.getByRole('button', { name: 'Needs a category, −7,000, Qi Card' }).filter({ visible: true })).toBeVisible();
+  await expect(show).toHaveCount(0);
 });

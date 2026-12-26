@@ -42,18 +42,26 @@ reviews → APK → merge to main after tests pass.
 - 4h An amount on a widget never loses a digit: it gets smaller, the names beside it give way, and at last the currency code goes. Android 7, which
   can't fit a text by itself, gets the measured size. Kurdish and Arabic category names show both words on the chips.
 - 4h After a transfer, Add and the widget start with the account the money left, so the next amount doesn't turn into dollars after an exchange.
+- 4i Undo a deletion (**seen on the virtual phone and in a browser; not yet with a real server or TalkBack**). After deleting a payment a bar offers
+  Undo for 8 seconds (longer with a screen reader or Android's "Time to take action"): the payment comes back whole, with the other half of a
+  transfer, the parts of a split, a loan's row and the photos, or the bar says why it can't. The fee of a transfer is a payment of its own: deleting
+  the transfer never took it, so Undo has nothing to do there.
+- 4i Payment capture's page changes while it is open; Back does nothing in the moment before the app lock is decided, instead of leaving the app;
+  captured payments of one minute stand as they came; twelve digits are whole in the form; the month review says what still needs a category.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
-- 4h: a deleted payment can't be brought back (the question says so); only a removed photo has Undo.
+- 4i: Undo is offered for the last deletion only, and is gone when Android closes the app.
+- 4i: when an account was closed, or a category deleted, within those seconds, Undo refuses and says which.
+- 4i: Undo makes the payment the one changed last, so the widget may start with its account, or a loan's payback with its category.
+- 4i, web only: a deletion whose answer was lost says that it failed, though it may have worked, and then has no Undo.
+- 4i: payments captured before this version keep the order they had within a minute.
+- 4i: Back in the moment before the app lock is decided is dropped, not done afterwards.
+- 4i needs a device check: with TalkBack the bar is read out and Undo can be reached in time; delete on the phone and undo after a sync, then look on the web.
 - 4h: reminders aren't exact: Android may bring the one for nine o'clock up to an hour later.
-- 4h: Payment capture's page doesn't change while it is open: a message that comes meanwhile is counted after leaving and coming back.
-- 4h: only a fraction of a second after coming back to the app, Back leaves it instead of going back a page: the lock isn't decided yet.
 - 4h: the widgets were never seen on Android 7 (nor 8 to 14): the virtual phone has Android 15.
-- 4h: two captured payments of the same minute stand in either order in the register (the time has no seconds, and their ids are hashes).
-- 4h: an amount of more than about ten digits is cut at the left edge of the form.
 - 4h widget, large system text: the row of chips keeps its height, so their text grows only by about a sixth; with three choices beside the
   amount (Loan, Paid back) all of them are small.
 - 4g widget, a phone set to a right-to-left language: the dot may lie on the name. (Arabic and Kurdish names on an English phone are fine.)
@@ -96,7 +104,7 @@ reviews → APK → merge to main after tests pass.
   8. The largest font size, and TalkBack on the comparison. A second device or the web shows the restored budget after a sync.
 - Payoff sheet: system keyboard can cover the keypad while the interest field is focused.
 - Reports: ~13 passes over data per change; fine at a few thousand rows — memoize if slow.
-- Uncategorised spending is excluded from Reports/Forecast.
+- Uncategorised spending is excluded from Reports/Forecast (the month review says how much there is).
 - 4a: forecast pace is reduced by a schedule's monthly equivalent even with no occurrence in the
   window; schedules on closed accounts stay in Coming up (Enter now explains); offline auto-enter
   can overwrite a schedule edit from another device; phones that created the `bills` channel at
@@ -150,7 +158,6 @@ reviews → APK → merge to main after tests pass.
 - 4e receipts, a limit: the app can't force a photo's bytes onto the disk before the file gets its name (`expo-file-system` has no flush). If the power
   fails, not just the app, within seconds of adding a photo, an empty file can be left. It is then shown as not uploaded, and has to be removed.
 - 4c: unpaired Money Lover transfers and repeated lending can be suggested as bills; Not a bill clears them.
-- 4c: the month review leaves out uncategorised rows without saying so, while its Ready to Assign includes them (add a "Needs a category" line).
 - 4c: on the web, a handled review card stays handled for the next account in the same browser (`review.card` survives sign-out).
 - 4c: deleting and re-scheduling a bill on one device, then scheduling the same row on a device that has not synced since, can still leave two schedules.
 - 4c: retrying a half-saved schedule with a changed rhythm or date keeps the stored ones without a message once it has advanced.
@@ -250,6 +257,8 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
   dollars, the next payment from the account the money left, a loan and its return, a favourite, an edit and a delete. `bill`: Android's question, reminders the day before and on the day (the
   phone's clock is moved), a tap opens the bill, entered once. `looks`: dark, gesture navigation, text at 1.3, both widgets; the texts on them
   are whole at both ends, also the narrowest balance, twelve digits and a Kurdish category.
+- **Covers since 4i:** `everyday` deletes a transfer with a fee and a split with a photo and undoes both; every balance on Plan and Accounts is as before,
+  also after a restart, and the photo shows. `capture`: its page changes while open, and payments of one minute stand in order.
 - `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
 - **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";
   fingerprint; a maker's own Android (battery rules, launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since
