@@ -14,7 +14,7 @@ DATABASE = f"/data/data/{APP}/files/SQLite/budget.db"
 
 
 def chaos(p: Phone) -> None:
-    """Thousands of random presses and swipes, with the app sent away and killed in between. It doesn't crash, and its money still adds up."""
+    """Thousands of random presses and swipes, with the app sent away and killed in between. Neither it nor a screen crashes, and its money still adds up."""
     p.sh("logcat -G 16M")
     make_budget(p)
     new_payment(p, "12500")
@@ -62,6 +62,10 @@ def monkey(p: Phone, seed: int) -> None:
     (p.out / f"monkey-{seed}.txt").write_text(said)
     if "Monkey finished" not in said:
         raise Failed(f"Seed {seed}: the app crashed or stood still: {re.findall(r'^// .*', said, re.M)[:3]}")
+    # A fault in a screen doesn't end the app: it shows its own page about it.
+    if errors := re.findall(r"Error: .*", p.sh("logcat -d -s ReactNativeJS:E")):
+        p.shot(f"error-{seed}")
+        raise Failed(f"Seed {seed}: {errors[0]}")
 
 
 def rows(db: sqlite3.Connection, sql: str) -> list[tuple]:
