@@ -106,12 +106,12 @@ async function readSetup(db: Db | null): Promise<CaptureSetup> {
   return { status, apps, rules, hasStored: [apps, rules, damaged, names, items].some((list) => list.length > 0) };
 }
 
-/** How often to look again while Android has not connected the listener yet. */
-const CONNECT_POLL_MS = 2_000;
+/** How often to ask the phone again while the page is open. The listener runs on its own and tells the app nothing. */
+const POLL_MS = 2_000;
 
 /**
  * The setup, read again whenever it may have changed: on focus, on the return from Android's settings, after a change of
- * the stored data, and while Android is still connecting. null = not known yet; 'unknown' = could not be read.
+ * the stored data, and every two seconds while capture is on. null = not known yet; 'unknown' = could not be read.
  */
 export function useCaptureSetup(): { setup: CaptureSetup | 'unknown' | null; refresh(): Promise<void> } {
   const { db } = useSessionInternals();
@@ -138,14 +138,20 @@ export function useCaptureSetup(): { setup: CaptureSetup | 'unknown' | null; ref
     }, [db, refresh]),
   );
 
-  const status = setup === null || setup === 'unknown' ? null : setup.status;
-  const isConnecting = !!status && status.unsupported === null && status.enabled && status.granted && !status.connected;
+  const isOn = setup !== null && setup !== 'unknown' && setup.status.unsupported === null && setup.status.enabled;
   useFocusEffect(
     useCallback(() => {
-      if (!isConnecting) return;
-      const poll = setInterval(() => void refresh(), CONNECT_POLL_MS);
+      if (!isOn) return;
+      const look = async () => {
+        if (AppState.currentState === 'background') return;
+        const asked = seq.current;
+        const status = await captureStatus().catch(() => null);
+        if (!status || asked !== seq.current) return;
+        setSetup((was) => (was === null || was === 'unknown' || JSON.stringify(was.status) === JSON.stringify(status) ? was : { ...was, status }));
+      };
+      const poll = setInterval(() => void look(), POLL_MS);
       return () => clearInterval(poll);
-    }, [isConnecting, refresh]),
+    }, [isOn]),
   );
   return { setup, refresh };
 }

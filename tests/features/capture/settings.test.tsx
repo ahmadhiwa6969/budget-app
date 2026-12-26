@@ -439,6 +439,36 @@ describe('access', () => {
       setStatus({ connected: true });
       await act(async () => void (await jest.advanceTimersByTimeAsync(2_500)));
       expect(await screen.findByText('Capture is on')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('what is read meanwhile shows by itself while the page is open, and only then', async () => {
+    jest.useFakeTimers();
+    try {
+      const { unmount } = await mountOn(undefined, { apps: [stats(FIB.pkg)] });
+      expect(await screen.findByText('Nothing read yet. Only payments from now on are read.')).toBeTruthy();
+      setStatus({ apps: [stats(FIB.pkg, { lastAt: new Date(2025, 5, 3, 9, 7).getTime(), code: 1 })] });
+      await act(async () => void (await jest.advanceTimersByTimeAsync(2_500)));
+      expect(screen.getByText('Last read 3 Jun 2025 09:07')).toBeTruthy();
+      expect(screen.getByText('1 not kept: looked like a code')).toBeTruthy();
+      setStatus({ connected: false });
+      await act(async () => void (await jest.advanceTimersByTimeAsync(2_500)));
+      expect(screen.getByText('Waiting for Android')).toBeTruthy();
+      await unmount();
+      const reads = mockPhone.read.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(mockPhone.read.mock.calls.length).toBe(reads);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a page that is off reads nothing by itself', async () => {
+    jest.useFakeTimers();
+    try {
+      await mount();
       const reads = mockPhone.read.mock.calls.length;
       await act(async () => void (await jest.advanceTimersByTimeAsync(10_000)));
       expect(mockPhone.read.mock.calls.length).toBe(reads);
