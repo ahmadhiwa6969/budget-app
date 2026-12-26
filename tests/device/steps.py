@@ -135,6 +135,8 @@ def names(rows: list[str]) -> list[str]:
 
 
 def leave_register(p: Phone) -> None:
+    # Back in front the app covers itself until it knows whether to lock; until then Back leaves it.
+    p.see(id="register-balance")
     p.back()
     p.see("Total")
     tab(p, "Plan")
