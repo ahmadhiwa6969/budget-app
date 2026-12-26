@@ -51,11 +51,23 @@ reviews → APK → merge to main after tests pass.
 - 4j Many payments at once (**seen on the virtual phone and in a browser; not yet with TalkBack on a real phone**). In an account's register, Search (also
   under a category) and Needs a category: a long press or `Select`, then `Select all` under a filter, and one new category or a deletion for all of them,
   by the rules of the form. It says beforehand what it leaves alone and why, and Undo takes it back. 500 rows are a few statements in one transaction.
+- 4k Undo on the Plan (**seen on the virtual phone and in a browser; not yet with a real server or TalkBack**). Assigning, moving, covering and assigning
+  by itself, and deleting or merging a category (or an empty group), offer Undo in the bar of 4i. It puts back the exact amounts of the month in which it was
+  done, all or none: when one was changed since, it changes nothing and says which. A move, and assigning by itself, are now one write; on the web
+  they were several, and a lost connection could take from one side only.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
+- 4k: undoing the first amount of a category in a month leaves a row of 0, which counts as none, instead of deleting it.
+- 4k: a payment that got another category after the deletion of its own keeps it when the deletion is undone; the bar counts such payments.
+- 4k: a group can be deleted only when it is empty, as before.
+- 4k, web only: deleting a category is several requests. When one fails, the sheet stays, says so, and goes on from there when tried again; Undo is offered once
+  the sheet is closed. Leaving the page with the browser's Back in between offers none.
+- 4k, web only: as in 4j, a change by another device in the moment between reading an amount and writing it is lost, and a request that arrives
+  only after the server was asked isn't noticed.
+- 4k: a category's deletion and its Undo count as a change of its payments, so they are the last changed ones.
 - 4j: reconciled payments are never deleted among many; the form still deletes one, after its own warning.
 - 4j: after a transfer deleted with others its fee stays, as in the form, unless it was chosen too.
 - 4j, web only: after an error the server is asked what became of the request. When it can't be reached either, the app says how many payments may be done,
@@ -273,6 +285,9 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
 - **Covers since 4j:** `many`: 500 imported payments with a split and a transfer; a long press, scrolling while choosing, a search, Back, a category,
   deletions, and Undo of each, with every balance compared, also after a restart; 500 rows in more than 5 s fail it. What a row says to TalkBack is read by uiautomator. `looks` and
   `small_phone` show choosing in the dark and with large text.
+- **Covers since 4k:** `plan`: assign, move, cover, assign by itself (also in the next month, undone from this one), and a deleted category with payments, a part of a
+  split and a target; Undo of each, with every amount on Plan and Accounts and the rows in the database compared, at the end also after a restart.
+  `looks` and `small_phone` show the bar in the dark and with large text, above the last row of the Plan.
 - `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
 - **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";
   fingerprint; a maker's own Android (battery rules, launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since
