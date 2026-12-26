@@ -53,8 +53,8 @@ reviews → APK → merge to main after tests pass.
   by the rules of the form. It says beforehand what it leaves alone and why, and Undo takes it back. 500 rows are a few statements in one transaction.
 - 4k Undo on the Plan (**seen on the virtual phone and in a browser; not yet with a real server or TalkBack**). Assigning, moving, covering and assigning
   by itself, and deleting or merging a category (or an empty group), offer Undo in the bar of 4i. It puts back the exact amounts of the month in which it was
-  done, all or none: when one was changed since, it changes nothing and says which. A move, and assigning by itself, are now one write; on the web
-  they were several, and a lost connection could take from one side only.
+  done, all or none: when one was changed since, it changes nothing and says which. On the web every action is
+  one transaction of the server now, and a lost connection or another device at the same moment leaves nothing half done.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
@@ -63,22 +63,17 @@ reviews → APK → merge to main after tests pass.
 - 4k: undoing the first amount of a category in a month leaves a row of 0, which counts as none, instead of deleting it.
 - 4k: a payment that got another category after the deletion of its own keeps it when the deletion is undone; the bar counts such payments.
 - 4k: a group can be deleted only when it is empty, as before.
-- 4k, web only: an action on assigned amounts is one write. The sheet closes also when nobody answered: the bar says `may be …`, and Undo asks the
-  server what became of it. An action never goes on in another sheet; one that fails after its sheet was closed is told in the bar (`Not done: …`).
-- 4k, web only: deleting a category is several requests. When one fails, the sheet stays, says why, and goes on when tried again there, to the same
-  category only. Closing it offers Undo at once; deleting anew after that is a new action, and its Undo covers only what it did itself.
-- 4k, web only: the assigned rows of a deleted category stay, at 0. Money that another device gives it at that moment is moved too, or is ready to assign again.
-- 4j and 4k, web only: a write is known by the times it carried. When another device was newer at one of the rows, the action starts again from what is there,
-  three times at most. Still lost: a change by another device between reading an amount and the reading of its time just before the write; and a request that
-  arrives only after the server was asked isn't noticed.
+- 4k, web only: an action is one transaction on the server (`commit_changes`), as on the phone: all of it is done, or nothing. When something it read was
+  changed meanwhile it starts again from what is there, three times at most. When nobody answers, the bar says `may be …`, and Undo first asks the server.
+  **Apply 0005 before the web update**: until then the new web app can't save anything. It changes no table, and the released apps go on as before.
+- 4k, web only: two limits are left. A phone's upload that is being stored in the very milliseconds of the check isn't seen by it: two devices can then
+  each make the row of one category and month, and the second is refused, or a payment can join a category that goes. And a row whose time lies ahead
+  can get the same time from two devices that do exactly the same to it, once in about 1,000 such cases: then one of the two counts.
+- 4k, web only: an import is several transactions of 500 payments each. One that stops goes on when it is started again, without doubles.
 - Seen in 4k, older than it: on a small phone with text at 1.5, a long category name beside a nine-digit amount breaks within a word on the Plan (`Registr|ation`).
 - 4k: a category's deletion and its Undo count as a change of its payments, so they are the last changed ones.
 - 4j: reconciled payments are never deleted among many; the form still deletes one, after its own warning.
 - 4j: after a transfer deleted with others its fee stays, as in the form, unless it was chosen too.
-- 4j, web only: after an error the server is asked what became of the request. When it can't be reached either, the app says how many payments may be done,
-  keeps them selected and offers Undo; trying again finds out. A request that arrives only after that question is not noticed.
-- 4j, web only: the rows are read again just before each request, and a category is written without the rest of its row. A deletion's Undo writes whole
-  rows: an amount that another device enters in the moment between that reading and the writing is lost.
 - 4j: a push of 200 rows can carry the halves of a transfer in two requests, as an import does; another device that looks in between sees one half for a moment.
 - 4j: `N selected` counts rows, the question counts payments: both halves of a transfer are one.
 - 4i: Undo is offered for the last deletion only, and is gone when Android closes the app.
@@ -100,8 +95,7 @@ reviews → APK → merge to main after tests pass.
   same limit. The export says so.
 - 4f: a full batch of 200 rows on a line that sends less than about 1000 characters a second is ended and begun again each time, so it never gets
   through. Counting bytes, or a smaller batch after a time-out, would help.
-- 4f, web only: a form that is closed after a lost answer leaves what was written, which can also be parts without a payment, or a payee, person or favourite.
-  Such parts count nowhere. The category that a payee learned from an earlier try stays.
+- 4f, web only: a form that is closed after a lost answer leaves the whole entry, if it had arrived. The category that a payee learned then stays, too.
 - 4f, web only: nothing says that the shown data is old when reading it again fails.
 - 4f: on a dead line a large upload ends after up to about two minutes, not 30 seconds: how much of it was sent can't be seen.
 - 4f: when the app starts with an expired login and the server doesn't answer, it shows the sign-in screen until the connection is back (as before).
@@ -148,6 +142,7 @@ reviews → APK → merge to main after tests pass.
 - 4c: moving the date back or choosing a shorter rhythm before saving a suggested bill enters the occurrences already due; Assign it is not checked on a phone.
 - 4c: scheduling one of a payee's bills hides suggestions for its others (Ruling 3; could block by payee plus similar amount).
 - 4c: a `budget_settings` pull failure marks the whole sync as failed, as for every synced table: apply 0003 before the app update.
+- 4k web: apply 0005 (`commit_changes`) before the web update, or the web can't save.
 - 4e receipts: apply 0004 (the private bucket) before the app update. Without it photos wait on the phone and nothing else is affected.
 - 4e unfinished payment: if Android stops the whole app while the camera is open, the form comes back but usually not the picture that was being
   taken: Android hands it over only when it had closed the screen in an orderly way.
@@ -214,7 +209,6 @@ reviews → APK → merge to main after tests pass.
   to one favourite wins.
 - 4e favourites: a repeating or split payment can't be saved as one, and a category can be changed but not taken off.
 - 4e favourites: on a very small screen (360x568, with the test banner) the chips row leaves the amount partly cut.
-- Add, web only (its writes are not atomic): a schedule that failed part-way can stay behind when Repeat is then turned off.
 - 4e favourites need a device check:
   1. Tap a chip while the keyboard is open: the form fills, the keyboard closes and the keypad comes back with the amount.
   2. Swipe the chips row to Edit, change a favourite, and go back twice with the phone's Back: Add still has what was typed.

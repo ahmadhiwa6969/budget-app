@@ -32,3 +32,18 @@ found new gaps in those repairs each time. The phone has none of them, because a
 The real repository on Postgres with the real migrations: the shared repository contract, all undo and many tests, two web clients and a phone
 working on the same rows with interleavings at every request, lost answers at every request. The function: another user's budget, an unknown
 table or column, a missing expectation, `anon`. The web stand-in goes, or is only a thin layer on this.
+
+## As built: what the design left open or had wrong
+- **Rows that were not there.** Row times alone miss a row that *joins* a list the action read (a new payment in a category that is being deleted). So
+  `p_expected` also has `sets`: each list as a filter, with the count of its live rows and the sum of their times. Times only grow, so any change shows.
+- **Knowing a call again** by its times alone is wrong: two devices that change a row whose time lies ahead gave it the same next time, and the second
+  call counted as a repeat. A call is known by at least one row that is still exactly as it was sent, while no row is older. The web also adds a chance
+  of 1 to 1,000 ms to the next time of such a row, so that two devices doing the very same thing differ.
+- **A second code.** `W0001`: not as read, and never done. `W0002`: the same, but every row has been changed since, so nobody can tell. The web runs
+  again after both, unless it had sent the call before; then the Undo leaves everything as it is and says so.
+- **Single rows** go up with only the columns that change, so nothing that wasn't meant is written.
+- **Trying again in a form** can hold other input. The next save first finds out what became of the last one, takes that back (never a payee, category or
+  person that something else uses by now), and saves the form as it is.
+- **Imports** are the one thing in several transactions (500 payments each), for the server's time limit; their ids make starting again safe.
+- **What is left:** the phones' uploads don't wait for the function, so one that is stored within the milliseconds of its check can still slip in.
+  The row-level "last write wins" and the unique index then decide, as between two phones.
