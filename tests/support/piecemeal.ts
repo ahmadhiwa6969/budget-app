@@ -36,6 +36,7 @@ export function piecemeal(repo: Repository) {
   const self: Repository = {
     ...repo,
     list: answer(repo.list) as Repository['list'],
+    listIn: answer(repo.listIn as (...a: unknown[]) => Promise<unknown>) as Repository['listIn'],
     get: answer(repo.get) as Repository['get'],
     getIncludingDeleted: answer(repo.getIncludingDeleted) as Repository['getIncludingDeleted'],
     existingIds: answer(repo.existingIds),

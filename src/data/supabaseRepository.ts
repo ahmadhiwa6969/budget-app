@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { uuidv7 } from 'uuidv7';
 import { toOwner } from '../platform/limitedFetch';
-import { ALL_TABLES, type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
+import { ALL_TABLES, type ExistingOpts, ID_WRITE, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
 
 // Web Repository: talks to Supabase Postgres directly over PostgREST, with the same semantics
 // as sqliteRepository (stamped updatedAt, soft deletes, budgets id = budgetId, one live
@@ -58,7 +58,7 @@ function stamp(s: ClientState, stored?: string | null): string {
 /** PostgREST's default "Max rows": a response never holds more, so list() pages by this size. */
 export const PAGE_SIZE = 1000;
 /** Ids per `.in('id', …)` filter: 200 uuids keep the URL near 8 KB. */
-export const ID_CHUNK = 200;
+export const ID_CHUNK = ID_WRITE;
 
 export function createSupabaseRepository(client: SupabaseClient, budgetId: string): Repository {
   return makeRepo(client, budgetId, null);
@@ -131,20 +131,34 @@ function makeRepo(
     );
   }
 
+  /** The live rows that `filter` leaves. The server silently caps each response (hosted default 1000 rows): page by id until a short page. */
+  async function pages<T>(table: TableName, filter: (q: any) => any): Promise<T[]> {
+    const out: T[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const q = filter(client.from(table).select('*').eq('deleted', false).eq('budget_id', budgetId));
+      const rows = (check(await q.order('id').range(from, from + PAGE_SIZE - 1)) ?? []) as Row[];
+      for (const r of rows) out.push(fromDb<T>(r));
+      if (rows.length < PAGE_SIZE) return out;
+    }
+  }
+
   const repo: Repository = {
     async list<T>(table: TableName, where?: Partial<T>): Promise<T[]> {
-      // The server silently caps each response (hosted default 1000 rows): page by id until a short page.
-      const out: T[] = [];
-      for (let from = 0; ; from += PAGE_SIZE) {
-        let q = client.from(table).select('*').eq('deleted', false).eq('budget_id', budgetId);
+      return pages<T>(table, (q) => {
         for (const [k, v] of Object.entries(where ?? {})) {
           if (v === undefined) continue;
           q = v === null ? q.is(toSnake(k), null) : q.eq(toSnake(k), v);
         }
-        const rows = ((check(await q.order('id').range(from, from + PAGE_SIZE - 1)) ?? []) as Row[]);
-        for (const r of rows) out.push(fromDb<T>(r));
-        if (rows.length < PAGE_SIZE) return out;
-      }
+        return q;
+      });
+    },
+
+    async listIn<T>(table: TableName, column: keyof T & string, values: string[]): Promise<T[]> {
+      const wanted = [...new Set(values)];
+      const out: T[] = [];
+      for (let i = 0; i < wanted.length; i += ID_CHUNK)
+        out.push(...(await pages<T>(table, (q) => q.in(toSnake(column), wanted.slice(i, i + ID_CHUNK)))));
+      return out;
     },
 
     async get<T>(table: TableName, id: string): Promise<T | null> {

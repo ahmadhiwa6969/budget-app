@@ -382,6 +382,21 @@ describe('supabaseRepository', () => {
     expect(op(writes[0], 'upsert')![1]).toHaveLength(500);
   });
 
+  test('listIn asks for 200 values at a time, and for the next page of each while there is one', async () => {
+    const values = Array.from({ length: 250 }, (_, i) => `t${i}`);
+    const { client, calls } = fakeClient((c) => {
+      const [, from] = op(c, 'range')!;
+      const isFirst = op(c, 'in')![2].length === 200;
+      return { data: Array.from({ length: isFirst && from === 0 ? 1000 : 3 }, (_, i) => ({ id: `${isFirst}${from + i}`, updated_at: '2026-01-01T00:00:00Z' })) };
+    });
+    const repo = createSupabaseRepository(client, BUDGET);
+    expect(await repo.listIn<{ transactionId: string }>('subtransactions', 'transactionId', [...values, 't1'])).toHaveLength(1006);
+    expect(calls.map((c) => [op(c, 'in')![1], op(c, 'in')![2].length, op(c, 'range')![1]])).toEqual([['transaction_id', 200, 0], ['transaction_id', 200, 1000], ['transaction_id', 50, 0]]);
+    for (const c of calls) expect(ops(c, 'eq')).toEqual([['eq', 'deleted', false], ['eq', 'budget_id', BUDGET]]);
+    expect(await repo.listIn('subtransactions', 'id' as never, [])).toEqual([]);
+    expect(calls).toHaveLength(3);
+  });
+
   test('refresh() announces every table so views re-read', async () => {
     const { client } = fakeClient();
     const repo = createSupabaseRepository(client, BUDGET);

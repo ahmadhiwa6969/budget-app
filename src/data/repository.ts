@@ -26,9 +26,14 @@ export type ExistingOpts = { butUndone?: boolean };
  */
 export const UNDONE_FLAG = 'undone';
 
+/** Rows that the web can change by their ids in one request, for the ids stand in its address. */
+export const ID_WRITE = 200;
+
 export interface Repository {
   /** Excludes deleted rows. */
   list<T>(table: TableName, where?: Partial<T>): Promise<T[]>;
+  /** Live rows whose `column` has one of `values`, in no order: any number of them, in as few requests as possible. */
+  listIn<T>(table: TableName, column: keyof T & string, values: string[]): Promise<T[]>;
   /** Null for missing or deleted rows. */
   get<T>(table: TableName, id: string): Promise<T | null>;
   /** The row as stored, soft-deleted ones included (scoped to the budget like list); null if absent. */
@@ -48,7 +53,7 @@ export interface Repository {
   upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]>;
   /** Stamps updatedAt past the stored row's, so an edit always beats the version it replaces. */
   softDelete(table: TableName, id: string): Promise<void>;
-  /** softDelete() for a handful of rows of one table, as one write (see upsertMany). */
+  /** softDelete() for several rows of one table, as one write (see upsertMany). On the web at most ID_WRITE of them. */
   softDeleteMany(table: TableName, ids: string[]): Promise<void>;
   transaction<R>(fn: (repo: Repository) => Promise<R>): Promise<R>;
   /** Fires after a write commits (once per touched table per transaction). Returns unsubscribe. */

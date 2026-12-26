@@ -60,6 +60,11 @@ export function createMemoryRepository(budgetId: string): Repository {
         return copy(live(table).filter((r) => matches(r, (where ?? {}) as Row))) as T[];
       },
 
+      async listIn<T>(table: TableName, column: keyof T & string, values: string[]): Promise<T[]> {
+        const wanted = new Set(values);
+        return copy(live(table).filter((r) => wanted.has(r[column]))) as T[];
+      },
+
       async get<T>(table: TableName, id: string): Promise<T | null> {
         const r = rows(table).get(id);
         return r && !r.deleted ? (copy(r) as T) : null;

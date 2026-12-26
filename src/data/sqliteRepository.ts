@@ -103,8 +103,34 @@ const enqueue = (d: any, table: TableName, rowId: string, updatedAt: string) =>
     .values({ tableName: table, rowId, updatedAt })
     .onConflictDoUpdate({ target: [outbox.tableName, outbox.rowId], set: { updatedAt } });
 
-/** Ids per `existingIds` query. */
+async function enqueueMany(d: any, table: TableName, rows: { id: string; updatedAt: string }[]): Promise<void> {
+  await d.run(sql`insert into ${outbox} (table_name, row_id, updated_at)
+    select ${table}, json_extract(value, '$[0]'), json_extract(value, '$[1]') from json_each(${JSON.stringify(rows.map((r) => [r.id, r.updatedAt]))})
+    where true on conflict (table_name, row_id) do update set updated_at = excluded.updated_at`);
+}
+
+/** Ids per query, to stay well under SQLite's limit of bound parameters. */
 const EXISTING_IDS_CHUNK = 500;
+/** Rows per statement of `putRows`. */
+const PUT_CHUNK = 500;
+
+const chunksOf = <T>(list: T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/**
+ * Inserts rows, or updates the ones that are there, writing the columns `keys`. Each statement gets its rows as one JSON value: with a
+ * parameter per value, most of the time goes into making the SQL. The caller holds the transaction.
+ */
+async function putRows(d: any, table: any, keys: string[], rows: Record<string, unknown>[]): Promise<void> {
+  const columns = keys.map((key) => [key, getTableColumns(table)[key]] as [string, Column]);
+  const names = columns.map(([, c]) => `"${c.name}"`);
+  const insert = sql.raw(`insert into "${getTableName(table)}" (${names}) select ${names.map((_, i) => `json_extract(value, '$[${i}]')`)} from json_each(`);
+  const update = sql.raw(`) where true on conflict (id) do update set ${names.map((n) => `${n} = excluded.${n}`)}`);
+  for (const chunk of chunksOf(rows, PUT_CHUNK)) {
+    const values = chunk.map((row) => columns.map(([key, c]) => (row[key] == null ? null : c.mapToDriverValue(row[key]))));
+    await d.run(sql`${insert}${JSON.stringify(values)}${update}`);
+  }
+}
 
 export function createSqliteRepository(db: Db, budgetId: string): Repository {
   const outer = makeRepo(db, budgetId, null);
@@ -143,6 +169,37 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
     return saved[0];
   }
 
+  async function storedStamps(t: any, ids: string[]): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    for (const chunk of chunksOf(ids, EXISTING_IDS_CHUNK))
+      for (const r of await d.select({ id: t.id, updatedAt: t.updatedAt }).from(t).where(inArray(t.id, chunk))) found.set(r.id, r.updatedAt);
+    return found;
+  }
+
+  /** write() for several rows, with a few statements for all of them instead of four for each. */
+  async function writeMany(table: TableName, rows: UpsertInput<unknown>[]): Promise<unknown[]> {
+    const given = rows.map((row) => Object.keys(row).filter((k) => (row as Record<string, unknown>)[k] !== undefined && k !== 'id').sort());
+    // These find their id in the table, and rows with other columns than the next need a statement of their own.
+    if (table === 'budgets' || table === 'assignments' || given.some((keys) => keys.join() !== given[0].join())) {
+      const out: unknown[] = [];
+      for (const row of rows) out.push(await write(table, row));
+      return out;
+    }
+    const t = tbl(table);
+    const stored = await storedStamps(t, rows.flatMap((row) => row.id ?? []));
+    const values = rows.map((row) => {
+      const id = row.id ?? uuidv7();
+      return { ...row, id, budgetId, updatedAt: stamp(s, stored.get(id)), deleted: false };
+    });
+    const meta = ['id', 'budgetId', 'updatedAt', 'deleted'];
+    await putRows(d, t, [...meta, ...given[0].filter((k) => !meta.includes(k) && k in getTableColumns(t))], values);
+    await enqueueMany(d, table, values);
+    const saved = new Map<string, unknown>();
+    for (const chunk of chunksOf(values.map((v) => v.id), EXISTING_IDS_CHUNK))
+      for (const r of await d.select().from(t).where(inArray(t.id, chunk))) saved.set(r.id, r);
+    return values.map((v) => saved.get(v.id));
+  }
+
   const repo: Repository = {
     async list<T>(table: TableName, where?: Partial<T>): Promise<T[]> {
       const t = tbl(table);
@@ -153,6 +210,16 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
         conds.push(v === null ? isNull(t[k]) : eq(t[k], v));
       }
       return (await d.select().from(t).where(and(...conds))) as T[];
+    },
+
+    async listIn<T>(table: TableName, column: keyof T & string, values: string[]): Promise<T[]> {
+      const t = tbl(table);
+      const conds = [eq(t.deleted, false)];
+      if (table !== 'budgets') conds.push(eq(t.budgetId, budgetId));
+      const found: T[] = [];
+      for (const chunk of chunksOf([...new Set(values)], EXISTING_IDS_CHUNK))
+        found.push(...((await d.select().from(t).where(and(...conds, inArray(t[column], chunk)))) as T[]));
+      return found;
     },
 
     async get<T>(table: TableName, id: string): Promise<T | null> {
@@ -201,8 +268,7 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
     async upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]> {
       if (rows.length === 0) return [];
       return repo.transaction(async (tx) => {
-        const out: T[] = [];
-        for (const row of rows) out.push((await write(table, row)) as T);
+        const out = (await writeMany(table, rows)) as T[];
         (tx as any)._touch(table);
         return out;
       });
@@ -221,7 +287,13 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
     async softDeleteMany(table: TableName, ids: string[]): Promise<void> {
       if (ids.length === 0) return;
       await repo.transaction(async (tx) => {
-        for (const id of ids) await tx.softDelete(table, id);
+        const t = tbl(table);
+        const stored = await storedStamps(t, ids);
+        // One time for all of them, past every one that is stored.
+        const updatedAt = stamp(s, new Date(Math.max(0, ...[...stored.values()].map(isoMs))).toISOString());
+        for (const chunk of chunksOf(ids, EXISTING_IDS_CHUNK)) await d.update(t).set({ deleted: true, updatedAt }).where(inArray(t.id, chunk));
+        await enqueueMany(d, table, ids.map((id) => ({ id, updatedAt })));
+        (tx as any)._touch(table);
       });
     },
 
@@ -251,7 +323,6 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
 
 export type BudgetRows = Record<TableName, Record<string, any>[]>;
 
-const REPLACE_CHUNK = 500;
 /** The time that the last restore gave its rows, until all of them are uploaded. */
 const RESTORE_KEY = 'sync.restore';
 
@@ -288,18 +359,8 @@ export async function replaceBudgetRows(
         // The flag sees the old value of `deleted`.
         const undo = t === 'transactions' && { flag: sql`case when ${table.deleted} then ${table.flag} else ${UNDONE_FLAG} end` };
         await d.update(table).set({ deleted: true, updatedAt, ...undo }).where(mine(t));
-        // Each statement gets its rows as one JSON value: with a parameter per value, most of the time goes into making the SQL.
-        const columns = Object.entries(getTableColumns(table)) as [string, Column][];
-        const names = columns.map(([, c]) => `"${c.name}"`);
-        const insert = sql.raw(`insert into "${getTableName(table)}" (${names}) select ${names.map((_, i) => `json_extract(value, '$[${i}]')`)} from json_each(`);
-        const update = sql.raw(`) where true on conflict (id) do update set ${names.map((n) => `${n} = excluded.${n}`)}`);
-        for (let i = 0; i < rows[t].length; i += REPLACE_CHUNK) {
-          const values = rows[t].slice(i, i + REPLACE_CHUNK).map((r) => {
-            const row: Record<string, unknown> = { ...r, updatedAt, deleted: false, ...(t !== 'budgets' && { budgetId }) };
-            return columns.map(([key, c]) => (row[key] == null ? null : c.mapToDriverValue(row[key])));
-          });
-          await d.run(sql`${insert}${JSON.stringify(values)}${update}`);
-        }
+        const meta = { updatedAt, deleted: false, ...(t !== 'budgets' && { budgetId }) };
+        await putRows(d, table, Object.keys(getTableColumns(table)), rows[t].map((r) => ({ ...r, ...meta })));
         touched.add(t);
       }
       for (let i = 0; i < undone.length; i += EXISTING_IDS_CHUNK)
