@@ -2,7 +2,7 @@ import { groupBy, inChunks, type Payment, paymentsOf } from '../domain/many';
 import { parseReceipts, readReceipt, type Receipt, RECEIPT_LIMIT } from '../domain/receipts';
 import type { Account, BudgetSetting, Category, Subtransaction, Transaction } from '../domain/types';
 import { removeReceiptsOf } from './receiptServices';
-import { ID_WRITE, type Repository, ROW_WRITE } from './repository';
+import { ID_WRITE, Overtaken, type Repository, ROW_WRITE } from './repository';
 import { editable, isWritten, must } from './serviceUtils';
 
 // Deleting a payment, and bringing back exactly what that took away.
@@ -18,7 +18,7 @@ export type Deletion = {
   categories: Category[];
   /** Web only, set by an undo that failed at the photos: the rest is back, and belongs to the owner again. */
   isMoneyBack?: boolean;
-  /** Web only: the server was gone before it could say whether the payment is deleted. */
+  /** Web only: the server was gone before it could say whether the payment is deleted, or another device was faster every time. */
   isUnsure?: true;
 };
 
@@ -62,12 +62,7 @@ export async function removePayments(tx: Repository, payments: Payment[], known:
       deletionOf(transactions, transactions.flatMap((t) => partsOf.get(t.id) ?? []), transactions.flatMap((t) => photosOf.get(t.id) ?? []), known),
     );
   };
-  const isKnown = await isWritten(
-    tx,
-    () => tx.softDeleteMany('transactions', ids),
-    // One write, so that one row says it for all.
-    async () => (await tx.listIn<Transaction>('transactions', 'id', ids)).length < ids.length,
-  );
+  const isKnown = await isWritten(tx, 'transactions', () => tx.softDeleteMany('transactions', ids));
   if (!isKnown) return deletions([]).map((d) => ({ ...d, isUnsure: true }));
   try {
     for (const chunk of inChunks(parts, ID_WRITE)) await tx.softDeleteMany('subtransactions', chunk.map((s) => s.id));
@@ -134,9 +129,18 @@ export function countUndone(back: number, reasons: string[]): Undone {
  * at all. Returns those that can't come back, with the reason. Rows that are there again already stay as they are, so it can be tried
  * again. Such a row can also come from another device that edited the payment before it heard of the deletion, as one part of a split:
  * with the same amounts the rest is added to it. On the web the parts come before the payment, for the payment is one write, both legs of
- * a transfer too: it is there whole or not at all.
+ * a transfer too: it is there whole or not at all. When another device was faster at one of the rows, all is looked at again.
  */
-async function bringBack(tx: Repository, deletions: Deletion[]): Promise<Map<Deletion, string>> {
+async function bringBack(tx: Repository, deletions: Deletion[], tries = 3): Promise<Map<Deletion, string>> {
+  try {
+    return await bringBackOnce(tx, deletions);
+  } catch (e) {
+    if (!(e instanceof Overtaken) || tries === 1) throw e;
+    return bringBack(tx, deletions, tries - 1);
+  }
+}
+
+async function bringBackOnce(tx: Repository, deletions: Deletion[]): Promise<Map<Deletion, string>> {
   const reasons = new Map<Deletion, string>();
   const waiting = deletions.filter((d) => !d.isMoneyBack);
   if (!waiting.length) return reasons;

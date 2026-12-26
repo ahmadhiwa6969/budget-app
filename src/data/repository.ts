@@ -31,6 +31,21 @@ export const ID_WRITE = 200;
 /** Rows that the web sends whole in one request. */
 export const ROW_WRITE = 500;
 
+/** A row that a write sent, and the time it carried. The server has that time only when the write arrived there and won. */
+export type Sent = { id: string; updatedAt: string };
+/** Web: nobody answered this write, so it can have arrived or not. */
+export class Unanswered extends Error {
+  constructor(message: string, readonly sent: Sent[]) {
+    super(message);
+  }
+}
+/** Web: another device's newer rows stayed as they are, for the last write wins. Only those of the rows with the ids `landed` are written. */
+export class Overtaken extends Error {
+  constructor(readonly landed: string[]) {
+    super('This was changed on another device at the same moment. Please look again.');
+  }
+}
+
 export interface Repository {
   /** Excludes deleted rows. */
   list<T>(table: TableName, where?: Partial<T>): Promise<T[]>;
@@ -70,8 +85,13 @@ export interface Repository {
    * web has no sync engine to tell it). Absent where local writes are the only source of change.
    */
   refresh?(): void;
-  /** Web only: its transaction() is none, so what is written stays when a later write fails. */
+  /**
+   * Web only: its transaction() is none, so what is written stays when a later write fails. A write there throws Unanswered or, when newer
+   * rows would have been written over, Overtaken; an error that the server gave has its `code` and `status`, and wrote nothing.
+   */
   isPiecemeal?: true;
+  /** Web only: the updatedAt of the stored rows with these ids, deleted ones too. */
+  stampsOf?(table: TableName, ids: string[]): Promise<Map<string, string>>;
 }
 
 export const ALL_TABLES: TableName[] = [

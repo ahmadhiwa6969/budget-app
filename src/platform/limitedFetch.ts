@@ -9,8 +9,9 @@ export const LOGIN_NOT_RENEWED = "Your login couldn't be renewed. Check your con
 /** The Supabase clients take this name for a request that was ended: they don't send it again by themselves. */
 const ended = (message: string) => Object.assign(new Error(message), { name: 'AbortError' });
 
-/** An error of a Supabase client in words for the owner: it puts that name before the message. */
-export const toOwner = (e: { message: string }) => new Error(e.message.replace(/^AbortError: /, ''));
+/** An error of a Supabase client in words for the owner: it puts that name before the message. `code` and `status` are the server's, if it answered. */
+export const toOwner = (e: { message: string; code?: string }, status?: number): Error & { code?: string; status?: number } =>
+  Object.assign(new Error(e.message.replace(/^AbortError: /, '')), e.code ? { code: e.code } : {}, status ? { status } : {});
 
 /** The answer with its whole body. `onPart` is called for each part of it that arrives. */
 async function received(res: Response, onPart: () => void): Promise<Response> {

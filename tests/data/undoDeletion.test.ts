@@ -310,6 +310,52 @@ describe('on the web, where any write can be the last', () => {
   });
 });
 
+describe('on the web, with another device at the same moment', () => {
+  const transfer = async () => {
+    const w = await world('web');
+    const legs = await w.s.addTransfer({ fromAccountId: w.cash.id, toAccountId: w.card.id, amount: 40_000, date: D });
+    const live = async () => (await w.inner.listIn<Transaction>('transactions', 'id', legs.map((t) => t.id))).length;
+    const touch = async (n: number) => w.inner.upsert<Transaction>('transactions', { ...editable((await w.inner.get<Transaction>('transactions', legs[n].id))!), name: 'there' });
+    w.cut!.n = 0;
+    return { ...w, cut: w.cut!, legs, live, touch };
+  };
+
+  test('refused by the server while the other leg was changed there: the deletion failed, and says so', async () => {
+    const w = await transfer();
+    Object.assign(w.cut, { at: 1, refusal: { message: 'JWT expired', status: 401 }, before: () => w.inner.softDelete('transactions', w.legs[1].id) });
+    await expect(w.s.deleteTransaction(w.legs[0].id)).rejects.toThrow('JWT expired');
+  });
+
+  test.each([0, 1])('leg %i of a transfer gets a newer time while it is being deleted: both go, or it is not called done', async (n) => {
+    const w = await transfer();
+    w.cut.before = async (k) => k === 1 && w.touch(n);
+    const deletion = await w.s.deleteTransaction(w.legs[0].id);
+    expect(await w.live()).toBe(0);
+    w.cut.before = null;
+    await w.s.undoDeletion(deletion);
+    expect(await w.live()).toBe(2);
+  });
+
+  test('that happens every time: nobody says that it is done, and Undo brings back both', async () => {
+    const w = await transfer();
+    w.cut.before = () => w.touch(1);
+    const deletion = await w.s.deleteTransaction(w.legs[0].id);
+    expect(deletion.isUnsure).toBe(true);
+    w.cut.before = null;
+    await w.s.undoDeletion(deletion);
+    expect(await w.live()).toBe(2);
+  });
+
+  test.each([0, 1])('leg %i was deleted there again while the undo is on its way: both come back', async (n) => {
+    const w = await transfer();
+    const deletion = await w.s.deleteTransaction(w.legs[0].id);
+    w.cut.n = 0;
+    w.cut.before = async (k) => k === 1 && w.inner.softDelete('transactions', w.legs[n].id);
+    await w.s.undoDeletion(deletion);
+    expect(await w.live()).toBe(2);
+  });
+});
+
 describe('with the server', () => {
   let server: PgServer;
   beforeAll(async () => void (server = await pgServer()), 60_000);

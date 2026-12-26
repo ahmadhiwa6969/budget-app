@@ -1,6 +1,6 @@
 import type { CurrencyCode } from '../domain/currency';
 import type { Category, Transaction } from '../domain/types';
-import type { Repository, TableName, UpsertInput } from './repository';
+import { isoMs, Overtaken, type Repository, type Sent, type TableName, Unanswered, type UpsertInput } from './repository';
 
 export const MONTH_RE = /^\d{4}-\d{2}$/;
 
@@ -19,26 +19,35 @@ export function editable<T extends { budgetId: string; updatedAt: string; delete
 /** Of an error that stands for a write of the web which nobody answered. */
 export const NO_ANSWER = "The server didn't answer.";
 
+/** Which of the rows of a write that nobody answered have the times it carried. `unknown`: none, but some have been written again since. */
+export type Landed = 'all' | 'none' | 'unknown' | { landed: string[] };
+export async function lookFor(tx: Repository, table: TableName, sent: Sent[]): Promise<Landed> {
+  const now = await tx.stampsOf!(table, sent.map((r) => r.id));
+  const landed = sent.filter((r) => isoMs(now.get(r.id)) === isoMs(r.updatedAt)).map((r) => r.id);
+  if (landed.length === sent.length) return 'all';
+  if (landed.length) return { landed };
+  return sent.some((r) => isoMs(now.get(r.id)) > isoMs(r.updatedAt)) ? 'unknown' : 'none';
+}
+
 /**
- * Runs a write. On the web its answer can be lost on the way, so after an error `isThere` looks whether it happened. False when that can't be
- * found out either; throws when it didn't happen.
+ * Runs a write, and says what became of its rows. On the web its answer can be lost on the way; the server is then asked. `sent`: that
+ * can't be found out now. Throws when it wrote nothing.
  */
-export async function isWritten(tx: Repository, write: () => Promise<unknown>, isThere: () => Promise<boolean>): Promise<boolean> {
+export async function outcomeOf(tx: Repository, table: TableName, write: () => Promise<unknown>): Promise<'all' | { landed: string[] } | { sent: Sent[] }> {
   try {
     await write();
-    return true;
+    return 'all';
   } catch (e) {
-    if (!tx.isPiecemeal) throw e;
-    let is: boolean;
-    try {
-      is = await isThere();
-    } catch {
-      return false;
-    }
-    if (!is) throw e;
-    return true;
+    if (e instanceof Overtaken) return { landed: e.landed };
+    if (!(e instanceof Unanswered)) throw e;
+    const found = await lookFor(tx, table, e.sent).catch(() => 'unknown' as const);
+    if (found === 'none') throw e;
+    return found === 'unknown' ? { sent: e.sent } : found;
   }
 }
+
+/** The same, for a write that is fine only as a whole. False when that isn't known. */
+export const isWritten = async (tx: Repository, table: TableName, write: () => Promise<unknown>): Promise<boolean> => (await outcomeOf(tx, table, write)) === 'all';
 
 /** Fetches a live row or throws `{what} not found` (user-facing: the id is left out of the message). */
 export async function must<T>(repo: Repository, table: TableName, id: string, what: string): Promise<T> {

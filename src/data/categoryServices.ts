@@ -141,7 +141,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
           throw new Error(`The ${g.name} group cannot be deleted`);
         if ((await tx.list<Category>('categories', { groupId: id })).length > 0)
           throw new Error("Move or delete this group's categories first");
-        const isKnown = await isWritten(tx, () => tx.softDelete('category_groups', id), async () => (await tx.get('category_groups', id)) === null);
+        const isKnown = await isWritten(tx, 'category_groups', () => tx.softDelete('category_groups', id));
         return { undo: g, isUnsure: !isKnown };
       });
     },

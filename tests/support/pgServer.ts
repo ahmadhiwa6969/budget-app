@@ -18,7 +18,7 @@ export const USER = '01900000-0000-7000-8000-00000000000a';
 type Row = Record<string, any>;
 
 /**
- * Postgres with the real migrations, behind the part of the Supabase client that sync uses. Every request runs as the
+ * Postgres with the real migrations, behind the part of the Supabase client that sync and the web's repository use. Every request runs as the
  * signed-in user, so the row-level security counts as well.
  */
 export async function pgServer() {
@@ -67,6 +67,19 @@ export async function pgServer() {
     }
   };
 
+  /** A request that writes. */
+  async function push(table: string, rows: Row[], sql: string, json: unknown) {
+    await net.onPush();
+    if (net.pushesLeft <= 0) return OFFLINE;
+    net.pushesLeft--;
+    const refusal = net.refuse(table, rows);
+    if (refusal) return { data: null, error: { message: refusal, code: '57014' }, status: 500 };
+    net.pushes.push({ table, rows });
+    const res = await run(sql, [JSON.stringify(json)]);
+    if (res.error) net.refused.push(`${table}: ${res.error.message}`);
+    return net.loseAnswer(table, rows) ? OFFLINE : res;
+  }
+
   const storage = storageServer(pg);
   const client = {
     storage: storage.client,
@@ -76,27 +89,46 @@ export async function pgServer() {
       return Object.assign(answer, { abortSignal: () => answer });
     },
     from: (table: string) => ({
-      upsert: (rows: Row[]) => ({
-        abortSignal() {
-          return this;
-        },
-        select: async () => {
-          await net.onPush();
-          if (net.pushesLeft <= 0) return OFFLINE;
-          net.pushesLeft--;
-          const refusal = net.refuse(table, rows);
-          if (refusal) return { data: null, error: { message: refusal, code: '57014' }, status: 500 };
-          net.pushes.push({ table, rows });
-          const cols = Object.keys(rows[0]);
-          const res = await run(
+      upsert: (given: Row | Row[]) => {
+        const rows = Array.isArray(given) ? given : [given];
+        const cols = Object.keys(rows[0]);
+        const send = () =>
+          push(
+            table,
+            rows,
             `with r as (insert into ${table} (${cols}) select ${cols} from json_populate_recordset(null::${table}, $1)
                on conflict (id) do update set ${cols.map((c) => `${c} = excluded.${c}`)} returning *) select coalesce(json_agg(r), '[]') as j from r`,
-            [JSON.stringify(rows)],
+            rows,
           );
-          if (res.error) net.refused.push(`${table}: ${res.error.message}`);
-          return net.loseAnswer(table, rows) ? OFFLINE : res;
-        },
-      }),
+        const q: any = {
+          abortSignal: () => q,
+          select: () => q,
+          single: async () => {
+            const res = await send();
+            return res.error ? res : { ...res, data: (res.data as Row[])[0] };
+          },
+          then: (done: (r: unknown) => void, fail: (e: unknown) => void) => send().then(done, fail),
+        };
+        return q;
+      },
+      update: (values: Row) => {
+        const conds: string[] = [];
+        const cols = Object.keys(values);
+        const q: any = {
+          eq: (c: string, v: unknown) => (conds.push(`t.${c} = '${v}'`), q),
+          in: (c: string, ids: string[]) => (conds.push(`t.${c} in (${ids.map((i) => `'${i}'`)})`), q),
+          select: () => q,
+          then: (done: (r: unknown) => void, fail: (e: unknown) => void) =>
+            push(
+              table,
+              [values],
+              `with r as (update ${table} t set ${cols.map((c) => `${c} = v.${c}`)} from json_populate_record(null::${table}, $1) v
+                 where ${conds.join(' and ')} returning t.*) select coalesce(json_agg(r), '[]') as j from r`,
+              values,
+            ).then(done, fail),
+        };
+        return q;
+      },
       select: () => {
         const conds: string[] = [];
         const q: any = {
@@ -116,7 +148,11 @@ export async function pgServer() {
             conds.push(`(server_updated_at, id) > ('${ts}', '${id}')`);
             return q;
           },
+          is: (c: string) => (conds.push(`${c} is null`), q),
           order: () => q,
+          range: (from: number, to: number) =>
+            run(`select coalesce(json_agg(t), '[]') as j from (select * from ${table} where ${conds.join(' and ')} order by id offset ${from} limit ${to - from + 1}) t`),
+          maybeSingle: () => run(`select row_to_json(t) as j from ${table} t where ${conds.join(' and ')}`),
           limit: async (n: number) => {
             if (net.pullsLeft <= 0) return OFFLINE;
             net.pullsLeft--;

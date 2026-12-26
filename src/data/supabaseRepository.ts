@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { uuidv7 } from 'uuidv7';
 import { toOwner } from '../platform/limitedFetch';
-import { ALL_TABLES, type ExistingOpts, ID_WRITE, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
+import { ALL_TABLES, type ExistingOpts, ID_WRITE, isoMs, Overtaken, type Repository, type Sent, type TableName, Unanswered, UNDONE_FLAG, type UpsertInput } from './repository';
 
 // Web Repository: talks to Supabase Postgres directly over PostgREST, with the same semantics
 // as sqliteRepository (stamped updatedAt, soft deletes, budgets id = budgetId, one live
@@ -32,10 +32,24 @@ export function fromDb<T>(row: Row): T {
   return out as T;
 }
 
-function check<D>(res: { data: D; error: { message: string } | null }): D {
-  if (res.error) throw toOwner(res.error);
+type Answer<D> = { data: D; error: { message: string; code?: string } | null; status?: number };
+
+function check<D>(res: Answer<D>): D {
+  if (res.error) throw toOwner(res.error, res.status);
   return res.data;
 }
+
+/** Codes after which nobody knows whether the statement ended: the database, or the way to it, went away. */
+const CUT_OFF = /^(08...|40003|57P0.|PGRST001)$/;
+/** Whether Postgres or PostgREST refused the request, which then wrote nothing. A gateway in between knows nothing about that. */
+function isRefusal({ error, status = 0 }: Answer<unknown>): boolean {
+  if (status >= 400 && status < 500) return status !== 408;
+  const code = error?.code ?? '';
+  return (status >= 500 || !status) && /^(PGRST\d+|\d[\dA-Z]{4}|[A-Z][\dA-Z]\d{3})$/.test(code) && !CUT_OFF.test(code);
+}
+
+/** How often a change that leaves the rest of the row is sent when another device is faster. */
+const TRIES = 3;
 
 /** Per-client state: listeners and a monotonic clock shared by all repos on the client. */
 type ClientState = { listeners: Set<(t: TableName) => void>; lastStamp: number };
@@ -95,6 +109,46 @@ function makeRepo(
   async function storedStamps(table: TableName, ids: string[]): Promise<Map<string, string>> {
     const rows = await rowsByIds(table, 'id, updated_at', ids);
     return new Map(rows.map((r) => [r.id as string, r.updated_at as string]));
+  }
+
+  /**
+   * Sends a write of these rows. The server leaves out those that are newer there (lww_guard) and answers with what it has: returns the
+   * answer, and the ids of the rows that this write did not change.
+   */
+  async function send(table: TableName, sent: Sent[], query: PromiseLike<Answer<unknown>>): Promise<{ rows: Row[]; kept: string[] }> {
+    let res: Answer<unknown>;
+    try {
+      res = await query;
+    } finally {
+      notify(table); // also when it isn't known what became of it
+    }
+    if (res.error) throw isRefusal(res) ? toOwner(res.error, res.status) : new Unanswered(toOwner(res.error).message, sent);
+    const rows = [res.data ?? []].flat() as Row[];
+    const at = new Map(sent.map((r) => [r.id, isoMs(r.updatedAt)]));
+    return { rows, kept: rows.filter((r) => r.updated_at !== undefined && isoMs(r.updated_at) !== at.get(r.id)).map((r) => r.id as string) };
+  }
+
+  /**
+   * Writes `values` into rows, whose other columns stay. A row that another device changed since its time was read gets them on top of that
+   * change, as if this had come a moment later.
+   */
+  async function change(table: TableName, ids: string[], values: Row, isOnlyLive: boolean): Promise<void> {
+    const landed: Sent[] = [];
+    let left = ids;
+    for (let i = 0; i < TRIES && left.length; i++) {
+      const newest = Math.max(0, ...[...(await storedStamps(table, left)).values()].map(isoMs));
+      const updatedAt = stamp(s, new Date(newest).toISOString());
+      const sent = left.map((id) => ({ id, updatedAt }));
+      // One UPDATE: all of them or none.
+      let q = client.from(table).update(toDb({ ...values, updatedAt })).in('id', left).eq('budget_id', budgetId);
+      if (isOnlyLive) q = q.eq('deleted', false);
+      const { kept } = await send(table, sent, q.select('id, updated_at')).catch((e) => {
+        throw e instanceof Unanswered ? new Unanswered(e.message, [...landed, ...e.sent]) : e;
+      });
+      landed.push(...sent.filter((r) => !kept.includes(r.id)));
+      left = kept;
+    }
+    if (left.length) throw new Overtaken(landed.map((r) => r.id));
   }
 
   /** DB-shaped rows for upsert: ids resolved (budget row, live assignment), sync fields stamped. */
@@ -183,62 +237,30 @@ function makeRepo(
       return new Set((await rowsByIds(table, 'id', ids, opts)).map((r) => r.id as string));
     },
 
+    async stampsOf(table: TableName, ids: string[]): Promise<Map<string, string>> {
+      return new Map([...(await storedStamps(table, ids))].map(([id, at]) => [id, new Date(at).toISOString()]));
+    },
+
     async upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T> {
-      const values = await prepare(table, [row as Row]);
-      const saved = check(await client.from(table).upsert(values[0], { onConflict: 'id' }).select().single());
-      notify(table);
-      return fromDb<T>(saved as Row);
+      return (await repo.upsertMany<T>(table, [row]))[0];
     },
 
     async upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]> {
       if (rows.length === 0) return [];
       const values = await prepare(table, rows as Row[]);
+      const sent = values.map((v) => ({ id: v.id as string, updatedAt: v.updated_at as string }));
       // One INSERT … ON CONFLICT statement: PostgREST applies the whole array or none of it.
-      const saved = (check(await client.from(table).upsert(values, { onConflict: 'id' }).select()) ?? []) as Row[];
-      notify(table);
+      const { rows: saved, kept } = await send(table, sent, client.from(table).upsert(values.length === 1 ? values[0] : values, { onConflict: 'id' }).select());
+      if (kept.length) throw new Overtaken(sent.map((r) => r.id).filter((id) => !kept.includes(id)));
       const byId = new Map(saved.map((r) => [r.id as string, r]));
       return values.map((v) => fromDb<T>(byId.get(v.id) ?? v));
     },
 
-    async softDelete(table: TableName, id: string): Promise<void> {
-      const stored = await storedStamps(table, [id]);
-      check(
-        await client
-          .from(table)
-          .update({ deleted: true, updated_at: stamp(s, stored.get(id)) })
-          .eq('id', id)
-          .eq('budget_id', budgetId),
-      );
-      notify(table);
-    },
+    softDelete: (table: TableName, id: string) => change(table, [id], { deleted: true }, false),
 
-    async softDeleteMany(table: TableName, ids: string[]): Promise<void> {
-      if (ids.length === 0) return;
-      const newest = Math.max(0, ...[...(await storedStamps(table, ids)).values()].map(isoMs));
-      // One UPDATE: all of them or none.
-      check(
-        await client
-          .from(table)
-          .update({ deleted: true, updated_at: stamp(s, new Date(newest).toISOString()) })
-          .in('id', ids)
-          .eq('budget_id', budgetId),
-      );
-      notify(table);
-    },
+    softDeleteMany: (table: TableName, ids: string[]) => change(table, ids, { deleted: true }, false),
 
-    async updateMany<T>(table: TableName, ids: string[], values: Partial<T>): Promise<void> {
-      if (ids.length === 0) return;
-      const newest = Math.max(0, ...[...(await storedStamps(table, ids)).values()].map(isoMs));
-      check(
-        await client
-          .from(table)
-          .update(toDb({ ...values, updatedAt: stamp(s, new Date(newest).toISOString()) }))
-          .in('id', ids)
-          .eq('budget_id', budgetId)
-          .eq('deleted', false),
-      );
-      notify(table);
-    },
+    updateMany: <T>(table: TableName, ids: string[], values: Partial<T>) => change(table, ids, values as Row, true),
 
     /**
      * NOT atomic: PostgREST has no multi-request transactions, so each write inside fn commits

@@ -291,7 +291,7 @@ describe('on the web, with 450 payments, some of them transfers and splits', () 
     }) as Transaction));
     return { ...w, cut: w.cut!, ids: rows.map((t) => t.id) };
   };
-  const mend = (cut: NonNullable<World['cut']>) => Object.assign(cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, meanwhile: null, n: 0 });
+  const mend = (cut: NonNullable<World['cut']>) => Object.assign(cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, meanwhile: null, before: null, refusal: null, n: 0 });
   const patch = async (w: World, id: string, over: Partial<Transaction>) => w.inner.upsert<Transaction>('transactions', { ...editable((await w.inner.get<Transaction>('transactions', id))!), ...over });
   /** All as before, but for what another device did. */
   const all = async (w: World, id: string, over: Partial<Transaction>) => {
@@ -385,6 +385,35 @@ describe('on the web, with 450 payments, some of them transfers and splits', () 
     expect(second.count).toBe(425 - first.count);
     await w.s.undoDeletions(second.undo!);
     expect(await w.all()).toEqual(before);
+  });
+
+  test('refused by the server while another device did the same to one of them: nothing is called done', async () => {
+    const refusal = { message: 'permission denied', code: '42501', status: 403 };
+    const one = await setUp();
+    Object.assign(one.cut, { at: 1, n: 0, refusal, before: () => one.inner.softDelete('transactions', one.ids[0]) });
+    expect(await one.s.deleteMany(one.ids)).toMatchObject({ count: 0, undo: null, failed: { left: 425, unsure: 0 } });
+    const two = await labelled();
+    Object.assign(two.cut, { at: 2, n: 0, refusal, before: (n: number) => (n === 2 ? patch(two, two.ids[0], { categoryId: two.cat('Groceries'), approved: true }) : Promise.resolve()) });
+    expect(await two.s.changeCategory(two.ids, two.cat('Groceries'))).toMatchObject({ count: 0, failed: { left: 450, unsure: 0 } });
+  });
+
+  test('another device changes a payee, or a payment, while the request is on its way: its change stays, and the category is given all the same', async () => {
+    const w = await labelled();
+    const payee = (await w.inner.list<Payee>('payees')).find((p) => p.name === 'A')!;
+    w.cut.n = 0;
+    w.cut.before = async (n) => {
+      if (n === 1) await w.inner.upsert<Payee>('payees', { ...editable(payee), name: 'A & sons' });
+      if (n === 3) await patch(w, w.ids[0], { amount: -5, amountIqd: -5 });
+    };
+    const done = await w.s.changeCategory(w.ids, w.cat('Groceries'));
+    mend(w.cut);
+    expect(done).toMatchObject({ count: 450, failed: null });
+    expect((await w.inner.list<Transaction>('transactions', { categoryId: w.cat('Groceries') })).length).toBe(450);
+    expect(await w.inner.get<Payee>('payees', payee.id)).toMatchObject({ name: 'A & sons', defaultCategoryId: w.cat('Groceries') });
+    w.cut.before = async (n) => n < 9 && w.inner.upsert<Payee>('payees', { ...editable((await w.inner.get<Payee>('payees', payee.id))!), name: `A ${n}` });
+    await w.s.undoCategoryChange(done.undo!);
+    expect(await w.inner.get<Payee>('payees', payee.id)).toMatchObject({ name: expect.stringMatching(/^A \d$/), defaultCategoryId: null });
+    expect(await w.inner.get<Transaction>('transactions', w.ids[0])).toMatchObject({ amount: -5, categoryId: null });
   });
 
   describe('another device changes a payment between two of the requests', () => {

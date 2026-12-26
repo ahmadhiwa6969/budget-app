@@ -1,8 +1,8 @@
 import { groupBy, inChunks, keptFromCategory, keptFromDelete, type Payment, peopleCategories, sortOut } from '../domain/many';
 import type { Category, CategoryGroup, Payee, Transaction } from '../domain/types';
 import { CHANGED, countUndone, type Deletion, readKnown, readPayments, removePayments, restoreDeletions, stillGone, type Undone } from './deletion';
-import { ID_WRITE, type Repository, ROW_WRITE } from './repository';
-import { editable, isWritten, must, NO_ANSWER } from './serviceUtils';
+import { ID_WRITE, type Repository } from './repository';
+import { isWritten, must, NO_ANSWER } from './serviceUtils';
 
 // One action on many payments. What it may touch is decided here again, on the rows as they are when it runs.
 
@@ -36,14 +36,9 @@ const keyOf = (t: Transaction) => JSON.stringify(Object.values(valuesOf(t)));
 /** The payees take the category for their next payment. `before` gets those that will, as they are, before they are written. */
 export async function learnPayees(tx: Repository, payeeIds: string[], categoryId: string, before?: (payees: Payee[]) => void): Promise<void> {
   const learners = (await tx.listIn<Payee>('payees', 'id', payeeIds)).filter((p) => p.defaultCategoryId !== categoryId);
-  for (const chunk of inChunks(learners, ROW_WRITE)) {
+  for (const chunk of inChunks(learners, ID_WRITE)) {
     before?.(chunk);
-    const isKnown = await isWritten(
-      tx,
-      () => tx.upsertMany<Payee>('payees', chunk.map((p) => ({ ...editable(p), defaultCategoryId: categoryId }))),
-      async () => (await tx.listIn<Payee>('payees', 'id', chunk.map((p) => p.id))).some((p) => p.defaultCategoryId === categoryId),
-    );
-    if (!isKnown) throw new Error(NO_ANSWER);
+    if (!(await isWritten(tx, 'payees', () => tx.updateMany<Payee>('payees', chunk.map((p) => p.id), { defaultCategoryId: categoryId })))) throw new Error(NO_ANSWER);
   }
 }
 
@@ -134,11 +129,7 @@ export function createManyServices(repo: Repository) {
           remember(rows, now, categoryId);
           const nowIds = now.map((t) => t.id);
           try {
-            const isKnown = await isWritten(
-              tx,
-              () => tx.updateMany<Transaction>('transactions', nowIds, { ...values, approved: true }),
-              async () => (await tx.listIn<Transaction>('transactions', 'id', nowIds)).some((t) => t.categoryId === categoryId && t.approved),
-            );
+            const isKnown = await isWritten(tx, 'transactions', () => tx.updateMany<Transaction>('transactions', nowIds, { ...values, approved: true }));
             return isKnown ? 0 : now.length;
           } catch (e) {
             rows = before;
@@ -186,9 +177,11 @@ export function createManyServices(repo: Repository) {
         const learned = (await tx.listIn<Payee>('payees', 'id', [...had.keys()])).flatMap((p) => {
           const { was, to } = had.get(p.id)!;
           const isStill = p.defaultCategoryId !== null && to.includes(p.defaultCategoryId);
-          return isStill && (was.defaultCategoryId === null || live.has(was.defaultCategoryId)) ? [{ ...p, defaultCategoryId: was.defaultCategoryId }] : [];
+          return isStill && (was.defaultCategoryId === null || live.has(was.defaultCategoryId)) ? [was] : [];
         });
-        for (const chunk of inChunks(learned, ROW_WRITE)) await tx.upsertMany<Payee>('payees', chunk.map((p) => editable(p)));
+        for (const alike of groupBy(learned, (p) => p.defaultCategoryId).values())
+          for (const chunk of inChunks(alike, ID_WRITE))
+            await tx.updateMany<Payee>('payees', chunk.map((p) => p.id), { defaultCategoryId: chunk[0].defaultCategoryId });
         return countUndone(rows.length - reasons.size, [...reasons.values()]);
       });
     },

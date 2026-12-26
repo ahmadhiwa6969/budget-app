@@ -231,7 +231,7 @@ describe('supabaseRepository', () => {
     const write = callWith(calls, 'update');
     const [, patch] = op(write, 'update')!;
     expect(patch).toEqual({ deleted: true, updated_at: expect.any(String) });
-    expect(ops(write, 'eq')).toEqual(expect.arrayContaining([['eq', 'id', 'a1']]));
+    expect(ops(write, 'in')).toEqual([['in', 'id', ['a1']]]);
     expect(seen).toEqual(['accounts']);
   });
 
@@ -324,7 +324,7 @@ describe('supabaseRepository', () => {
   test('updates stamp past a stored updatedAt from a clock that runs ahead', async () => {
     const future = new Date(Date.now() + 3_600_000).toISOString();
     const { client, calls } = fakeClient((c) =>
-      op(c, 'upsert') ? echo(c) : { data: [{ id: 'a1', updated_at: future.replace('Z', '+00:00') }] },
+      op(c, 'upsert') ? echo(c) : op(c, 'update') ? { data: null } : { data: [{ id: 'a1', updated_at: future.replace('Z', '+00:00') }] },
     );
     const repo = createSupabaseRepository(client, BUDGET);
     const saved = await repo.upsert<Account>('accounts', { ...acct, id: 'a1' });
