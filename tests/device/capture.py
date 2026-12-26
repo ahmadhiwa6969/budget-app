@@ -115,6 +115,8 @@ def capture(p: Phone) -> None:
     p.sh("sleep 5")
     equal("Files that hold what came after turning off", kept(p, "6,000 at"), "")
     p.open()
+    # Back in front the app covers itself until it knows whether to lock; until then Back leaves it.
+    p.see("Add payments automatically")
     leave_settings(p)
     p.never(re.compile("^From your payment apps"))
     equal("Payments at the end", len(payments(p, START - 20_750)), 2)
