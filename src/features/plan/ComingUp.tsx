@@ -117,8 +117,8 @@ function UpcomingRow({
       </Pressable>
       {item.isNext ? (
         <View style={styles.actions}>
-          <Button variant="chip" label="Enter now" disabled={busy} onPress={() => run(async () => void (await services.enterNow(s.id)))} />
-          <Button variant="chip" label="Skip" disabled={busy} onPress={() => run(async () => void (await services.skipNext(s.id)))} />
+          <Button variant="chip" label="Enter now" disabled={busy} onPress={() => run(async () => void (await services.enterNow(s.id, undefined, s.enteredCount)))} />
+          <Button variant="chip" label="Skip" disabled={busy} onPress={() => run(async () => void (await services.skipNext(s.id, s.enteredCount)))} />
         </View>
       ) : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
