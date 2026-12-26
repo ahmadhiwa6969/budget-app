@@ -58,14 +58,15 @@ reviews → APK → merge to main after tests pass.
 ## Parked minors (from reviews)
 - 4j: reconciled payments are never deleted among many; the form still deletes one, after its own warning.
 - 4j: after a transfer deleted with others its fee stays, as in the form, unless it was chosen too.
-- 4j, web only: rows of a request whose answer was lost stay selected; if the server did delete them, trying again finds nothing to do, and there is no
-  Undo for those. A payment that another device changes between the reading and the writing of the rows gets the newer write (last write wins, as ever).
+- 4j, web only: after an error the server is asked what became of the request. When it can't be reached either, the app says how many payments may be done,
+  keeps them selected and offers Undo; trying again finds out. A request that arrives only after that question is not noticed.
+- 4j, web only: the rows are read again just before each request, and a category is written without the rest of its row. A deletion's Undo writes whole
+  rows: an amount that another device enters in the moment between that reading and the writing is lost.
 - 4j: a push of 200 rows can carry the halves of a transfer in two requests, as an import does; another device that looks in between sees one half for a moment.
 - 4j: `N selected` counts rows, the question counts payments: both halves of a transfer are one.
 - 4i: Undo is offered for the last deletion only, and is gone when Android closes the app.
 - 4i: when an account was closed, or a category deleted, within those seconds, Undo refuses and says which.
 - 4i: Undo makes the payment the one changed last, so the widget may start with its account, or a loan's payback with its category.
-- 4i, web only: a deletion whose answer was lost says that it failed, though it may have worked, and then has no Undo.
 - 4i: payments captured before this version keep the order they had within a minute.
 - 4i: Back in the moment before the app lock is decided is dropped, not done afterwards. When that takes over 2 seconds, Back leaves the app.
 - 4i: signing out ends the offer at once, and waits for an Undo that is running; on a dead line, on the web, that can take a while.
@@ -270,7 +271,7 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
 - **Covers since 4i:** `everyday` deletes a transfer with a fee and a split with a photo and undoes both; every balance on Plan and Accounts is as before,
   also after a restart, and the photo shows. `small_phone`: twelve digits stand whole beside the currency. `capture`: its page changes while open, and payments of one minute stand in order.
 - **Covers since 4j:** `many`: 500 imported payments with a split and a transfer; a long press, scrolling while choosing, a search, Back, a category,
-  deletions, and Undo of each, with every balance compared, also after a restart. What a row says to TalkBack is read by uiautomator. `looks` and
+  deletions, and Undo of each, with every balance compared, also after a restart; 500 rows in more than 5 s fail it. What a row says to TalkBack is read by uiautomator. `looks` and
   `small_phone` show choosing in the dark and with large text.
 - `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
 - **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";

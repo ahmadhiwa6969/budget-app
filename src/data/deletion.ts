@@ -55,7 +55,6 @@ export async function readPayments(tx: Repository, ids: string[]): Promise<Payme
 export async function removePayments(tx: Repository, payments: Payment[], known: Known, { keepsPhotos = false } = {}): Promise<Deletion[]> {
   const ids = payments.flat().map((t) => t.id);
   const parts = await tx.listIn<Subtransaction>('subtransactions', 'transactionId', ids);
-  // One write, so that one row says it for all.
   const partsOf = groupBy(parts, (s) => s.transactionId);
   const deletions = (photos: BudgetSetting[]) => {
     const photosOf = groupBy(photos, (r) => readReceipt(r)?.receipt.transactionId);
@@ -66,6 +65,7 @@ export async function removePayments(tx: Repository, payments: Payment[], known:
   const isKnown = await isWritten(
     tx,
     () => tx.softDeleteMany('transactions', ids),
+    // One write, so that one row says it for all.
     async () => (await tx.listIn<Transaction>('transactions', 'id', ids)).length < ids.length,
   );
   if (!isKnown) return deletions([]).map((d) => ({ ...d, isUnsure: true }));
