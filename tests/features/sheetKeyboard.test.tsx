@@ -177,7 +177,7 @@ test.each([
   [
     'ReplacementPicker',
     () => (
-      <ReplacementPicker title="T" confirmLabel="OK" source={categories[0]} categories={categories} groups={groups} onConfirm={async () => {}} onClose={noop} />
+      <ReplacementPicker title="T" confirmLabel="OK" source={categories[0]} categories={categories} groups={groups} about={() => ''} onConfirm={() => new Promise(() => {})} onDone={noop} onClose={noop} />
     ),
   ],
 ])('%s: no scroll view eats the first tap while the keyboard is open', async (_name, ui) => {

@@ -30,9 +30,8 @@ import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
 import { ReviewCard } from '../review/ReviewCard';
 import { useRows } from '../shared/useRows';
 import { UnfinishedCard } from '../transactions/UnfinishedPayment';
-import { type UndoWords, undoRoom, watchUndo } from '../undo/undoOffer';
-import { MAYBE_DONE, useUndoable } from '../undo/useUndoable';
-import { assignedWords, autoWords, movedWords } from './undoWords';
+import { type UndoWords, undoRoom, watchUndo, withUndo } from '../undo/undoOffer';
+import { type Failed, assignedWords, autoWords, movedWords } from './undoWords';
 
 type Filter = 'all' | 'under' | 'over';
 type Sheet = { kind: 'assign' | 'move' | 'cover'; id: string } | { kind: 'auto' } | null;
@@ -66,7 +65,6 @@ export function PlanScreen() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [explain, setExplain] = useState(false);
   const { folded, toggle } = useFoldedGroups();
-  const { act, settle } = useUndoable<AssignedDone>();
   const room = useSyncExternalStore(watchUndo, undoRoom, () => 0);
 
   const { view, transactions } = useBudgetWithRows(month);
@@ -153,17 +151,18 @@ export function PlanScreen() {
   const sheetCategory = sheet && sheet.kind !== 'auto' ? flat.find((c) => c.id === sheet.id) : undefined;
   const cat = sheetCategory ? rows.get(sheetCategory.id)! : undefined;
 
-  /** `about`: what `act` of useUndoable tells actions apart by. */
-  const assign = (about: string, words: (isUnsure: boolean) => UndoWords, run: (earlier: AssignedDone | null) => Promise<AssignedDone | null>) =>
-    act(about, async (earlier) => {
-      const done = await run(earlier);
-      return done && { done, unfinished: done.isUnsure ? MAYBE_DONE : null, offer: { words: words(done.isUnsure), undo: () => services.undoAssigned(done.undo) } };
-    });
-  const goToSheet = (next: Sheet) => {
-    settle();
-    setSheet(next);
-  };
-  const closeSheet = () => goToSheet(null);
+  /** One write, so that nothing of it is left over for the next one: when nobody knows whether it is done, the bar says so. */
+  const assign = (words: (failed: Failed) => UndoWords, run: () => Promise<AssignedDone | null>) =>
+    withUndo(
+      [],
+      async () => {
+        const done = await run();
+        return done && { words: words(done.failed), undo: () => services.undoAssigned(done.undo) };
+      },
+      words(null).done,
+    );
+  const seen = (id: string) => view?.rows[id]?.assigned ?? 0;
+  const closeSheet = () => setSheet(null);
 
   const goto = (href: string | { pathname: string; params?: Record<string, string> }) =>
     router.push(href as Href); // routes owned by later tasks are not in the typed route table yet
@@ -302,8 +301,7 @@ export function PlanScreen() {
           view={view}
           prev={prev}
           ordered={flat}
-          // Other plans: the budget was read again, and shows what became of the time before.
-          onApply={(adds, plans) => assign(plans, (isUnsure) => autoWords(adds, month, isUnsure), (earlier) => services.assignMany(month, adds, earlier))}
+          onApply={(adds) => assign((failed) => autoWords(adds, month, failed), () => services.assignMany(month, adds, seen))}
           onClose={closeSheet}
         />
       ) : null}
@@ -316,9 +314,9 @@ export function PlanScreen() {
             available: cat.available,
             needed: sheetCategory.target ? cat.needed : null,
           }}
-          onAssign={(amount) => assign('assign', (isUnsure) => assignedWords(amount, cat.name, month, isUnsure), (earlier) => services.assign(cat.id, month, amount, earlier))}
-          onMove={() => goToSheet({ kind: 'move', id: cat.id })}
-          onCover={() => goToSheet({ kind: 'cover', id: cat.id })}
+          onAssign={(amount) => assign((failed) => assignedWords(amount, cat.name, month, failed), () => services.assign(cat.id, month, amount))}
+          onMove={() => setSheet({ kind: 'move', id: cat.id })}
+          onCover={() => setSheet({ kind: 'cover', id: cat.id })}
           onClose={closeSheet}
         />
       ) : null}
@@ -328,7 +326,7 @@ export function PlanScreen() {
           category={cat}
           options={all.filter((r) => r.id !== cat.id && (sheet.kind === 'move' || r.available > 0))}
           onMove={(from, to, amount) =>
-            assign('move', (isUnsure) => movedWords(amount, rows.get(from)!.name, rows.get(to)!.name, month, isUnsure), (earlier) => services.moveMoney(from, to, month, amount, earlier))
+            assign((failed) => movedWords(amount, rows.get(from)!.name, rows.get(to)!.name, month, failed), () => services.moveMoney(from, to, month, amount, seen))
           }
           onClose={closeSheet}
         />
@@ -347,7 +345,7 @@ function AutoSheet({
   view: MonthView;
   prev: MonthView | null;
   ordered: Category[];
-  onApply: (adds: Record<string, number>, plans: string) => Promise<void>;
+  onApply: (adds: Record<string, number>) => Promise<void>;
   onClose: () => void;
 }) {
   const plans = useMemo(() => {
@@ -355,7 +353,7 @@ function AutoSheet({
     for (const { strategy } of AUTO_CHOICES) out[strategy] = autoAssign(view, ordered, strategy, prev);
     return out;
   }, [view, prev, ordered]);
-  return <AutoAssignSheet plans={plans} onApply={(adds) => onApply(adds, JSON.stringify(plans))} onClose={onClose} />;
+  return <AutoAssignSheet plans={plans} onApply={onApply} onClose={onClose} />;
 }
 
 function IconButton({ label, icon, onPress }: { label: string; icon: React.ComponentProps<typeof Feather>['name']; onPress: () => void }) {

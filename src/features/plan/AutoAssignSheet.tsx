@@ -37,7 +37,7 @@ export function AutoAssignSheet({
               accessibilityLabel={`${label}, ${amount}`}
               accessibilityState={{ disabled: total === 0 || busy }}
               disabled={total === 0 || busy}
-              onPress={() => run(async () => { await onApply(plans[strategy]); onClose(); })}
+              onPress={() => run(() => onApply(plans[strategy]), onClose)}
               style={[styles.choice, total === 0 && styles.disabled]}
             >
               <Text style={styles.label}>{label}</Text>

@@ -75,7 +75,7 @@ const openSheet = async (row: RegExp) => {
 const confirm = () => fireEvent.press(within(screen.getByTestId('assign-sheet')).getByRole('button', { name: 'Assign' }));
 /** The next write arrives or not, and then the connection is gone. */
 const lose = (isWritten: boolean) => Object.assign(web.cut, { at: 1, n: 0, isWritten, goesDown: true });
-const mend = () => Object.assign(web.cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, n: 0 });
+const mend = () => Object.assign(web.cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, refusal: null, n: 0 });
 /** What waits comes: a promise that was not awaited, and what it draws. */
 const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 
@@ -171,33 +171,15 @@ test('the lists leave room for the bar below their last row', async () => {
 });
 
 describe('on the web', () => {
-  test.each([true, false])('a move without an answer (arrived: %s): the sheet stays and says so, trying again moves it once', async (isWritten) => {
+  test.each([true, false])('a move without an answer (arrived: %s): the sheet closes, the bar says that it may be done, and Undo finds out', async (isWritten) => {
     await plan(true);
     await openSheet(/^Fuel,/);
     await press('Cover overspending');
     await press('From Groceries');
     lose(isWritten);
     await press('Confirm');
-    expect(await screen.findByText("The server didn't answer, so this may be done already. You can try again, or close this and undo it.")).toBeTruthy();
-    expect(currentUndo()).toBeNull(); // the sheet covers it
-    mend();
-    await press('Confirm');
-    await waitFor(() => expect(screen.queryByTestId('move-sheet')).toBeNull());
-    expect(done()).toBe('IQD 10,000 moved from Groceries to Fuel');
-    expect(await amounts()).toEqual([190_000, 300_000, 10_000]);
-    await undo();
-    expect(await amounts()).toEqual(START);
-  });
-
-  test.each([true, false])('closed instead (arrived: %s): Undo is offered then, and finds out', async (isWritten) => {
-    await plan(true);
-    await openSheet(/^Fuel,/);
-    await type('5', '000');
-    lose(isWritten);
-    await confirm();
-    await screen.findByText(/may be done already/);
-    await fireEvent.press(screen.getByLabelText('Close sheet'));
-    await waitFor(() => expect(done()).toBe('IQD 5,000 may be assigned to Fuel'));
+    await waitFor(() => expect(done()).toBe('IQD 10,000 may be moved from Groceries to Fuel'));
+    expect(screen.queryByTestId('move-sheet')).toBeNull();
     await undo();
     expect(currentUndo()).toMatchObject({ state: 'failed' });
     mend();
@@ -206,24 +188,33 @@ describe('on the web', () => {
     expect(await amounts()).toEqual(START);
   });
 
-  test.each([true, false])('auto-assign, tried again after the budget was read again or not (read: %s), adds nothing twice', async (isRead) => {
+  test.each(['move', 'auto-assign'])('%s once more, on a Plan that does not show yet that it did arrive: nothing is done twice', async (what) => {
     await plan(true);
-    await press('Assign');
+    const go = async () => {
+      if (what === 'move') {
+        await openSheet(/^Groceries,/);
+        await press('Move money');
+        await press('To Rent');
+        await press('Confirm');
+      } else {
+        await fireEvent.press(screen.getByRole('button', { name: 'Assign' }));
+        await press(/^Underfunded, 200,000/);
+      }
+    };
     lose(true);
-    await press(/^Underfunded, 200,000/);
-    await screen.findByText(/may be done already/);
+    await go();
+    await waitFor(() => expect(done()).toMatch(/may be/));
+    const after = await amounts();
+    expect(after).not.toEqual(START);
     mend();
-    if (isRead) {
-      await act(async () => web.refresh());
-      await settled();
-      expect(screen.getByRole('button', { name: 'Underfunded, 0' })).toBeTruthy();
-      await fireEvent.press(screen.getByLabelText('Close sheet'));
-      await waitFor(() => expect(done()).toBe('IQD 200,000 may be assigned to 1 category'));
-    } else {
-      await press(/^Underfunded, 200,000/);
-      await waitFor(() => expect(done()).toBe('IQD 200,000 assigned to 1 category'));
-    }
-    expect(await amounts()).toEqual([200_000, 500_000, 0]);
+    await go();
+    expect(await screen.findByText('The amounts were changed meanwhile. Please look again.')).toBeTruthy();
+    expect(await amounts()).toEqual(after);
+    expect(done()).toMatch(/may be/);
+    // The Plan was read again.
+    if (what === 'move') await screen.findByText('Groceries will have −182,500');
+    else expect(await screen.findByRole('button', { name: 'Underfunded, 0' })).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Close sheet'));
     await undo();
     expect(await amounts()).toEqual(START);
   });
@@ -236,8 +227,10 @@ describe('on the web', () => {
     await press('Groceries');
     Object.assign(web.cut, { at: 2, n: 0 });
     await press('Delete and move');
-    expect(await screen.findByText("The server didn't answer, so only a part of this is done. You can try again, or close this and undo it.")).toBeTruthy();
+    expect(await screen.findByText('Only a part of this is done: no answer. You can try again, or close this and undo it.')).toBeTruthy();
     expect(mockBack).not.toHaveBeenCalled();
+    // What went to Groceries is not split over two categories.
+    expect(screen.getByRole('button', { name: 'Rent' }).props.accessibilityState).toMatchObject({ disabled: true });
     mend();
     await press('Delete and move');
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
@@ -263,6 +256,155 @@ describe('on the web', () => {
     await undo();
     expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
   });
+});
+
+describe('on the web, a sheet that is closed while its action is on its way', () => {
+  /** The next write waits; returns what lets it go on. */
+  const hold = () => {
+    let go = () => {};
+    web.cut.held = new Promise<void>((r) => (go = r));
+    return async () => {
+      await act(async () => go());
+      await settled();
+    };
+  };
+  /** Its handler ends only when the write does. */
+  const pressHeld = async (button: ReturnType<typeof screen.getByRole>) => {
+    void fireEvent.press(button);
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  const heldConfirm = () => pressHeld(within(screen.getByTestId('assign-sheet')).getByRole('button', { name: 'Assign' }));
+  const close = () => fireEvent.press(screen.getByLabelText('Close sheet'));
+  const nextMonth = () => {
+    const [y, m] = MONTH.split('-').map(Number);
+    return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  };
+  /** Each starts an action, and says what it leaves when it arrives. */
+  const ACTIONS = {
+    assign: { start: async () => { await openSheet(/^Groceries,/); await type('5'); await heldConfirm(); }, after: [2_000_005, 300_000, 0], words: 'IQD 2,000,005 may be assigned to Groceries' },
+    move: { start: async () => { await openSheet(/^Groceries,/); await press('Move money'); await press('To Rent'); await pressHeld(screen.getByRole('button', { name: 'Confirm' })); }, after: [17_500, 482_500, 0], words: 'IQD 182,500 may be moved from Groceries to Rent' },
+    'auto-assign': { start: async () => { await press('Assign'); await pressHeld(screen.getByRole('button', { name: /^Underfunded, 200,000/ })); }, after: [200_000, 500_000, 0], words: 'IQD 200,000 may be assigned to 1 category' },
+  };
+
+  describe.each(Object.entries(ACTIONS))('%s', (_name, { start, after, words }) => {
+    test.each([true, false])('its answer is lost (arrived: %s): Undo is offered at once, and the next sheet stays open and does only its own', async (isWritten) => {
+      await plan(true);
+      const go = hold();
+      lose(isWritten);
+      await start();
+      await close();
+      await openSheet(/^Fuel,/);
+      await go();
+      expect(done()).toBe(words);
+      expect(screen.getByTestId('assign-sheet')).toBeTruthy();
+      mend();
+      await type('7');
+      await confirm();
+      await waitFor(() => expect(done()).toBe('IQD 7 assigned to Fuel'));
+      const [groceries, rent] = isWritten ? after : START;
+      expect(await amounts()).toEqual([groceries, rent, 7]);
+      await undo();
+      expect(await amounts()).toEqual([groceries, rent, 0]);
+    });
+
+    test('it is refused: the bar says that it is not done, and the next sheet stays', async () => {
+      await plan(true);
+      const go = hold();
+      Object.assign(web.cut, { at: 1, n: 0, refusal: { message: 'JWT expired', status: 401 } });
+      await start();
+      await close();
+      await openSheet(/^Fuel,/);
+      await go();
+      expect(currentUndo()).toMatchObject({ state: 'refused', message: expect.stringMatching(/^Not done: .*JWT expired/) });
+      expect(screen.getByTestId('assign-sheet')).toBeTruthy();
+      expect(await amounts()).toEqual(START);
+    });
+
+    test('it works: offered as always, and the next sheet stays', async () => {
+      await plan(true);
+      const go = hold();
+      await start();
+      await close();
+      await openSheet(/^Fuel,/);
+      await go();
+      expect(done()).toBe(words.replace('may be ', ''));
+      expect(screen.getByTestId('assign-sheet')).toBeTruthy();
+      expect(await amounts()).toEqual(after);
+    });
+  });
+
+  test('then the same category in another month: each month has its own', async () => {
+    await plan(true);
+    const go = hold();
+    lose(true);
+    await openSheet(/^Fuel,/);
+    await type('5', '000');
+    await heldConfirm();
+    await close();
+    await go();
+    mend();
+    await press('Next month');
+    await screen.findByRole('button', { name: 'Rent, available 300,000' });
+    await openSheet(/^Fuel,/);
+    await type('7');
+    await confirm();
+    await waitFor(() => expect(done()).toBe(`IQD 7 assigned to Fuel in ${monthLabel(nextMonth())}`));
+    expect([await amounts(), await amounts(nextMonth())]).toEqual([[200_000, 300_000, 5_000], [0, 0, 7]]);
+  });
+
+  test.each([1, 2])('a deletion that stops at write %i: Undo is offered at once, and a new deletion starts anew', async (at) => {
+    await mount((x) => <CategoryEditScreen id={x.Fuel} />, true);
+    await screen.findByLabelText('Category name');
+    await settled();
+    await press('Delete category');
+    await press('Groceries');
+    const go = hold();
+    Object.assign(web.cut, { at, n: 0, isWritten: true, goesDown: true });
+    await pressHeld(screen.getByRole('button', { name: 'Delete and move' }));
+    await close();
+    await go();
+    mend();
+    expect(done()).toMatch(/^Category Fuel (is only partly|may be) deleted$/);
+    expect(mockBack).not.toHaveBeenCalled();
+    await undo();
+    expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
+    expect(await store.get('categories', ids.Fuel)).not.toBeNull();
+    await press('Delete category');
+    await press('Rent');
+    await press('Delete and move');
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    await undo();
+    expect((await store.list<Transaction>('transactions', { categoryId: ids.Fuel })).length).toBe(1);
+  });
+
+  test('after signing out nothing is offered any more', async () => {
+    await mount((x) => <CategoryEditScreen id={x.Fuel} />, true);
+    await screen.findByLabelText('Category name');
+    await settled();
+    await press('Delete category');
+    await press('Groceries');
+    Object.assign(web.cut, { at: 2, n: 0 });
+    await press('Delete and move');
+    await screen.findByText(/Only a part of this is done/);
+    await act(async () => endUndo());
+    await close();
+    await settled();
+    expect(currentUndo()).toBeNull();
+  });
+});
+
+test('a deletion that stops because an amount was changed meanwhile says that, and not that the server is silent', async () => {
+  await mount((x) => <CategoryEditScreen id={x.Rent} />, true);
+  await screen.findByLabelText('Category name');
+  await settled();
+  await press('Delete category');
+  await press('Groceries');
+  let k = 0;
+  web.cut.before = async () => services.assign(ids.Groceries, MONTH, ++k);
+  await press('Delete and move');
+  await screen.findByText(/The amounts were changed meanwhile/);
+  expect(screen.queryByText(/didn't answer/)).toBeNull();
+  web.cut.before = null;
 });
 
 describe('categories', () => {
@@ -302,7 +444,7 @@ describe('categories', () => {
 test('words: an Arabic name keeps the line in order, one category is one, and 0 and less are said as they are', () => {
   const { assignedWords, autoWords, movedWords, categoryBackText } = require('../../../src/features/plan/undoWords');
   expect(movedWords(1_000, 'خواردن', 'Fun', MONTH).done).toBe('IQD 1,000 moved from \u2068خواردن\u2069 to Fun');
-  expect(autoWords({ a: 1 }, MONTH, true).done).toBe('IQD 1 may be assigned to 1 category');
+  expect(autoWords({ a: 1 }, MONTH, 'unsure').done).toBe('IQD 1 may be assigned to 1 category');
   expect(assignedWords(0, 'Fun', MONTH).done).toBe('IQD 0 assigned to Fun');
   expect(assignedWords(-5_000, 'Fun', '2024-02').done).toBe('IQD −5,000 assigned to Fun in February 2024');
   expect(categoryBackText('Fun', 0)).toBeUndefined();

@@ -44,7 +44,7 @@ export function CategoryListScreen() {
   const deleteGroup = (g: CategoryGroup) =>
     withUndo([], async () => {
       const { undo, isUnsure } = await services.deleteGroup(g.id);
-      return { words: groupWords(g.name, isUnsure), undo: () => services.undoGroupDeletion(undo) };
+      return { words: groupWords(g.name, isUnsure ? 'unsure' : null), undo: () => services.undoGroupDeletion(undo) };
     });
   const moveGroup = (g: CategoryGroup, delta: -1 | 1) => {
     const vis = visibleGroups.map((x) => x.id);

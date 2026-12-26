@@ -44,8 +44,7 @@ export function MoveMoneySheet({
       if (!picked) return;
       if (cover) await onMove(picked.id, category.id, amount);
       else await onMove(category.id, picked.id, amount);
-      onClose();
-    });
+    }, onClose);
 
   return (
     <Sheet visible onClose={onClose}>

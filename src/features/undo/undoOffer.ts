@@ -25,6 +25,8 @@ const deleting = new Set<string[]>();
 /** Deletions and undos that are being written. */
 const running = new Set<Promise<unknown>>();
 let holds = 0;
+/** Counts the budgets that went. */
+let era = 0;
 const watchers = new Set<() => void>();
 
 const tell = () => [...watchers].forEach((cb) => cb());
@@ -60,6 +62,7 @@ export const isUndoable = (id: string): boolean => [...deleting, ...earlier.map(
 
 /** Closes the offer. When the budget goes too (sign-out, restore), no deletion that is still being written gets one. */
 export function endUndo(): void {
+  era++;
   deleting.clear();
   earlier = [];
   if (offer) set(null);
@@ -90,19 +93,40 @@ function hideAfter(o: Offer, ms: number): void {
   o.timer = setTimeout(() => offer === o && close(), ms);
 }
 
+/** Offers an undo, unless the budget that is there now went meanwhile. */
+export function offerFor(): (o: Undoable) => void {
+  const mine = era;
+  return (o) => {
+    if (mine === era) void withUndo([], async () => o);
+  };
+}
+
+/** Thrown for an action that wrote nothing. `about` says which it was, for the owner who can't see that any more. */
+export class NotDone extends Error {
+  constructor(message: string, readonly about: string) {
+    super(message);
+  }
+}
+/** Tells that an action failed whose sheet was closed meanwhile; after what the bar says now. */
+export function sayNotDone({ message, about }: NotDone): void {
+  const mine: Offer = { ids: [], undo: async () => undefined, shown: { state: 'refused', message: `Not done: ${about}. ${message}` } };
+  if (offer) earlier.push(mine);
+  else set(mine);
+}
+
 /**
  * Runs `remove`, which deletes or changes the rows `ids` and returns how to undo that (null when it did nothing), and then offers the
- * undo. Throws what `remove` throws.
+ * undo. Throws what `remove` throws; with `about`, as NotDone.
  */
-export async function withUndo(ids: string[], remove: () => Promise<Undo | Undoable | null>): Promise<void> {
+export async function withUndo(ids: string[], remove: () => Promise<Undo | Undoable | null>, about?: string): Promise<void> {
   if (holds > 0) return void (await track(remove()));
   deleting.add(ids);
   let result: Awaited<ReturnType<typeof remove>>;
   try {
     result = await track(remove());
   } catch (e) {
-    deleting.delete(ids);
-    throw e;
+    const isStill = deleting.delete(ids);
+    throw isStill && about ? new NotDone(e instanceof Error ? e.message : String(e), about) : e;
   }
   if (!deleting.delete(ids) || !result) return; // ended meanwhile, or nothing to undo
   const { undo, words } = typeof result === 'function' ? { undo: result, words: undefined } : result;

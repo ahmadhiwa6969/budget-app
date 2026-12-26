@@ -37,7 +37,7 @@ export function AssignSheet({
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <View style={styles.actions}>
-          <Button label="Assign" disabled={busy} onPress={() => run(async () => { await onAssign(amount); onClose(); })} />
+          <Button label="Assign" disabled={busy} onPress={() => run(() => onAssign(amount), onClose)} />
           {overspent ? (
             <Button variant="chip" label="Cover overspending" onPress={onCover} />
           ) : (
