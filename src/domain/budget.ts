@@ -38,6 +38,8 @@ function prevMonth(m: string): string {
   return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
 }
 
+export type LinesInput = Omit<BudgetInput, 'assignments'>;
+
 export type BudgetLine = {
   /** The parent transaction's id (split subs carry their parent's). */
   transactionId: string;
@@ -56,7 +58,7 @@ export type BudgetLine = {
  * (repaying debt is spending, borrowing is income — between two on-budget accounts it moves money without
  * changing it); a live split's live subs (kind 'normal') plus its non-zero remainder (categoryId null).
  */
-export function forEachBudgetLine(input: BudgetInput, visit: (l: BudgetLine) => void): void {
+export function forEachBudgetLine(input: LinesInput, visit: (l: BudgetLine) => void): void {
   const offBudget = new Set(input.accounts.filter((a) => a.type === 'liability').map((a) => a.id));
   const emit = (t: Transaction, categoryId: string | null, amountIqd: number, kind: Transaction['kind']) =>
     visit({ transactionId: t.id, date: t.date, categoryId, amountIqd, kind, accountId: t.accountId, payeeId: t.payeeId });
@@ -87,6 +89,16 @@ export function forEachBudgetLine(input: BudgetInput, visit: (l: BudgetLine) => 
     const diff = p.amountIqd - (subSums.get(id) ?? 0);
     if (diff !== 0) emit(p, null, diff, 'normal');
   }
+}
+
+/** The lines that computeBudget books as uncategorised: no category, or one that was deleted. A correction needs none. */
+export function uncategorisedLines(input: LinesInput): BudgetLine[] {
+  const known = new Set(input.categories.filter((c) => !c.deleted).map((c) => c.id));
+  const out: BudgetLine[] = [];
+  forEachBudgetLine(input, (l) => {
+    if (l.categoryId !== null ? !known.has(l.categoryId) : l.kind !== 'adjustment' && l.kind !== 'revaluation') out.push(l);
+  });
+  return out;
 }
 
 export function computeBudget(input: BudgetInput, month: string): MonthView {

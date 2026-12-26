@@ -1,4 +1,4 @@
-import { computeBudget, forEachBudgetLine, type BudgetInput, type BudgetLine, type MonthView } from './budget';
+import { computeBudget, forEachBudgetLine, uncategorisedLines, type BudgetInput, type BudgetLine, type MonthView } from './budget';
 import { defaultLook } from './categoryLooks';
 import type { CurrencyCode } from './currency';
 import { divRoundHalfAway, toIqd } from './money';
@@ -522,16 +522,14 @@ function biggestExpenses(input: ReportInput, payees: Payee[], month: string): Re
   return rows.slice(0, REVIEW_TOP);
 }
 
-/** Lines that need a category, as computeBudget counts them; spent and received apart, for together they can be nothing. */
+/** What needs a category; spent and received apart, for together they can be nothing. */
 function uncategorisedIn(input: ReportInput, month: string): MonthReview['uncategorised'] {
-  const known = new Set(input.categories.filter((c) => !c.deleted).map((c) => c.id));
   const out = { spent: 0, received: 0 };
-  forEachBudgetLine(input, (l) => {
-    if (monthOf(l.date) !== month || (l.categoryId !== null && known.has(l.categoryId))) return;
-    if (l.categoryId === null && (l.kind === 'adjustment' || l.kind === 'revaluation')) return;
+  for (const l of uncategorisedLines(input)) {
+    if (monthOf(l.date) !== month) continue;
     if (l.amountIqd < 0) out.spent -= l.amountIqd;
     else out.received += l.amountIqd;
-  });
+  }
   return out;
 }
 

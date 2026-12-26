@@ -5,6 +5,8 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { monthLabel } from '../../domain/forecast';
 import { Chip } from '../../ui/components';
 import { theme } from '../../ui/theme';
+import type { Subtransaction } from '../../domain/types';
+import { useRows } from '../shared/useRows';
 import { needsCategoryItems } from './balances';
 import { editHref, useToggleCleared } from './registerActions';
 import { RegisterRow } from './RegisterRow';
@@ -14,10 +16,14 @@ import { useLedger } from './useLedger';
 export function NeedsCategoryScreen({ month }: { month?: string }) {
   const router = useRouter();
   const ledger = useLedger();
+  const subtransactions = useRows<Subtransaction>('subtransactions');
   const toggle = useToggleCleared();
   const items = useMemo(
-    () => (ledger ? needsCategoryItems(ledger).filter((i) => month === undefined || i.tx.date.startsWith(month)) : []),
-    [ledger, month],
+    () =>
+      ledger && subtransactions
+        ? needsCategoryItems({ ...ledger, subtransactions }).filter((i) => month === undefined || i.tx.date.startsWith(month))
+        : null,
+    [ledger, subtransactions, month],
   );
   return (
     <View style={styles.root}>
@@ -40,7 +46,7 @@ export function NeedsCategoryScreen({ month }: { month?: string }) {
           <Chip label="Show all months" onPress={() => router.setParams({ month: undefined })} />
         </View>
       )}
-      {ledger ? (
+      {items ? (
         <FlatList
           data={items}
           keyExtractor={(i) => i.tx.id}

@@ -97,7 +97,7 @@ function Sections({ review, current }: { review: MonthReview; current: boolean }
         <Card testID="review-uncategorised" title="Needs a category">
           {spent > 0 ? <Row label="Spent" value={iqd(spent)} /> : null}
           {received > 0 ? <Row label="Received" value={iqd(received)} /> : null}
-          <Text style={styles.note}>This review leaves it out. Only Ready to Assign counts it.</Text>
+          <Text style={styles.note}>Income, Spending and the categories below leave it out. Ready to Assign counts it.</Text>
           <Button
             variant="chip"
             label="Choose categories"

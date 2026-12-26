@@ -120,7 +120,7 @@ describe('review screen', () => {
     await act(async () => void (await services.addTransaction({ accountId: cashId, date: '2026-11-13', amount: -25_000 })));
     const card = await screen.findByTestId('review-uncategorised');
     expect(card).toHaveTextContent(/^Needs a categorySpentIQD 25,000/);
-    expect(card).toHaveTextContent(/This review leaves it out. Only Ready to Assign counts it\./);
+    expect(card).toHaveTextContent(/Income, Spending and the categories below leave it out\. Ready to Assign counts it\./);
     expect(card).not.toHaveTextContent(/Received/);
     await act(async () => void (await services.addTransaction({ accountId: cashId, date: '2026-11-14', amount: 4_000 })));
     await waitFor(() => expect(card).toHaveTextContent(/ReceivedIQD 4,000/));
