@@ -235,7 +235,7 @@ Payment capture is included by default; add `-F 'inputs[capture]=false'` to leav
 `.github/workflows/device-tests.yml` builds a test APK (the same code, no Supabase settings, its own application id) and drives it on Android 15
 emulators, with the driver in `tests/device/`. Everything it makes is public: invented data only, and no secret.
 - **Run it:** Actions → "Device tests" → Run workflow (once it is on main), or push a change in `tests/device/` or the workflow to `feat/**`. A
-  change of the app alone doesn't start it. About 20 minutes with a new APK, 12 when the app is the same as in an earlier run.
+  change of the app alone doesn't start it. About 25 minutes with a new APK, 15 when the app is the same as in an earlier run.
 - **Read it:** the job "Journeys" says `passed` or `FAILED` for each; the artifacts `results-…` have a picture of each step and the phone's log.
 - **Covers:** first start, tabs, a payment with the keypad and with the phone's keyboard; a split with Rest; an unfinished payment after the app was
   killed; photos from the camera and the picker after a restart; permissions; export, compare, Cancel, Replace and back from the copy; the app lock's
