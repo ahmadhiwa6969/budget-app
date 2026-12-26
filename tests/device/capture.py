@@ -97,7 +97,8 @@ def capture(p: Phone) -> None:
     p.back()
     p.see("Add transaction")
     p.never(re.compile("^From your payment apps"))
-    equal("Payments", names(payments(p, START - 20_750)), [f"{SHOP}, −8,250", f"{SHOP}, −12,500"])
+    # In any order: the app knows the minute, and both may have come in the same one.
+    equal("Payments", sorted(names(payments(p, START - 20_750))), [f"{SHOP}, −12,500", f"{SHOP}, −8,250"])
     p.shot("register")
     p.back()
     p.see("Total")

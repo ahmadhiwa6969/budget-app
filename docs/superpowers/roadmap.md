@@ -52,6 +52,7 @@ reviews → APK → merge to main after tests pass.
 - 4h: Payment capture's page doesn't change while it is open: a message that comes meanwhile is counted after leaving and coming back.
 - 4h: only a fraction of a second after coming back to the app, Back leaves it instead of going back a page: the lock isn't decided yet.
 - 4h: the widgets were never seen on Android 7 (nor 8 to 14): the virtual phone has Android 15.
+- 4h: two captured payments of the same minute stand in either order in the register (the time has no seconds, and their ids are hashes).
 - 4h: an amount of more than about ten digits is cut at the left edge of the form.
 - 4h widget, large system text: the row of chips keeps its height, so their text grows only by about a sixth; with three choices beside the
   amount (Loan, Paid back) all of them are small.
