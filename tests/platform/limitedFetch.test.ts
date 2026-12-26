@@ -8,7 +8,7 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(async (k: string) => void mockStore.delete(k)),
 }));
 
-import { limitedFetch, NO_ANSWER, SILENCE_MS } from '../../src/platform/limitedFetch';
+import { limitedFetch, NO_ANSWER, SILENCE_MS, toOwner } from '../../src/platform/limitedFetch';
 import { createSupabaseClientFor, secureStoreAdapter } from '../../src/platform/supabase';
 
 const URL_ = 'https://example.supabase.co';
@@ -229,4 +229,8 @@ describe('the sync through that client', () => {
     expect(asked.length).toBeGreaterThan(10);
     await client.auth.stopAutoRefresh();
   });
+});
+
+test('an error without a message, as of a server whose answer is no text of its own, is an error all the same', () => {
+  for (const message of [undefined, null]) expect(toOwner({ message, code: 'X' }, 502)).toMatchObject({ message: '', code: 'X', status: 502 });
 });

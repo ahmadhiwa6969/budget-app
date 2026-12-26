@@ -6,18 +6,15 @@ import { ALWAYS_GROUPS, FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP, STARTER_CATE
 import { assertInt } from '../domain/transfers';
 import type {
   Account,
-  Assignment,
   Budget,
   Category,
   CategoryGroup,
-  Payee,
-  ScheduledTransaction,
-  Subtransaction,
   Transaction,
 } from '../domain/types';
+import { bringCategoryBack, type CategoryBack, type CategoryDeletion, removeCategory } from './categoryDeletion';
 import { removeReceiptsOf } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
-import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable, isInflowCategory, must, systemCategory, today } from './serviceUtils';
+import { ACCOUNT_HAS_TRANSACTIONS, STARTING_BALANCE, canDeleteAccount, editable, must, systemCategory, today } from './serviceUtils';
 
 /** A budget is seeded once it has all of these. */
 const SYSTEM_KEYS = SYSTEM_CATEGORIES.map((c) => c.systemKey);
@@ -73,38 +70,6 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       if (next.name !== undefined || next.groupId !== undefined)
         await assertFreeName(tx, next.groupId ?? c.groupId, next.name ?? c.name, id);
       return tx.upsert<Category>('categories', { ...editable(c), ...next });
-    });
-  }
-
-  /** Moves transactions, subtransactions, assignments (summed per month), payee defaults and schedules, then deletes. */
-  async function replaceCategory(sourceId: string, replacementId: string): Promise<void> {
-    if (!replacementId || replacementId === sourceId)
-      throw new Error('A different replacement category is required');
-    await repo.transaction(async (tx) => {
-      const source = await must<Category>(tx, 'categories', sourceId, 'Category');
-      const replacement = await must<Category>(tx, 'categories', replacementId, 'Replacement category');
-      if (source.systemKey) throw new Error('Cannot delete a system category');
-      if (isInflowCategory(replacement))
-        throw new Error('Ready to Assign / Rate change cannot be a replacement category');
-      for (const t of await tx.list<Transaction>('transactions', { categoryId: sourceId }))
-        await tx.upsert<Transaction>('transactions', { ...editable(t), categoryId: replacementId });
-      for (const s of await tx.list<Subtransaction>('subtransactions', { categoryId: sourceId }))
-        await tx.upsert<Subtransaction>('subtransactions', { ...editable(s), categoryId: replacementId });
-      for (const a of await tx.list<Assignment>('assignments', { categoryId: sourceId })) {
-        const [dest] = await tx.list<Assignment>('assignments', { categoryId: replacementId, month: a.month });
-        await tx.softDelete('assignments', a.id);
-        await tx.upsert<Assignment>('assignments', {
-          categoryId: replacementId,
-          month: a.month,
-          amountIqd: (dest?.amountIqd ?? 0) + a.amountIqd,
-        });
-      }
-      for (const p of await tx.list<Payee>('payees', { defaultCategoryId: sourceId }))
-        await tx.upsert<Payee>('payees', { ...editable(p), defaultCategoryId: replacementId });
-      // Schedules too: a schedule left on a deleted category could never be entered again.
-      for (const s of await tx.list<ScheduledTransaction>('scheduled_transactions', { categoryId: sourceId }))
-        await tx.upsert<ScheduledTransaction>('scheduled_transactions', { ...editable(s), categoryId: replacementId });
-      await tx.softDelete('categories', sourceId);
     });
   }
 
@@ -168,15 +133,22 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       });
     },
 
-    /** Only an empty, user-made group can go; the built-in groups stay. */
-    async deleteGroup(id: string): Promise<void> {
-      await repo.transaction(async (tx) => {
+    /** Only an empty, user-made group can go; the built-in groups stay. Returns it as it was. */
+    async deleteGroup(id: string): Promise<CategoryGroup> {
+      return repo.transaction(async (tx) => {
         const g = await must<CategoryGroup>(tx, 'category_groups', id, 'Category group');
         if ([SYSTEM_GROUP, MONEY_OWED_GROUP, FEES_GROUP].includes(g.name))
           throw new Error(`The ${g.name} group cannot be deleted`);
         if ((await tx.list<Category>('categories', { groupId: id })).length > 0)
           throw new Error("Move or delete this group's categories first");
         await tx.softDelete('category_groups', id);
+        return g;
+      });
+    },
+
+    async undoGroupDeletion(group: CategoryGroup): Promise<void> {
+      await repo.transaction(async (tx) => {
+        if (!(await tx.get('category_groups', group.id))) await tx.upsert<CategoryGroup>('category_groups', editable(group));
       });
     },
 
@@ -216,12 +188,17 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
       });
     },
 
-    deleteCategory(id: string, replacementId: string): Promise<void> {
-      return replaceCategory(id, replacementId);
+    deleteCategory(id: string, replacementId: string): Promise<CategoryDeletion> {
+      return repo.transaction((tx) => removeCategory(tx, id, replacementId));
     },
 
-    mergeCategories(sourceId: string, targetId: string): Promise<void> {
-      return replaceCategory(sourceId, targetId);
+    mergeCategories(sourceId: string, targetId: string): Promise<CategoryDeletion> {
+      return repo.transaction((tx) => removeCategory(tx, sourceId, targetId));
+    },
+
+    /** Takes back one of the two above. */
+    undoCategoryDeletion(deletion: CategoryDeletion): Promise<CategoryBack> {
+      return repo.transaction((tx) => bringCategoryBack(tx, deletion));
     },
 
     /**
@@ -307,10 +284,9 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
 
     /**
      * Creates the budget, the selected starter categories, and the always-created groups (Money
-     * owed, System, Fees & charges). Idempotent per item, so a run that failed part-way (web writes
-     * are not atomic) can simply run again: existing groups (by name) and categories (by system key,
-     * else by name within the group) are reused and only the missing ones are written, one write
-     * per table. Refuses only a budget that already has all three system categories.
+     * owed, System, Fees & charges). Idempotent per item, so that a budget which an earlier version left half made can
+     * be finished: existing groups (by name) and categories (by system key, else by name within the group) are reused
+     * and only the missing ones are written. Refuses only a budget that already has all three system categories.
      */
     async seedBudget(name: string, selectedStarter: string[]): Promise<Budget> {
       const selected = new Set(selectedStarter);
@@ -327,8 +303,7 @@ export function createCategoryServices(repo: Repository, rateFor: (c: CurrencyCo
 
     /**
      * Gives every live category with a null icon or colour its default look, leaving user-chosen
-     * values alone. Rows are read at call time and written in one upsertMany (a single statement on
-     * the web, so no per-row read-then-write window). On a synced device it must run only after a
+     * values alone. On a synced device it must run only after a
      * sync has pulled (see backfillLooksAfterFirstSync). Returns the number of rows written.
      */
     async fillMissingLooks(): Promise<number> {

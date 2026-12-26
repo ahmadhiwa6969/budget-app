@@ -20,7 +20,7 @@ import { useSession } from '../session';
 import { useAction } from '../shared/useAction';
 import { useLeaveOnce } from '../shared/useLeaveOnce';
 import { manyWords } from '../many/words';
-import { withUndo, legsOf } from '../undo/undoOffer';
+import { legsOf, undoable, withUndo } from '../undo/undoOffer';
 import { claimLatePhoto, draftPhotoOf } from './draftPhotos';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { useEntrySave } from './entrySave';
@@ -319,11 +319,12 @@ function DeleteButton({
     run(async () => {
       deleting.current = true;
       try {
-        await withUndo(legsOf(tx), async () => {
-          const deletion = await services.deleteTransaction(tx.id, { force: reconciled });
-          const undo = () => services.undoDeletion(deletion);
-          return deletion.isUnsure ? { undo, words: manyWords('delete', 0, 1) } : undo;
-        });
+        await withUndo(legsOf(tx), () =>
+          undoable(
+            () => services.deleteTransaction(tx.id, { force: reconciled }),
+            (deletion, isUnsure) => ({ undo: () => services.undoDeletion(deletion), ...(isUnsure && { words: manyWords('delete', 1, true) }) }),
+          ),
+        );
       } catch (e) {
         deleting.current = false;
         throw e;

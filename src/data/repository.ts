@@ -26,10 +26,28 @@ export type ExistingOpts = { butUndone?: boolean };
  */
 export const UNDONE_FLAG = 'undone';
 
-/** Rows that the web can change by their ids in one request, for the ids stand in its address. */
-export const ID_WRITE = 200;
-/** Rows that the web sends whole in one request. */
-export const ROW_WRITE = 500;
+/** A row that a transaction of the web writes: as it was before (null: there was none), and as it is after it. */
+export type Change = { table: TableName; was: Record<string, any> | null; now: Record<string, any> };
+/** done: the server has it. never: it hasn't, and never will have. unknown: every row has been changed since, so nobody can tell. */
+export type Settled = 'done' | 'never' | 'unknown';
+/** Web: nobody answered the call that writes a whole transaction. All of it is done, or nothing. */
+export class Unanswered extends Error {
+  constructor(
+    /** What the transaction returned. */
+    readonly result: unknown,
+    readonly changes: Change[],
+    /** Sends the same call again, which never does anything twice, and so finds out. Throws when nobody answers again. */
+    readonly settle: () => Promise<Settled>,
+  ) {
+    super("The server didn't answer, so this may be done already. Please look before you try again.");
+  }
+}
+/** Web: other devices changed what this rests on, however often it began anew. Nothing is written. */
+export class Overtaken extends Error {
+  constructor() {
+    super('This was changed on another device at the same moment. Please look again.');
+  }
+}
 
 export interface Repository {
   /** Excludes deleted rows. */
@@ -49,19 +67,26 @@ export interface Repository {
    */
   upsert<T>(table: TableName, row: UpsertInput<T>): Promise<T>;
   /**
-   * upsert() for several rows of one table, as one write: atomic on SQLite and in memory (joins an
-   * open transaction), a single INSERT … ON CONFLICT statement on Supabase. Returns rows in input order.
+   * upsert() for several rows of one table, all or none (joins an open transaction). Returns rows in
+   * input order.
    */
   upsertMany<T>(table: TableName, rows: UpsertInput<T>[]): Promise<T[]>;
   /** Stamps updatedAt past the stored row's, so an edit always beats the version it replaces. */
   softDelete(table: TableName, id: string): Promise<void>;
-  /** softDelete() for several rows of one table, as one write (see upsertMany). On the web at most ID_WRITE of them. */
+  /** softDelete() for several rows of one table, as one write (see upsertMany). */
   softDeleteMany(table: TableName, ids: string[]): Promise<void>;
   /**
    * Writes `values` into the live rows with these ids, as one write, and leaves their other columns as they are stored, also when another
-   * device changed them a moment ago. On the web at most ID_WRITE rows.
+   * device changed them a moment ago.
    */
   updateMany<T>(table: TableName, ids: string[], values: Partial<Omit<T, SyncMeta | 'id'>>): Promise<void>;
+  /**
+   * All that `fn` writes, or none of it, one transaction after the other. Inside `fn` use only the repository that it gets.
+   *
+   * On the web `fn` reads from the server, and what it writes goes up in one call at its end. The server refuses that when something is
+   * not as `fn` read it; `fn` then runs again, 3 times in all, so it may change nothing but what it writes and what it makes itself. Then
+   * it throws Overtaken; and Unanswered when nobody answers the call.
+   */
   transaction<R>(fn: (repo: Repository) => Promise<R>): Promise<R>;
   /** Fires after a write commits (once per touched table per transaction). Returns unsubscribe. */
   onChange(cb: (table: TableName) => void): () => void;
@@ -70,8 +95,8 @@ export interface Repository {
    * web has no sync engine to tell it). Absent where local writes are the only source of change.
    */
   refresh?(): void;
-  /** Web only: its transaction() is none, so what is written stays when a later write fails. */
-  isPiecemeal?: true;
+  /** Web only: the server ends a transaction that takes longer than some seconds. Many thousands of rows have to go in several. */
+  isTimed?: true;
 }
 
 export const ALL_TABLES: TableName[] = [

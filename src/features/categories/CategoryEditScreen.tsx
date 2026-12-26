@@ -1,13 +1,16 @@
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+import type { CategoryBack } from '../../data/categoryDeletion';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button, Chip, KeyboardScrollView, KeyboardSpace } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { useServices } from '../data';
 import { useAction } from '../shared/useAction';
 import { targetLabel } from '../plan/targetLabel';
+import { categoryBackText, categoryWords } from '../plan/undoWords';
 import { useRows } from '../shared/useRows';
+import { undoable, withUndo } from '../undo/undoOffer';
 import { ColorPicker } from './ColorPicker';
 import { IconPicker } from './IconPicker';
 import { ReplacementPicker } from './ReplacementPicker';
@@ -20,6 +23,15 @@ export function CategoryEditScreen({ id, groupId }: { id: string; groupId?: stri
   const groups = useRows<CategoryGroup>('category_groups');
   const category = id === 'new' ? null : categories?.find((c) => c.id === id) ?? null;
   const router = useRouter();
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => void (isHere.current = false);
+  }, []);
+  // The form can be gone by then, for its category is.
+  const onDeleted = () => {
+    if (isHere.current) router.back();
+  };
   if (!categories || !groups) return <View style={styles.root} />;
   if (id !== 'new' && !category)
     return (
@@ -30,7 +42,7 @@ export function CategoryEditScreen({ id, groupId }: { id: string; groupId?: stri
     );
   // Remount when the loaded row changes identity so the form fields start from stored values once.
   return (
-    <Form key={category?.id ?? 'new'} category={category} groupId={groupId} categories={categories} groups={groups} />
+    <Form key={category?.id ?? 'new'} category={category} groupId={groupId} categories={categories} groups={groups} onDeleted={onDeleted} />
   );
 }
 
@@ -39,11 +51,13 @@ function Form({
   groupId,
   categories,
   groups,
+  onDeleted,
 }: {
   category: Category | null;
   groupId?: string;
   categories: Category[];
   groups: CategoryGroup[];
+  onDeleted: () => void;
 }) {
   const router = useRouter();
   const services = useServices();
@@ -66,6 +80,25 @@ function Form({
       else await services.createCategory({ groupId: group, name: clean, icon, color });
       router.back();
     });
+  };
+
+  /** Deletes the category, or merges it, which writes the same. */
+  const nameOf = (id: string) => categories.find((c) => c.id === id)?.name ?? '';
+  const remove = ({ id, name: was }: Category, action: 'delete' | 'merge', to: string) => {
+    const words = (isUnsure = false) => categoryWords(was, action === 'delete' ? null : nameOf(to), isUnsure);
+    return withUndo(
+      [],
+      () =>
+        undoable(
+          () => services[action === 'delete' ? 'deleteCategory' : 'mergeCategories'](id, to),
+          (deletion, isUnsure) => ({
+            words: words(isUnsure),
+            undo: () => services.undoCategoryDeletion(deletion),
+            text: ({ changed }: CategoryBack) => categoryBackText(was, changed),
+          }),
+        ),
+      words().done,
+    );
   };
 
   return (
@@ -133,11 +166,8 @@ function Form({
           source={category}
           categories={categories}
           groups={groups}
-          onConfirm={async (replacementId) => {
-            if (picker === 'delete') await services.deleteCategory(category.id, replacementId);
-            else await services.mergeCategories(category.id, replacementId);
-            router.back();
-          }}
+          onConfirm={(to) => remove(category, picker, to)}
+          onDone={onDeleted}
           onClose={() => setPicker(null)}
         />
       ) : null}

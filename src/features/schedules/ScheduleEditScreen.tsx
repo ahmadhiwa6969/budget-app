@@ -95,8 +95,8 @@ function Form({
       await services.updateSchedule(schedule.id, patch);
       router.back();
     });
-  const skip = () => run(async () => void (await services.skipNext(schedule.id)));
-  const enter = () => run(async () => void (await services.enterNow(schedule.id)));
+  const skip = () => run(async () => void (await services.skipNext(schedule.id, schedule.enteredCount)));
+  const enter = () => run(async () => void (await services.enterNow(schedule.id, undefined, schedule.enteredCount)));
   const remove = () =>
     run(async () => {
       deleting.current = true;

@@ -146,10 +146,7 @@ export function LoanForm({ common, initialKind }: { common: FormCommon; initialK
           rateMilli: lentSide && fromCur !== 'IQD' ? rateMilli! : undefined,
           received: () => receivedMinor,
         };
-        const { ids, attempt } = common.save.tries;
-        await attempt(lentSide ? ['payment'] : ['payment', 'peer'], () =>
-          common.keeper.save((also) => writeLoan(repo, services, { ...loan, id: ids.payment, peerId: ids.peer }, also)),
-        );
+        await common.save.attempt(() => common.keeper.save((also) => writeLoan(repo, services, loan, also)));
       }),
     );
 

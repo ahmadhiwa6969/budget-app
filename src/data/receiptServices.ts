@@ -1,9 +1,8 @@
 import { budgetSettingId } from '../domain/budgetSettings';
-import { inChunks } from '../domain/many';
 import { parseReceipts, readReceipt, type Receipt, RECEIPT_LIMIT, RECEIPT_LIMIT_REACHED, RECEIPT_PREFIX, receiptValue } from '../domain/receipts';
 import type { BudgetSetting, Transaction } from '../domain/types';
 import { NOT_A_PHOTO } from './receiptStore';
-import { ID_WRITE, type Repository } from './repository';
+import type { Repository } from './repository';
 import { must, systemCategory } from './serviceUtils';
 
 // The rows of the photos. The pictures themselves are the business of receiptQueue.ts (phone) and receiptsWeb.ts.
@@ -21,39 +20,27 @@ const write = (tx: Repository, { id, key }: Pick<BudgetSetting, 'id' | 'key'>, v
   tx.upsert<BudgetSetting>('budget_settings', { id, key, value });
 
 async function removeRows(tx: Repository, rows: Row[]): Promise<void> {
-  // Two writes: on the web a cut between them leaves photos that nobody sees, and whose pictures stay.
   const at = new Date().toISOString();
   await tx.upsertMany<BudgetSetting>('budget_settings', rows.map(({ row: { id, key }, receipt }) => ({ id, key, value: receiptValue(receipt, at) })));
   await tx.softDeleteMany('budget_settings', rows.map((r) => r.row.id));
 }
 
-/**
- * The photos of payments that are deleted or replaced. Call these last. On the web they never throw, for the rest can't be taken back,
- * and a photo never stands in the way of the money: what fails leaves a photo without its payment, which nobody sees and nothing deletes.
- * In a real transaction an error undoes all of it. SQLite may have ended the transaction itself, and nothing may be written after that.
- */
-async function allOf(tx: Repository, transactionIds: string[], change: (found: Row[]) => Promise<unknown>): Promise<BudgetSetting[]> {
-  let found: Row[] = [];
-  try {
-    const wanted = new Set(transactionIds);
-    found = (await liveRows(tx)).filter((r) => wanted.has(r.receipt.transactionId));
-    await change(found);
-  } catch (e) {
-    if (!tx.isPiecemeal) throw e;
-  }
+async function rowsOf(tx: Repository, transactionIds: string[]): Promise<Row[]> {
+  const wanted = new Set(transactionIds);
+  return (await liveRows(tx)).filter((r) => wanted.has(r.receipt.transactionId));
+}
+/** For payments that are deleted. Returns the rows as they were. */
+export async function removeReceiptsOf(tx: Repository, transactionIds: string[]): Promise<BudgetSetting[]> {
+  const found = await rowsOf(tx, transactionIds);
+  await removeRows(tx, found);
   return found.map((r) => r.row);
 }
-/** Returns the rows as they were. */
-export const removeReceiptsOf = (tx: Repository, transactionIds: string[]) =>
-  allOf(tx, transactionIds, async (found) => {
-    for (const chunk of inChunks(found, ID_WRITE)) await removeRows(tx, chunk);
-  });
-export const moveReceipts = (tx: Repository, from: string, to: string) =>
-  allOf(tx, [from], async (found) => {
-    for (const { row, receipt } of found) await write(tx, row, receiptValue({ ...receipt, transactionId: to }));
-  });
+/** For a payment that is replaced. */
+export async function moveReceipts(tx: Repository, from: string, to: string): Promise<void> {
+  for (const { row, receipt } of await rowsOf(tx, [from])) await write(tx, row, receiptValue({ ...receipt, transactionId: to }));
+}
 
-/** The row's key and value, checked before anything is written: on the web a write can't be taken back. */
+/** The row's key and value. Throws NOT_A_PHOTO. */
 function rowOf({ id, transactionId, size, width, height }: NewReceipt): Pick<BudgetSetting, 'key' | 'value'> {
   const whole = (n: number) => Math.max(n > 0 ? 1 : 0, Math.round(n));
   const key = RECEIPT_PREFIX + id;
@@ -109,7 +96,7 @@ export function createReceiptServices(repo: Repository) {
       });
     },
 
-    /** For a row that says that its photo was removed, but isn't deleted: on the web those are two writes. */
+    /** For a row that says that its photo was removed, but isn't deleted: earlier versions on the web could stop between the two. */
     async finishRemoval(rowId: string): Promise<void> {
       await repo.transaction(async (tx) => {
         const row = await tx.get<BudgetSetting>('budget_settings', rowId);

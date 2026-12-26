@@ -4,7 +4,7 @@ import type { MlFile } from '../domain/moneyLover';
 import { normaliseText } from '../domain/search';
 import type { Account, Category, CategoryGroup, Payee, Transaction } from '../domain/types';
 import type { CategoryInput, CreateAccountInput } from './categoryServices';
-import { type Repository, ROW_WRITE } from './repository';
+import type { Repository } from './repository';
 import { systemCategory } from './serviceUtils';
 
 export type ImportResult = { imported: number; alreadyImported: number; bad: number; adjustments: number };
@@ -18,7 +18,7 @@ export type ImportDeps = {
 
 export const IMPORTED_GROUP = 'Imported';
 /** Rows per upsertMany (spec Ruling 36). */
-export const IMPORT_CHUNK = ROW_WRITE;
+export const IMPORT_CHUNK = 500;
 
 /** 20000 → `20,000`, without Intl. */
 const count = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -26,8 +26,8 @@ const lower = (s: string) => s.trim().toLowerCase();
 
 /**
  * End (exclusive) of the chunk starting at `start`: `size` rows, plus one when the chunk would
- * otherwise end between the two legs of a transfer. A web chunk is one statement, so a pair is
- * then always written together.
+ * otherwise end between the two legs of a transfer. On the web a chunk is one transaction, so a
+ * pair is then always written together.
  */
 export function chunkEnd(rows: Pick<Transaction, 'id' | 'transferPeerId'>[], start: number, size: number): number {
   const end = Math.min(start + size, rows.length);
@@ -106,8 +106,8 @@ export function createImportServices(repo: Repository, deps: ImportDeps) {
   return {
     /**
      * Writes the file's rows that are not stored yet, in chunks: inside one transaction on SQLite and
-     * in memory, chunk by chunk on the web. Any write failure throws `Import stopped after …` with the
-     * number of rows actually stored (0 after a rolled-back transaction).
+     * in memory; on the web each chunk is one, or a long file would take longer than the server allows.
+     * Any write failure throws `Import stopped after …` with the number of rows actually stored (0 after a rolled-back transaction).
      */
     async runImport(
       file: MlFile,
@@ -152,14 +152,15 @@ export function createImportServices(repo: Repository, deps: ImportDeps) {
       let attempted = 0;
       if (total > 0) {
         try {
-          await repo.transaction(async (tx) => {
+          const write = async (to: Repository) => {
             while (written < total) {
               attempted = chunkEnd(plan.rows, written, chunkSize);
-              await tx.upsertMany<Transaction>('transactions', plan.rows.slice(written, attempted));
+              await to.upsertMany<Transaction>('transactions', plan.rows.slice(written, attempted));
               written = attempted;
               opts.onProgress?.(written, total);
             }
-          });
+          };
+          await (repo.isTimed ? write(repo) : repo.transaction(write));
         } catch (e) {
           // Count what is really stored (none of these rows was before this run): nothing after a
           // rollback, the finished chunks on the web.

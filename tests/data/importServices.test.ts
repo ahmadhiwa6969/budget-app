@@ -49,7 +49,7 @@ async function setup(repo: Repository = sqliteRepo()) {
 const idOfLine = (f: MlFile, l: number) => rowId('b1', f.rows.find((r) => r.line === l)!.key);
 
 /**
- * A memory repo whose transaction() is not atomic (like the web), and whose `failAt`-th
+ * A memory repo that takes an import in several transactions (like the web) unless `atomic`, and whose `failAt`-th
  * upsertMany on 'transactions' throws once.
  */
 function flakyRepo(failAt: number, atomic = false): Repository {
@@ -65,7 +65,7 @@ function flakyRepo(failAt: number, atomic = false): Repository {
   const outer = flaky(inner);
   return {
     ...outer,
-    transaction: atomic ? (fn) => inner.transaction((tx) => fn(flaky(tx))) : (fn) => fn(outer),
+    ...(atomic ? { transaction: (fn) => inner.transaction((tx) => fn(flaky(tx))) } : { isTimed: true }),
   };
 }
 

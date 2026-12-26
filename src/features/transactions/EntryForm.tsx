@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Unanswered } from '../../data/repository';
 import { isInflowCategory, today } from '../../data/serviceUtils';
 import type { CurrencyCode } from '../../domain/currency';
 import type { DraftForm } from '../../domain/draft';
@@ -10,7 +11,7 @@ import { effectiveRate } from '../../domain/rates';
 import { entersFirst, occurrenceId } from '../../domain/schedule';
 import type { Transaction } from '../../domain/types';
 import { Chip, KeyboardScrollView, useReveal } from '../../ui/components';
-import { useBudgetOrRetry, useRepo, useServices } from '../data';
+import { useBudgetOrRetry, useServices } from '../data';
 import { ReceiptRow } from '../receipts/ReceiptRow';
 import type { Photos } from '../receipts/usePhotos';
 import { defaultRemind, endsError, endsFields, NO_REPEAT, type RepeatDraft, scheduleOf } from '../schedules/repeatDraft';
@@ -73,7 +74,6 @@ export type FormCommon = {
 /** Expense / income: payee, category (or splits), account, date and, for foreign currency, the rate. */
 export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common: FormCommon }) {
   const { data, edit } = common;
-  const repo = useRepo();
   const services = useServices();
   const budgetRead = useBudgetOrRetry(today().slice(0, 7));
   const budget = budgetRead.view;
@@ -86,7 +86,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const [explicit, setExplicit] = useState(resumed?.explicit ?? !!edit);
   const [rateText, setRateText] = useState<string | null>(resumed?.rateText ?? null);
   const [sheet, setSheet] = useState<'category' | 'account' | 'split' | null>(null);
-  const { written, tries, unfinished, unlessSaving } = common.save;
+  const { written, attempt, unfinished, unlessSaving } = common.save;
   const { photos } = common;
 
   const account = data.accounts.find((a) => a.id === accountId);
@@ -102,9 +102,8 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       : null,
   );
   const [splits, setSplits] = useState(resumed ? resumed.splits : stored);
-  // From then on all that is shown is written. On the web that is once a save of the money was tried: it can hold it, or half of it. On the
-  // phone a save that failed has changed nothing; only new parts that were written, before something else failed, count.
-  const [isWriteTried, setWriteTried] = useState(false);
+  // The payment was written, and something after it failed: from then on all that is shown is written, for `edit` and `stored` are old.
+  const [isWritten, setWritten] = useState(false);
 
   const rtaId = data.categories.find((c) => c.systemKey === 'rta')?.id ?? null;
   // A new income on an on-budget account defaults to Ready to Assign; an expense never goes there.
@@ -119,7 +118,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
   const splitMissing = splits ? checkSplits(splits, minor, currency, isCategory).missing : null;
   // A damaged split (from another device) doesn't stand in the way of a new date or name, as long as its money stays.
   const isSplitKept =
-    !isWriteTried && !!edit && !!splits && !!stored && sign * minor === edit.amount && rateMilli === baseRate && isSameSplit(splits, stored, currency);
+    !isWritten && !!edit && !!splits && !!stored && sign * minor === edit.amount && rateMilli === baseRate && isSameSplit(splits, stored, currency);
   const schedule = scheduleOf(edit, data.schedules);
   // Splits do not repeat; a row a schedule entered links to its schedule instead.
   const canRepeat = !splits && !schedule;
@@ -209,9 +208,7 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
           }
         : null;
       const newRow = () => ({
-        // The same at every try: a row that an earlier one saved gets what the form says now, instead of a second one.
-        id: tries.ids.payment,
-        newPayeeId: tries.ids.payee,
+        id: common.save.paymentId,
         accountId: account!.id,
         date: common.date,
         time: common.time,
@@ -225,12 +222,13 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
       if (!edit && scheduleInput && (rate !== undefined || written.current)) {
         // A schedule has no rate: today's row is added at the rate shown, then becomes occurrence 0.
         // Later occurrences use the rate stored when they are entered.
-        return tries.attempt(['payment', 'paymentSchedule'], async (isAgain) => {
+        return attempt(async () => {
           const first = await keeper.save((also) => services.addTransaction(newRow(), also));
           written.current = { row: first, left: 'schedule' };
           try {
-            await services.createSchedule({ ...scheduleInput, firstTransactionId: first.id, isAgain });
+            await services.createSchedule({ ...scheduleInput, firstTransactionId: first.id });
           } catch (e) {
+            if (e instanceof Unanswered) throw e; // for `attempt`
             console.warn('Could not save the schedule:', e);
             throw new Error("Transaction saved, but the schedule couldn't be saved. Try again.");
           }
@@ -238,52 +236,47 @@ export function EntryForm({ mode, common }: { mode: 'expense' | 'income'; common
         });
       } else if (!edit && scheduleInput) {
         // The schedule enters this first occurrence (and any other due ones) itself.
-        const { id, accountId, categoryId, payeeId, name: note } = await tries.attempt(['schedule'], (isAgain) =>
-          keeper.save((also) =>
-            services.createSchedule({ ...scheduleInput, id: tries.ids.schedule, newPayeeId: tries.ids.payee, isAgain }, undefined, also),
-          ),
+        const { id, accountId, categoryId, payeeId, name: note } = await attempt(() =>
+          keeper.save((also) => services.createSchedule(scheduleInput, undefined, also)),
         );
         if (!isEnteredNow) return null;
         // Not read back: the schedule is saved, and nothing may make a retry save it again.
         const first = { id: occurrenceId(id, common.date), date: common.date, time: null, rateMilli: 1000 };
         return { ...first, accountId, categoryId, payeeId, name: note, amount };
       } else if (!edit) {
-        return tries.attempt(parts ? ['payment', 'parts'] : ['payment'], () => keeper.save((also) => services.addTransaction(newRow(), also)));
+        return attempt(() => keeper.save((also) => services.addTransaction(newRow(), also)));
       } else {
-        const force = edit.cleared === 'reconciled';
-        // After a try that failed, the stored rate can be the one of that try.
-        const newRate = rate !== undefined && (isWriteTried || rate !== edit.rateMilli) ? rate : undefined;
-        const rest = { date: common.date, name, payeeName: payee, force };
-        let changed: Transaction;
-        if (parts && !isSplitKept) {
-          if (repo.isPiecemeal) setWriteTried(true);
-          changed = await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
-        } else if (parts) {
-          // As they are now, not as the form opened with them: another device may have changed them meanwhile.
-          const subs = data.subtransactions.filter((s) => s.transactionId === edit.id);
-          const isRepair = subs.length >= 2 && isOffInDinars(subs, edit) && subs.every((s) => isCategory(s.categoryId));
-          changed = isRepair
-            ? await services.replaceSplits(edit.id, { ...rest, amount, splits: subs })
-            : await services.updateTransaction(edit.id, rest);
-        } else {
-          if (repo.isPiecemeal) setWriteTried(true);
-          changed = await services.updateTransaction(edit.id, {
-            amount,
-            date: common.date,
-            // Only a changed category is sent: the stored one (and payee learning) stays otherwise.
-            categoryId: isWriteTried || category !== edit.categoryId ? category : undefined,
-            name,
-            payeeName: payee,
-            rateMilli: newRate,
-            isUnsplit: isWriteTried,
-            force,
-          });
-        }
-        if (parts && !isSplitKept) setWriteTried(true); // `stored` is out of date now
-        if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
-        // Saving an auto-entered row confirms it.
-        if (!edit.approved) await services.approveTransaction(edit.id);
-        return changed;
+        return attempt(async () => {
+          const force = edit.cleared === 'reconciled';
+          const newRate = rate !== undefined && (isWritten || rate !== edit.rateMilli) ? rate : undefined;
+          const rest = { date: common.date, name, payeeName: payee, force };
+          let changed: Transaction;
+          if (parts && !isSplitKept) {
+            changed = await services.replaceSplits(edit.id, { ...rest, amount, splits: parts, rateMilli: newRate });
+            setWritten(true);
+          } else if (parts) {
+            // As they are now, not as the form opened with them: another device may have changed them meanwhile.
+            const subs = data.subtransactions.filter((s) => s.transactionId === edit.id);
+            const isRepair = subs.length >= 2 && isOffInDinars(subs, edit) && subs.every((s) => isCategory(s.categoryId));
+            changed = isRepair
+              ? await services.replaceSplits(edit.id, { ...rest, amount, splits: subs })
+              : await services.updateTransaction(edit.id, rest);
+          } else {
+            changed = await services.updateTransaction(edit.id, {
+              ...rest,
+              amount,
+              // Only a changed category is sent: the stored one (and payee learning) stays otherwise.
+              categoryId: isWritten || category !== edit.categoryId ? category : undefined,
+              rateMilli: newRate,
+              isUnsplit: isWritten,
+            });
+            setWritten(true);
+          }
+          if (scheduleInput) await services.createSchedule({ ...scheduleInput, firstTransactionId: edit.id });
+          // Saving an auto-entered row confirms it.
+          if (!edit.approved) await services.approveTransaction(edit.id);
+          return changed;
+        });
       }
     });
 

@@ -1,32 +1,39 @@
 import { type Href, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { createTries, type Tries } from '../../data/unanswered';
 import { FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP } from '../../domain/starterCategories';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
-import { useServices } from '../data';
+import { useRepo, useServices } from '../data';
+import { groupWords } from '../plan/undoWords';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
 import { LENT_PREFIX } from '../transactions/loan';
+import { undoable, undoRoom, watchUndo, withUndo } from '../undo/undoOffer';
 import { CategoryBadge } from '../../ui/components/CategoryBadge';
 import { NameSheet } from './NameSheet';
 import { ScreenHeader } from './ScreenHeader';
 import { Tool } from './Tool';
 
-type Prompt = { kind: 'group' } | { kind: 'rename'; group: CategoryGroup } | { kind: 'person'; group: CategoryGroup } | null;
+/** `attempt`: the tries to save what this sheet adds. */
+type Prompt = { kind: 'group'; attempt: Tries } | { kind: 'rename'; group: CategoryGroup } | { kind: 'person'; group: CategoryGroup; attempt: Tries } | null;
 
+const LIST_END = theme.space(12);
 const KEPT_GROUPS = [SYSTEM_GROUP, MONEY_OWED_GROUP, FEES_GROUP];
 
 export function CategoryListScreen() {
   const router = useRouter();
   const services = useServices();
+  const repo = useRepo();
   const groups = useRows<CategoryGroup>('category_groups');
   const categories = useRows<Category>('categories');
   const [showHidden, setShowHidden] = useState(false);
   const [prompt, setPrompt] = useState<Prompt>(null);
   const { run, error } = useAction();
+  const room = useSyncExternalStore(watchUndo, undoRoom, () => 0);
 
   if (!groups || !categories) return <View style={styles.root} />;
 
@@ -37,6 +44,10 @@ export function CategoryListScreen() {
     categories.filter((c) => c.groupId === g.id && !c.systemKey).sort((a, b) => a.sort - b.sort);
   const shown = (g: CategoryGroup) => catsOf(g).filter((c) => showHidden || !c.hidden);
 
+  const deleteGroup = (g: CategoryGroup) =>
+    withUndo([], () =>
+      undoable(() => services.deleteGroup(g.id), (deleted, isUnsure) => ({ words: groupWords(g.name, isUnsure), undo: () => services.undoGroupDeletion(deleted) })),
+    );
   const moveGroup = (g: CategoryGroup, delta: -1 | 1) => {
     const vis = visibleGroups.map((x) => x.id);
     const neighbour = vis[vis.indexOf(g.id) + delta];
@@ -60,15 +71,15 @@ export function CategoryListScreen() {
   const sortedCats = (g: CategoryGroup) => categories.filter((c) => c.groupId === g.id).sort((a, b) => a.sort - b.sort);
 
   const submit = async (name: string) => {
-    if (prompt?.kind === 'group') await services.createGroup(name);
+    if (prompt?.kind === 'group') await prompt.attempt(() => services.createGroup(name));
     else if (prompt?.kind === 'rename') await services.updateGroup(prompt.group.id, { name });
-    else if (prompt?.kind === 'person') await services.createCategory({ groupId: prompt.group.id, name: `${LENT_PREFIX}${name}` });
+    else if (prompt?.kind === 'person') await prompt.attempt(() => services.createCategory({ groupId: prompt.group.id, name: `${LENT_PREFIX}${name}` }));
   };
 
   return (
     <View style={styles.root}>
       <ScreenHeader title="Categories" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={[styles.content, room > 0 && { paddingBottom: LIST_END + room }]}>
         <View style={styles.toggle}>
           <Text style={styles.toggleLabel}>Show hidden</Text>
           <Switch accessibilityLabel="Show hidden" value={showHidden} onValueChange={setShowHidden} {...switchColors()} />
@@ -93,7 +104,7 @@ export function CategoryListScreen() {
                     onPress={() => void run(async () => void (await services.updateGroup(g.id, { hidden: !g.hidden })))}
                   />
                   {empty ? (
-                    <Tool icon="trash-2" label={`Delete group ${g.name}`} onPress={() => void run(() => services.deleteGroup(g.id))} />
+                    <Tool icon="trash-2" label={`Delete group ${g.name}`} onPress={() => void run(() => deleteGroup(g))} />
                   ) : null}
                 </View>
               </View>
@@ -114,7 +125,7 @@ export function CategoryListScreen() {
               ))}
               <View style={styles.add}>
                 {person ? (
-                  <Button variant="chip" label="Add person" onPress={() => setPrompt({ kind: 'person', group: g })} />
+                  <Button variant="chip" label="Add person" onPress={() => setPrompt({ kind: 'person', group: g, attempt: createTries(repo) })} />
                 ) : (
                   <Button
                     variant="chip"
@@ -127,7 +138,7 @@ export function CategoryListScreen() {
           );
         })}
         <View style={styles.add}>
-          <Button label="New group" onPress={() => setPrompt({ kind: 'group' })} />
+          <Button label="New group" onPress={() => setPrompt({ kind: 'group', attempt: createTries(repo) })} />
         </View>
       </ScrollView>
 
@@ -146,7 +157,7 @@ export function CategoryListScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.bg },
-  content: { paddingBottom: theme.space(12) },
+  content: { paddingBottom: LIST_END },
   toggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space(5), minHeight: 48 },
   toggleLabel: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink2 },
   error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg, paddingHorizontal: theme.space(5), paddingBottom: theme.space(2) },

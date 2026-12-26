@@ -1,7 +1,8 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { Assigned } from '../../data/assigned';
 import { today } from '../../data/serviceUtils';
 import { autoAssign, type AutoAssignStrategy } from '../../domain/autoAssign';
 import { computeBudgetRow } from './rows';
@@ -29,6 +30,8 @@ import { WheresMyMoneySheet } from '../reports/WheresMyMoneySheet';
 import { ReviewCard } from '../review/ReviewCard';
 import { useRows } from '../shared/useRows';
 import { UnfinishedCard } from '../transactions/UnfinishedPayment';
+import { undoable, type UndoWords, undoRoom, watchUndo, withUndo } from '../undo/undoOffer';
+import { assignedWords, autoWords, movedWords } from './undoWords';
 
 type Filter = 'all' | 'under' | 'over';
 type Sheet = { kind: 'assign' | 'move' | 'cover'; id: string } | { kind: 'auto' } | null;
@@ -42,6 +45,9 @@ type Section = {
   total: number;
   owedGroup: boolean;
 };
+
+/** Below the last row, for the Add button. */
+const LIST_END = theme.space(24);
 
 const prevMonth = (m: string) => {
   const idx = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 2;
@@ -59,6 +65,7 @@ export function PlanScreen() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [explain, setExplain] = useState(false);
   const { folded, toggle } = useFoldedGroups();
+  const room = useSyncExternalStore(watchUndo, undoRoom, () => 0);
 
   const { view, transactions } = useBudgetWithRows(month);
   const prev = useBudget(prevMonth(month));
@@ -144,6 +151,11 @@ export function PlanScreen() {
   const sheetCategory = sheet && sheet.kind !== 'auto' ? flat.find((c) => c.id === sheet.id) : undefined;
   const cat = sheetCategory ? rows.get(sheetCategory.id)! : undefined;
 
+  const assign = (words: (isUnsure?: boolean) => UndoWords, run: () => Promise<Assigned | null>) =>
+    withUndo([], () => undoable(run, (done, isUnsure) => done && { words: words(isUnsure), undo: () => services.undoAssigned(done) }), words().done);
+  const seen = (id: string) => view?.rows[id]?.assigned ?? 0;
+  const closeSheet = () => setSheet(null);
+
   const goto = (href: string | { pathname: string; params?: Record<string, string> }) =>
     router.push(href as Href); // routes owned by later tasks are not in the typed route table yet
 
@@ -177,11 +189,12 @@ export function PlanScreen() {
           />
         ) : null}
         <SectionList
+          testID="plan-list"
           sections={sections}
           keyExtractor={(r) => r.id}
           stickySectionHeadersEnabled={false}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, room > 0 && { paddingBottom: LIST_END + room }]}
           ListHeaderComponent={
             <View>
               <UnfinishedCard />
@@ -280,8 +293,8 @@ export function PlanScreen() {
           view={view}
           prev={prev}
           ordered={flat}
-          onApply={(adds) => services.assignMany(month, adds)}
-          onClose={() => setSheet(null)}
+          onApply={(adds) => assign((isUnsure) => autoWords(adds, month, isUnsure), () => services.assignMany(month, adds, seen))}
+          onClose={closeSheet}
         />
       ) : null}
       {view && sheet?.kind === 'assign' && sheetCategory && cat ? (
@@ -293,10 +306,10 @@ export function PlanScreen() {
             available: cat.available,
             needed: sheetCategory.target ? cat.needed : null,
           }}
-          onAssign={async (amount) => void (await services.assign(cat.id, month, amount))}
+          onAssign={(amount) => assign((isUnsure) => assignedWords(amount, cat.name, month, isUnsure), () => services.assign(cat.id, month, amount))}
           onMove={() => setSheet({ kind: 'move', id: cat.id })}
           onCover={() => setSheet({ kind: 'cover', id: cat.id })}
-          onClose={() => setSheet(null)}
+          onClose={closeSheet}
         />
       ) : null}
       {(sheet?.kind === 'move' || sheet?.kind === 'cover') && cat ? (
@@ -304,8 +317,10 @@ export function PlanScreen() {
           mode={sheet.kind}
           category={cat}
           options={all.filter((r) => r.id !== cat.id && (sheet.kind === 'move' || r.available > 0))}
-          onMove={(from, to, amount) => services.moveMoney(from, to, month, amount)}
-          onClose={() => setSheet(null)}
+          onMove={(from, to, amount) =>
+            assign((isUnsure) => movedWords(amount, rows.get(from)!.name, rows.get(to)!.name, month, isUnsure), () => services.moveMoney(from, to, month, amount, seen))
+          }
+          onClose={closeSheet}
         />
       ) : null}
     </KeyboardSpace>
@@ -378,7 +393,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: theme.space(8),
   },
-  listContent: { paddingBottom: theme.space(24) },
+  listContent: { paddingBottom: LIST_END },
   tip: { marginHorizontal: theme.space(4), marginTop: theme.space(3) },
   chips: { flexDirection: 'row', gap: theme.space(2), paddingHorizontal: theme.space(4), paddingTop: theme.space(3.5) },
   needs: {

@@ -1,7 +1,6 @@
-import { getTableColumns } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { type ExistingOpts, isoMs, type Repository, type TableName, UNDONE_FLAG, type UpsertInput } from './repository';
-import { tables } from './schema';
+import { defaultsOf } from './schema';
 
 // In-memory Repository with the same semantics as sqliteRepository (the reference): stamped,
 // strictly increasing updatedAt; one live assignment per (category, month); soft deletes hidden
@@ -13,18 +12,6 @@ type Store = Map<TableName, Map<string, Row>>;
 
 /** Rows hold JSON values only (the target column is JSON): a JSON round trip is a deep copy. */
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-
-/** Column defaults as SQLite applies them: the schema default, else null. */
-const defaultsCache = new Map<TableName, Row>();
-function defaultsOf(table: TableName): Row {
-  let d = defaultsCache.get(table);
-  if (!d) {
-    d = {};
-    for (const [key, col] of Object.entries(getTableColumns(tables[table]))) d[key] = col.hasDefault ? col.default : null;
-    defaultsCache.set(table, d);
-  }
-  return d;
-}
 
 const matches = (row: Row, where: Row) =>
   Object.entries(where).every(([k, v]) => v === undefined || (v === null ? row[k] == null : row[k] === v));

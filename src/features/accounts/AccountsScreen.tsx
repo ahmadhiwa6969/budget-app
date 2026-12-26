@@ -3,12 +3,13 @@ import { type Href, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MONTH_RE } from '../../data/serviceUtils';
+import { createTries, type Tries } from '../../data/unanswered';
 import { moneyOnHand } from '../../domain/balances';
 import { formatMoney } from '../../domain/money';
 import type { Account } from '../../domain/types';
 import { Button } from '../../ui/components';
 import { theme } from '../../ui/theme';
-import { useServices } from '../data';
+import { useRepo, useServices } from '../data';
 import { searchHref } from '../search/SearchScreen';
 import { AccountRow } from './AccountRow';
 import { AddAccountSheet } from './AddAccountSheet';
@@ -24,9 +25,11 @@ export function AccountsScreen({ filter, month }: { filter?: string; month?: str
 function AccountList() {
   const router = useRouter();
   const services = useServices();
+  const repo = useRepo();
   const ledger = useLedger();
   const [showClosed, setShowClosed] = useState(false);
-  const [adding, setAdding] = useState(false);
+  /** The tries to save the account of the sheet that is open. */
+  const [adding, setAdding] = useState<Tries | null>(null);
 
   const model = useMemo(() => {
     if (!ledger) return null;
@@ -110,11 +113,11 @@ function AccountList() {
         ) : null}
 
         <View style={styles.add}>
-          <Button variant="chip" label="Add account" onPress={() => setAdding(true)} />
+          <Button variant="chip" label="Add account" onPress={() => setAdding(() => createTries(repo))} />
         </View>
       </ScrollView>
       {adding ? (
-        <AddAccountSheet onCreate={(input) => services.createAccount(input)} onClose={() => setAdding(false)} />
+        <AddAccountSheet onCreate={(input) => adding(() => services.createAccount(input))} onClose={() => setAdding(null)} />
       ) : null}
     </View>
   );

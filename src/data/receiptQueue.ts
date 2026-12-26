@@ -84,7 +84,7 @@ export function createReceiptQueue({ db, repo, budgetId, openFiles, remote, now 
   /** Deletes from the server, and then here, what the owner removed a day ago. False when there is no connection. */
   async function sweep(): Promise<boolean> {
     const rows = await readBudgetSettings(db, budgetId, RECEIPT_PREFIX);
-    // The web removes in two writes, and was cut off after the first.
+    // The web once removed in two writes, and could be cut off after the first.
     for (const row of rows) if (!row.deleted && readReceipt(row)?.removedAt) await services.finishRemoval(row.id);
 
     const known = await readSettings(db, REMOVED);

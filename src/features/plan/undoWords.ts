@@ -1,0 +1,54 @@
+import { today } from '../../data/serviceUtils';
+import { monthLabel } from '../../domain/forecast';
+import { formatMoney } from '../../domain/money';
+import { isolated } from '../capture/bidi';
+import { count } from '../many/words';
+import type { UndoWords } from '../undo/undoOffer';
+
+// What the undo bar says after an action on the Plan. `isUnsure`, on the web: the server didn't say whether it is done.
+
+const iqd = (amount: number) => formatMoney(amount, 'IQD', { withCode: true });
+/** Names the month unless it is this one. */
+const inMonth = (month: string) => (month === today().slice(0, 7) ? '' : ` in ${monthLabel(month)}`);
+const isDone = (verb: string, isUnsure: boolean) => (isUnsure ? `may be ${verb}` : verb);
+
+export const assignedWords = (amount: number, name: string, month: string, isUnsure = false): UndoWords => ({
+  done: `${iqd(amount)} ${isDone('assigned', isUnsure)} to ${isolated(name)}${inMonth(month)}`,
+  back: 'The assigned amount is as it was.',
+  failed: "The assigned amount couldn't be changed back.",
+});
+
+export const autoWords = (adds: Record<string, number>, month: string, isUnsure = false): UndoWords => {
+  const amounts = Object.values(adds);
+  return {
+    done: `${iqd(amounts.reduce((a, b) => a + b, 0))} ${isDone('assigned', isUnsure)} to ${count(amounts.length, 'category', 'categories')}${inMonth(month)}`,
+    back: 'The assigned amounts are as they were.',
+    failed: "The assigned amounts couldn't be changed back.",
+  };
+};
+
+export const movedWords = (amount: number, from: string, to: string, month: string, isUnsure = false): UndoWords => ({
+  done: `${iqd(amount)} ${isDone('moved', isUnsure)} from ${isolated(from)} to ${isolated(to)}${inMonth(month)}`,
+  back: 'The money is back where it was.',
+  failed: "The move couldn't be undone.",
+});
+
+/** `into`: the category that it was merged into. */
+export function categoryWords(name: string, into: string | null, isUnsure = false): UndoWords {
+  const what = `Category ${isolated(name)}`;
+  const past = into === null ? 'deleted' : `merged into ${isolated(into)}`;
+  return {
+    done: `${what} ${isDone(past, isUnsure)}`,
+    back: `${what} is back.`,
+    failed: `The category ${isolated(name)} couldn't be brought back.`,
+  };
+}
+/** Nothing when all of it is back. */
+export const categoryBackText = (name: string, changed: number): string | undefined =>
+  changed ? `Category ${isolated(name)} is back. ${count(changed, 'payment')} ${changed === 1 ? 'stays as it is' : 'stay as they are'}: changed meanwhile.` : undefined;
+
+export const groupWords = (name: string, isUnsure = false): UndoWords => ({
+  done: `Group ${isolated(name)} ${isDone('deleted', isUnsure)}`,
+  back: `Group ${isolated(name)} is back.`,
+  failed: `The group ${isolated(name)} couldn't be brought back.`,
+});

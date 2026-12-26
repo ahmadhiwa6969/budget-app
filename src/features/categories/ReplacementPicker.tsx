@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button, Sheet } from '../../ui/components';
@@ -13,6 +13,7 @@ export function ReplacementPicker({
   categories,
   groups,
   onConfirm,
+  onDone,
   onClose,
 }: {
   title: string;
@@ -21,16 +22,28 @@ export function ReplacementPicker({
   categories: Category[];
   groups: CategoryGroup[];
   onConfirm: (replacementId: string) => Promise<void>;
+  /** All is done, and the owner still waits for it here. */
+  onDone: () => void;
   onClose: () => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const { run, busy, error } = useAction();
+  const isClosed = useRef(false);
+  const close = () => {
+    isClosed.current = true;
+    onClose();
+  };
+  const confirm = (id: string) =>
+    run(async () => {
+      await onConfirm(id);
+      if (!isClosed.current) onDone();
+    }, onClose);
   const options = categories
     .filter((c) => c.id !== source.id && c.systemKey !== 'rta' && c.systemKey !== 'fx_rate_change')
     .sort((a, b) => a.sort - b.sort);
   const groupName = (id: string) => groups.find((g) => g.id === id)?.name ?? '';
   return (
-    <Sheet visible onClose={onClose}>
+    <Sheet visible onClose={close}>
       <Text style={styles.title}>{title}</Text>
       <ScrollView style={styles.list} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
         {options.map((c) => {
@@ -55,7 +68,7 @@ export function ReplacementPicker({
         <Button
           label={confirmLabel}
           disabled={!picked || busy}
-          onPress={() => picked && run(async () => { await onConfirm(picked); onClose(); })}
+          onPress={() => picked && confirm(picked)}
         />
       </View>
     </Sheet>

@@ -212,7 +212,7 @@ def undone(p: Phone, row: re.Pattern[str], left: int, amount: int) -> None:
         raise Failed(f"Not as before the deletion: {sorted(set(before) ^ set(after))}")
 
 
-def figures(p: Phone) -> list[str]:
+def figures(p: Phone, accounts_at_least: int = 3) -> list[str]:
     """Every amount on Plan and on Accounts, where it ends."""
     tab(p, "Plan")
     p.scroll_back()
@@ -223,7 +223,7 @@ def figures(p: Phone) -> list[str]:
     total = [n.text for n in p.find(re.compile("^IQD "), within="accounts-total")]
     accounts = collect(p, re.compile(r"^[^,]+, −?\$?[\d,.]+$"))
     p.scroll_back()
-    p.expect(len(found) > 10 and total and len(accounts) > 2, f"Too few figures to compare: {found + total + accounts}")
+    p.expect(len(found) > 10 and total and len(accounts) >= accounts_at_least, f"Too few figures to compare: {found + total + accounts}")
     return found + total + accounts
 
 

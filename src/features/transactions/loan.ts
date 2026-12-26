@@ -164,7 +164,7 @@ export function findPerson(kind: LoanKind, typed: string, rows: PeopleRows): Cat
 /**
  * The person's id for the choice, created when new: a "Lent to {name}" category in Money owed, or an
  * "I owe" account in `currency` that starts at 0. Someone already there is used instead (and shown again
- * when hidden or closed), never added twice. `id` is for a new one; generated when omitted.
+ * when hidden or closed), never added twice.
  */
 export async function addPerson(
   repo: Repository,
@@ -172,7 +172,6 @@ export async function addPerson(
   kind: LoanKind,
   typed: string,
   currency: CurrencyCode,
-  id?: string,
 ): Promise<string> {
   const name = personName(kind, typed);
   if (!name) throw new Error('Name is required');
@@ -188,11 +187,11 @@ export async function addPerson(
       return existing.id;
     }
     const group = groups.find((g) => g.name === MONEY_OWED_GROUP) ?? (await services.createGroup(MONEY_OWED_GROUP));
-    return (await services.createCategory({ id, groupId: group.id, name: `${LENT_PREFIX}${name}` })).id;
+    return (await services.createCategory({ groupId: group.id, name: `${LENT_PREFIX}${name}` })).id;
   }
   if (existing) {
     if ((existing as Account).closed) await services.reopenAccount(existing.id);
     return existing.id;
   }
-  return (await services.createAccount({ id, name, type: 'liability', currency, startingBalance: 0 })).id;
+  return (await services.createAccount({ name, type: 'liability', currency, startingBalance: 0 })).id;
 }

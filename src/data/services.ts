@@ -3,7 +3,8 @@ import { billSettingKey, budgetSettingId } from '../domain/budgetSettings';
 import type { CurrencyCode } from '../domain/currency';
 import { toIqd } from '../domain/money';
 import { assertDate, assertInt, assertRate, buildTransfer, isLiabilityTransfer } from '../domain/transfers';
-import type { Account, Assignment, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
+import type { Account, BudgetSetting, Category, Payee, Subtransaction, Transaction, TransferShortcut } from '../domain/types';
+import { type Assigned, changeAssigned, Meanwhile, putBackAssigned } from './assigned';
 import { createCategoryServices } from './categoryServices';
 import { type Deletion, RECONCILED, removeTransaction, restoreDeletion } from './deletion';
 import { createFavouriteServices } from './favouriteServices';
@@ -13,10 +14,12 @@ import { createRateServices } from './rateServices';
 import { moveReceipts } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices, enterBill } from './scheduleServices';
-import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, NO_ANSWER, systemCategory } from './serviceUtils';
+import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
 
+export type { Assigned } from './assigned';
+export type { CategoryDeletion } from './categoryDeletion';
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
-export { type Deletion, NOT_ITS_PHOTOS, RECONCILED, type Undone, UndoRefused } from './deletion';
+export { type Deletion, RECONCILED, type Undone, UndoRefused } from './deletion';
 export type { FavouriteInput, FavouritePatch } from './favouriteServices';
 export type { ScheduleInput, SchedulePatch } from './scheduleServices';
 export type { ImportResult } from './importServices';
@@ -29,8 +32,6 @@ export type AddTransactionInput = {
   time?: string | null;
   amount: number;
   payeeName?: string | null;
-  /** The id of the payee when it is a new one; generated when omitted. */
-  newPayeeId?: string;
   categoryId?: string | null;
   name?: string | null;
   splits?: SplitInput[];
@@ -61,7 +62,7 @@ export type TransactionPatch = Partial<
   force?: boolean;
   /** Finds (case-insensitive) or creates the payee, like addTransaction; '' or null clears it. Overrides payeeId. */
   payeeName?: string | null;
-  /** The payment is shown as one that isn't split. A try to split it whose answer was lost (web) is taken back: give its category too. */
+  /** The payment is shown as one that isn't split. If an earlier save split it, that is taken back: give its category too. */
   isUnsplit?: boolean;
 };
 
@@ -122,6 +123,13 @@ export type TransactionWriters = {
 const TRANSFER_LOCKED = ['amount', 'rateMilli', 'categoryId', 'date', 'time'] as const;
 
 
+/** What was assigned to a category on the screen that the owner decided by. */
+type Seen = (categoryId: string) => number;
+
+const assertMonth = (month: string) => {
+  if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+};
+
 const norm = (s: string) => s.trim().toLowerCase();
 
 /** IQD value of each split; the last absorbs rounding so the values sum to parentIqd. */
@@ -137,8 +145,15 @@ function splitIqd(amounts: number[], currency: CurrencyCode, rateMilli: number, 
 export function createServices(repo: Repository, getRate: (c: CurrencyCode) => number) {
   const rateFor = makeRateFor(getRate);
 
+  /** On the web, what the screens show can be old: when that stopped an action, they read again. */
+  const onPlan = <T>(run: (tx: Repository) => Promise<T>): Promise<T> =>
+    repo.transaction(run).catch((e) => {
+      if (e instanceof Meanwhile) repo.refresh?.();
+      throw e;
+    });
+
   /** Find a payee by case-insensitive trimmed name, creating it if needed; learn a manual category. */
-  async function resolvePayee(tx: Repository, name: string, categoryId: string | null, newId?: string): Promise<Payee> {
+  async function resolvePayee(tx: Repository, name: string, categoryId: string | null): Promise<Payee> {
     const trimmed = name.trim();
     const existing = (await tx.list<Payee>('payees')).find((p) => norm(p.name) === norm(trimmed));
     if (existing) {
@@ -146,8 +161,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         return tx.upsert<Payee>('payees', { ...editable(existing), defaultCategoryId: categoryId });
       return existing;
     }
-    // Only on the web can the id help (entryTries.ts). On the phone it could be that of a payee that was saved with another name.
-    return tx.upsert<Payee>('payees', { ...(tx.isPiecemeal && newId ? { id: newId } : {}), name: trimmed, defaultCategoryId: categoryId });
+    return tx.upsert<Payee>('payees', { name: trimmed, defaultCategoryId: categoryId });
   }
 
   /** A transfer category must exist and cannot be Rate change (Ready to Assign is fine: borrowed money is income). */
@@ -168,11 +182,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     if (sum !== amount) throw new Error(`Split amounts (${sum}) must equal the amount (${amount})`);
   }
 
-  /**
-   * `stored`: the parts there are now. The ones given again keep their row, the others are deleted. On the web a save can end between
-   * any two writes, so the parts come before the row that becomes a split, and new ones before the old ones go: a split always has
-   * parts. Parts of a row that isn't split count for nothing.
-   */
+  /** `stored`: the parts there are now. The ones given again keep their row, the others are deleted. */
   async function writeSplits(
     tx: Repository,
     t: Pick<Transaction, 'id' | 'rateMilli' | 'amountIqd'>,
@@ -213,7 +223,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
     const approved = input.approved ?? true;
     // The category of an automatic captured row is a guess, so the payee does not learn it.
     const learned = categorySource === 'captured' && !approved ? null : categoryId;
-    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned, input.newPayeeId) : null;
+    const payee = input.payeeName?.trim() ? await resolvePayee(tx, input.payeeName, learned) : null;
     const id = input.id ?? uuidv7();
     if (splits) {
       const stored = input.id ? await tx.list<Subtransaction>('subtransactions', { transactionId: id }) : []; // an earlier try's
@@ -256,7 +266,6 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
         categorySource: input.categorySource ?? 'manual',
       }),
     );
-    // Both legs (and the fee) in one write: a single statement on the web, so never one-sided.
     return tx.upsertMany<Transaction>('transactions', rows.map((r) => editable(r)));
   }
 
@@ -264,7 +273,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
   async function rewriteAsTransfer(tx: Repository, transactionId: string, input: AddTransferInput): Promise<Transaction[]> {
     const t = await must<Transaction>(tx, 'transactions', transactionId, 'Transaction');
     if (t.kind !== 'normal') throw new Error('Only a plain transaction can become a transfer');
-    if ((await removeTransaction(tx, t.id, { keepsPhotos: true })).isUnsure) throw new Error(NO_ANSWER);
+    await removeTransaction(tx, t.id, { keepsPhotos: true });
     // The memo goes on both legs, as for any transfer: editing one takes it from the leg the money left.
     const rows = await writeTransfer(tx, { ...input, name: input.name ?? t.name });
     // For its account this leg is the same payment, so its cleared balance stays.
@@ -425,10 +434,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.transaction((tx) => removeTransaction(tx, id, opts));
     },
 
-    /**
-     * Brings back exactly what that deletion took away. Throws UndoRefused, in words for the owner, when it can't come back whole;
-     * after any other error it can be called again (on the web it isn't atomic, see NOT_ITS_PHOTOS).
-     */
+    /** Brings back exactly what that deletion took away. Throws UndoRefused, in words for the owner, when it can't come back whole. */
     undoDeletion(deletion: Deletion): Promise<void> {
       return repo.transaction((tx) => restoreDeletion(tx, deletion));
     },
@@ -515,37 +521,35 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
       return repo.list<TransferShortcut>('transfer_shortcuts');
     },
 
-    /** Sets (replaces) the assigned value for a category in a month. */
-    async assign(categoryId: string, month: string, amountIqd: number): Promise<Assignment> {
-      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+    /** Sets (replaces) the assigned value for a category in a month. This and the two below return null when nothing changes. */
+    async assign(categoryId: string, month: string, amountIqd: number): Promise<Assigned | null> {
+      assertMonth(month);
       assertInt(amountIqd, 'amount');
-      return repo.upsert<Assignment>('assignments', { categoryId, month, amountIqd });
+      return onPlan((tx) => changeAssigned(tx, [{ categoryId, month }], () => [amountIqd]));
     },
 
-    /** Adds each amount to the category's current assignment for the month, atomically. */
-    async assignMany(month: string, adds: Record<string, number>): Promise<void> {
-      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+    /**
+     * Adds each amount to the category's current assignment for the month, atomically. `seen`: what the owner saw assigned to each
+     * category; when that isn't so any more, nothing is written.
+     */
+    async assignMany(month: string, adds: Record<string, number>, seen?: Seen): Promise<Assigned | null> {
+      assertMonth(month);
       for (const v of Object.values(adds)) assertInt(v, 'amount');
-      await repo.transaction(async (tx) => {
-        for (const [categoryId, add] of Object.entries(adds)) {
-          const current = (await tx.list<Assignment>('assignments', { categoryId, month }))[0]?.amountIqd ?? 0;
-          await tx.upsert<Assignment>('assignments', { categoryId, month, amountIqd: current + add });
-        }
-      });
+      const places = Object.keys(adds).map((categoryId) => ({ categoryId, month }));
+      return onPlan((tx) => changeAssigned(tx, places, (was) => places.map((p) => was(p) + adds[p.categoryId]), seen && places.map((p) => seen(p.categoryId))));
     },
 
-    async moveMoney(fromCategoryId: string, toCategoryId: string, month: string, amountIqd: number): Promise<void> {
-      if (!MONTH_RE.test(month)) throw new Error(`Invalid month "${month}" (expected YYYY-MM)`);
+    async moveMoney(fromCategoryId: string, toCategoryId: string, month: string, amountIqd: number, seen?: Seen): Promise<Assigned | null> {
+      assertMonth(month);
       assertInt(amountIqd, 'amount');
       if (fromCategoryId === toCategoryId) throw new Error('Cannot move money to the same category');
-      await repo.transaction(async (tx) => {
-        const current = async (categoryId: string) =>
-          (await tx.list<Assignment>('assignments', { categoryId, month }))[0]?.amountIqd ?? 0;
-        const fromValue = await current(fromCategoryId);
-        const toValue = await current(toCategoryId);
-        await tx.upsert<Assignment>('assignments', { categoryId: fromCategoryId, month, amountIqd: fromValue - amountIqd });
-        await tx.upsert<Assignment>('assignments', { categoryId: toCategoryId, month, amountIqd: toValue + amountIqd });
-      });
+      const [from, to] = [fromCategoryId, toCategoryId].map((categoryId) => ({ categoryId, month }));
+      return onPlan((tx) => changeAssigned(tx, [from, to], (was) => [was(from) - amountIqd, was(to) + amountIqd], seen && [seen(fromCategoryId), seen(toCategoryId)]));
+    },
+
+    /** Takes back one of the three above, whole or not at all. */
+    undoAssigned(assigned: Assigned): Promise<void> {
+      return repo.transaction((tx) => putBackAssigned(tx, assigned));
     },
   };
 }

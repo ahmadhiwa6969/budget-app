@@ -1,8 +1,10 @@
 import { UndoRefused } from '../../data/deletion';
+import { Unanswered } from '../../data/repository';
+import { onceOnly } from '../../data/unanswered';
 import type { Transaction } from '../../domain/types';
 import { timeToAct } from '../../platform/timeToAct';
 
-// The last deletion, or the last change of many payments, which can be undone right now. It lives only in memory, and outlasts the
+// The last deletion, change of many payments or action on the Plan, which can be undone right now. It lives only in memory, and outlasts the
 // screen that did it.
 
 export const UNDO_MS = 8_000;
@@ -14,6 +16,8 @@ export type UndoState = { state: 'offered' | 'undoing' | 'failed' | 'refused'; m
 export type UndoWords = { done: string; back: string; failed: string };
 /** A text says that not all of it could be undone, and why; it can't be tried again. */
 type Undo = () => Promise<void | string>;
+/** Without words it is about one deleted payment. */
+export type Undoable = { undo: Undo; words?: UndoWords };
 type Offer = { ids: string[]; undo: Undo; shown: UndoState; timer?: ReturnType<typeof setTimeout> };
 
 let offer: Offer | null = null;
@@ -24,6 +28,8 @@ const deleting = new Set<string[]>();
 /** Deletions and undos that are being written. */
 const running = new Set<Promise<unknown>>();
 let holds = 0;
+/** Counts the budgets that went. */
+let era = 0;
 const watchers = new Set<() => void>();
 
 const tell = () => [...watchers].forEach((cb) => cb());
@@ -59,6 +65,7 @@ export const isUndoable = (id: string): boolean => [...deleting, ...earlier.map(
 
 /** Closes the offer. When the budget goes too (sign-out, restore), no deletion that is still being written gets one. */
 export function endUndo(): void {
+  era++;
   deleting.clear();
   earlier = [];
   if (offer) set(null);
@@ -89,19 +96,69 @@ function hideAfter(o: Offer, ms: number): void {
   o.timer = setTimeout(() => offer === o && close(), ms);
 }
 
+/** Thrown for an action that wrote nothing. `about` says which it was, for the owner who can't see that any more. */
+export class NotDone extends Error {
+  constructor(message: string, readonly about: string) {
+    super(message);
+  }
+}
+/** Tells that an action failed whose sheet was closed meanwhile; after what the bar says now. */
+export function sayNotDone({ message, about }: NotDone): void {
+  const mine: Offer = { ids: [], undo: async () => undefined, shown: { state: 'refused', message: `Not done: ${about}. ${message}` } };
+  if (offer) earlier.push(mine);
+  else set(mine);
+}
+
+/**
+ * Runs an action for withUndo. `offer` says how to undo what it did, or null for nothing to undo. `isUnsure`, on the web: nobody answered,
+ * so it may be done. The undo finds that out first; and it can be called again after an error, without undoing anything twice: so its `undo`
+ * is one call of a service, and `text` makes the text of what that returns.
+ */
+export async function undoable<D, U>(
+  act: () => Promise<D>,
+  offer: (done: D, isUnsure: boolean) => { undo: () => Promise<U>; text?: (undone: U) => string | undefined; words?: UndoWords } | null,
+): Promise<Undoable | null> {
+  let open: Unanswered | null = null;
+  const done = await act().catch((e) => {
+    if (!(e instanceof Unanswered)) throw e;
+    open = e;
+    return e.result as D;
+  });
+  const o = offer(done, open !== null);
+  if (!o) return null;
+  const undo = onceOnly(o.undo);
+  const settle = async () => {
+    const state = open ? await open.settle() : 'done';
+    if (state === 'unknown') throw new UndoRefused('This was changed on another device meanwhile, so it is left as it is.');
+    if (state === 'done') open = null;
+    return state;
+  };
+  return {
+    words: o.words,
+    undo: async () => {
+      if ((await settle()) === 'never') return;
+      const undone = await undo();
+      return o.text?.(undone);
+    },
+  };
+}
+
+/** What the bar says when nobody answered the undo itself. */
+export const MAYBE_UNDONE = "The server didn't answer, so this may be undone already. You can safely try again.";
+
 /**
  * Runs `remove`, which deletes or changes the rows `ids` and returns how to undo that (null when it did nothing), and then offers the
- * undo. Throws what `remove` throws.
+ * undo. Throws what `remove` throws; with `about`, as NotDone.
  */
-export async function withUndo(ids: string[], remove: () => Promise<Undo | { undo: Undo; words: UndoWords } | null>): Promise<void> {
+export async function withUndo(ids: string[], remove: () => Promise<Undo | Undoable | null>, about?: string): Promise<void> {
   if (holds > 0) return void (await track(remove()));
   deleting.add(ids);
   let result: Awaited<ReturnType<typeof remove>>;
   try {
     result = await track(remove());
   } catch (e) {
-    deleting.delete(ids);
-    throw e;
+    const isStill = deleting.delete(ids);
+    throw isStill && about ? new NotDone(e instanceof Error ? e.message : String(e), about) : e;
   }
   if (!deleting.delete(ids) || !result) return; // ended meanwhile, or nothing to undo
   const { undo, words } = typeof result === 'function' ? { undo: result, words: undefined } : result;
@@ -134,14 +191,24 @@ export async function takeUndo(): Promise<boolean> {
     const partly = await track(mine.undo());
     if (partly) return say({ state: 'refused', message: partly });
   } catch (e) {
-    return say({ state: e instanceof UndoRefused ? 'refused' : 'failed', message: e instanceof Error ? e.message : String(e) });
+    return say({ state: e instanceof UndoRefused ? 'refused' : 'failed', message: e instanceof Unanswered ? MAYBE_UNDONE : e instanceof Error ? e.message : String(e) });
   }
   earlier = earlier.filter((o) => o !== mine);
   if (offer === mine) close();
   return true;
 }
 
-// ---------- What covers the bottom of the screen ----------
+// ---------- The bottom of the screen ----------
+
+let barHeight = 0;
+/** The bar tells how high it is, 0 when there is none. */
+export function setUndoHeight(height: number): void {
+  if (height === barHeight) return;
+  barHeight = height;
+  tell();
+}
+/** The room that a list leaves below its last row, so that the bar doesn't cover it. */
+export const undoRoom = (): number => barHeight;
 
 const covers = new Set<{ height: number }>();
 

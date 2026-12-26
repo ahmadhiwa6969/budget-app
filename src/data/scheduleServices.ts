@@ -21,21 +21,15 @@ export type ScheduleInput = {
   remind: boolean;
   /** An existing transaction (either leg of a transfer) that is occurrence 0; the schedule then starts at index 1. */
   firstTransactionId?: string;
-  /** Caller-chosen id, without `firstTransactionId`; generated when omitted. */
-  id?: string;
-  /** See AddTransactionInput. */
-  newPayeeId?: string;
-  /** Web: an earlier try can have written the schedule and what it enters. All of it gets what is given now, and the rest goes. */
-  isAgain?: boolean;
 };
 
-export type SchedulePatch = Partial<Omit<ScheduleInput, 'firstTransactionId' | 'id' | 'newPayeeId' | 'isAgain'>>;
+export type SchedulePatch = Partial<Omit<ScheduleInput, 'firstTransactionId'>>;
 
 /** The transaction-scoped writers and payee lookup of createServices. */
 export type ScheduleWriters = {
   writeTransaction(tx: Repository, input: AddTransactionInput): Promise<Transaction>;
   writeTransfer(tx: Repository, input: AddTransferInput): Promise<Transaction[]>;
-  resolvePayee(tx: Repository, name: string, categoryId: string | null, newId?: string): Promise<Payee>;
+  resolvePayee(tx: Repository, name: string, categoryId: string | null): Promise<Payee>;
 };
 
 /** The stored fields of a schedule that a caller sets (counting fields excluded). */
@@ -84,18 +78,18 @@ const wasUndone = (t: Transaction) => t.deleted && t.flag === UNDONE_FLAG;
  * Writes one occurrence, dated `date`, under its deterministic id(s); returns how many were written
  * (0 or 1, a transfer counting once). An occurrence whose row exists, live or soft-deleted, is never
  * rewritten: a deleted or edited entry stays that way. The caller counts the occurrence either way.
- * The exceptions are a row that a restore undid (see UNDONE_FLAG), and `isAgain` (see ScheduleInput).
+ * The exception is a row that was undone (see UNDONE_FLAG).
  */
 async function enterOccurrence(
   tx: Repository,
   writers: ScheduleWriters,
   s: ScheduledTransaction,
   occ: Occurrence,
-  opts: { date: string; approved: boolean; isAgain?: boolean },
+  opts: { date: string; approved: boolean },
 ): Promise<number> {
   const id = occurrenceId(s.id, occ.date);
   const peerId = occurrenceId(s.id, occ.date, 'to');
-  const blocks = (t: Transaction | null) => !opts.isAgain && t !== null && !wasUndone(t);
+  const blocks = (t: Transaction | null) => t !== null && !wasUndone(t);
   if (blocks(await tx.getIncludingDeleted<Transaction>('transactions', id))) return 0;
   if (s.transferAccountId !== null && blocks(await tx.getIncludingDeleted<Transaction>('transactions', peerId))) return 0;
 
@@ -164,8 +158,19 @@ export async function enterBill(tx: Repository, writers: ScheduleWriters, schedu
 
 /** Scheduled transactions: create/edit/skip/enter now, and auto-entering due occurrences (spread into createServices). */
 export function createScheduleServices(repo: Repository, writers: ScheduleWriters) {
-  async function payeeIdFor(tx: Repository, name: string | null | undefined, newId?: string): Promise<string | null> {
-    return name?.trim() ? (await writers.resolvePayee(tx, name, null, newId)).id : null;
+  async function payeeIdFor(tx: Repository, name: string | null | undefined): Promise<string | null> {
+    return name?.trim() ? (await writers.resolvePayee(tx, name, null)).id : null;
+  }
+
+  /**
+   * A schedule with an occurrence to come. `seen`: the enteredCount that the owner saw. With another one that occurrence is done already, here
+   * by a try that nobody answered or on another device, and the next one isn't what was meant.
+   */
+  async function nextOf(tx: Repository, id: string, seen: number | undefined): Promise<ScheduledTransaction & { nextDate: string }> {
+    const s = await must<ScheduledTransaction>(tx, 'scheduled_transactions', id, 'Schedule');
+    if (seen !== undefined && s.enteredCount !== seen) throw new Error('This was entered or skipped already. Please look again.');
+    if (s.nextDate === null) throw new Error('This schedule has finished');
+    return { ...s, nextDate: s.nextDate };
   }
 
   /** Enters every due occurrence (≤ today, 60-day rule) and saves the advanced counters. */
@@ -174,22 +179,20 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     s: ScheduledTransaction,
     today: string,
     approved: boolean,
-    isAgain = false,
   ): Promise<{ schedule: ScheduledTransaction; entered: number }> {
     const plan = planCatchUp(s, today);
     let entered = 0;
-    for (const occ of plan.enter) entered += await enterOccurrence(tx, writers, s, occ, { date: occ.date, approved, isAgain });
+    for (const occ of plan.enter) entered += await enterOccurrence(tx, writers, s, occ, { date: occ.date, approved });
     if (plan.nextIndex === s.enteredCount) return { schedule: s, entered };
     return { schedule: await saveCounts(tx, s, plan.nextIndex), entered };
   }
 
   /**
    * Saves the schedule whose occurrence 0 is the stored transaction `firstId`, then links that row
-   * (both legs of a transfer). Safe to repeat after a part-way failure (web writes are not atomic)
-   * and on a second device: the id comes from the transaction, and the schedule is written already
+   * (both legs of a transfer). Safe to repeat, also on a second device: the id comes from the transaction, and the schedule is written already
    * past occurrence 0, so it is never due for a row the user has recorded.
    */
-  async function saveFromFirst(tx: Repository, fields: ScheduleFields, firstId: string, isAgain: boolean): Promise<ScheduledTransaction> {
+  async function saveFromFirst(tx: Repository, fields: ScheduleFields, firstId: string): Promise<ScheduledTransaction> {
     const first = await must<Transaction>(tx, 'transactions', firstId, 'Transaction');
     const peer = first.transferPeerId ? await tx.get<Transaction>('transactions', first.transferPeerId) : null;
     const rows = peer ? [first, peer] : [first];
@@ -207,7 +210,7 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
       enteredCount: 1,
       nextDate: occurrenceAt({ ...fields, anchorDay }, 1),
     };
-    if (stored && !isAgain) {
+    if (stored) {
       const entered = await tx.list<Transaction>('transactions', { scheduleId: stored.id });
       if (stored.enteredCount !== 1 || entered.some((t) => rows.every((r) => r.id !== t.id))) {
         // Already running (entered, skipped or re-anchored since): its dates and counters stand.
@@ -222,20 +225,6 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     } as UpsertInput<ScheduledTransaction>);
     for (const row of rows) await tx.upsert<Transaction>('transactions', { ...editable(row), scheduleId: s.id });
     return s;
-  }
-
-  /** The rows that an earlier try entered on other dates, or as the other leg of a transfer that is now a payment. */
-  async function dropOthers(tx: Repository, s: ScheduledTransaction, firstId: string | undefined): Promise<void> {
-    const entered = await tx.list<Transaction>('transactions', { scheduleId: s.id });
-    const first = entered.find((t) => t.id === firstId);
-    const own = new Set([firstId, first?.transferPeerId]);
-    for (let n = first ? 1 : 0; n < s.enteredCount; n++) {
-      const date = occurrenceAt(s, n);
-      if (date === null) break;
-      own.add(occurrenceId(s.id, date));
-      if (s.transferAccountId !== null) own.add(occurrenceId(s.id, date, 'to'));
-    }
-    for (const t of entered) if (!own.has(t.id)) await tx.softDelete('transactions', t.id);
   }
 
   return {
@@ -260,18 +249,16 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
           remind: input.remind,
         };
         await validate(tx, fields);
-        if (fields.transferAccountId === null) fields.payeeId = await payeeIdFor(tx, input.payeeName, input.newPayeeId);
+        if (fields.transferAccountId === null) fields.payeeId = await payeeIdFor(tx, input.payeeName);
         const s = input.firstTransactionId
-          ? await saveFromFirst(tx, fields, input.firstTransactionId, input.isAgain ?? false)
+          ? await saveFromFirst(tx, fields, input.firstTransactionId)
           : await tx.upsert<ScheduledTransaction>('scheduled_transactions', {
-              ...(input.id ? { id: input.id } : {}),
               ...fields,
               anchorDay: anchorOf(fields.startDate),
               enteredCount: 0,
               nextDate: fields.startDate,
             });
-        const { schedule } = await catchUp(tx, s, today, true, input.isAgain);
-        if (input.isAgain) await dropOthers(tx, schedule, input.firstTransactionId);
+        const { schedule } = await catchUp(tx, s, today, true);
         await also?.();
         return schedule;
       });
@@ -331,20 +318,18 @@ export function createScheduleServices(repo: Repository, writers: ScheduleWriter
     },
 
     /** Passes over the next occurrence without a transaction (it still counts toward maxCount). */
-    async skipNext(id: string): Promise<ScheduledTransaction> {
+    async skipNext(id: string, seen?: number): Promise<ScheduledTransaction> {
       return repo.transaction(async (tx) => {
-        const s = await must<ScheduledTransaction>(tx, 'scheduled_transactions', id, 'Schedule');
-        if (s.nextDate === null) throw new Error('This schedule has finished');
+        const s = await nextOf(tx, id, seen);
         return saveCounts(tx, s, s.enteredCount + 1);
       });
     },
 
     /** Enters the next occurrence now: dated `today`, approved, with the id of its scheduled date. */
-    async enterNow(id: string, today: string = localToday()): Promise<ScheduledTransaction> {
+    async enterNow(id: string, today: string = localToday(), seen?: number): Promise<ScheduledTransaction> {
       assertDate(today);
       return repo.transaction(async (tx) => {
-        const s = await must<ScheduledTransaction>(tx, 'scheduled_transactions', id, 'Schedule');
-        if (s.nextDate === null) throw new Error('This schedule has finished');
+        const s = await nextOf(tx, id, seen);
         await enterOccurrence(tx, writers, s, { index: s.enteredCount, date: s.nextDate }, { date: today, approved: true });
         return saveCounts(tx, s, s.enteredCount + 1);
       });

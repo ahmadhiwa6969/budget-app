@@ -161,7 +161,7 @@ describe('what a message becomes', () => {
     const [id] = post(queued());
     await drain();
     await withUndo([id], async () => {
-      const change = (await s.services.changeCategory([id], s.cat('Fuel'))).undo!;
+      const change = await s.services.changeCategory([id], s.cat('Fuel'));
       await drain();
       return async () => void (await s.services.undoCategoryChange(change));
     });
