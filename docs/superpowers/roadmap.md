@@ -247,8 +247,9 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
   dollars, a loan and its return, a favourite, an edit and a delete. `bill`: Android's question, reminders the day before and on the day (the
   phone's clock is moved), a tap opens the bill, entered once. `looks`: dark, gesture navigation, text at 1.3, both widgets.
 - `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
-- **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting"; fingerprint; a maker's own Android (battery rules,
-  launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since the emulator has no app that saves a shared file.
+- **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";
+  fingerprint; a maker's own Android (battery rules, launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since
+  the emulator has no app that saves a shared file.
 - A swipe with the finger on a field, words broken or cut off in the tabs and on the widget's chips, and a permission that isn't in its list fail
   the run too. `WRONG` in the log: a fault in how something looks; the journey goes on, and fails at its end.
 - Solved: the first press on Continue that did nothing. It never reached the app. Android's launcher draws the navigation bar in a window of its
