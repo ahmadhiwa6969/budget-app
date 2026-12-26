@@ -13,6 +13,9 @@ import { editHref, useToggleCleared } from '../accounts/registerActions';
 import { RegisterRow } from '../accounts/RegisterRow';
 import { useLedger } from '../accounts/useLedger';
 import { ScreenHeader } from '../categories/ScreenHeader';
+import { ManyBar } from '../many/ManyBar';
+import { SelectButton, SelectionHeader } from '../many/SelectionHeader';
+import { choiceOf, useSelection } from '../many/useSelection';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
 import { dateLabel } from '../transactions/format';
@@ -101,6 +104,9 @@ export function SearchScreen() {
     return out;
   }, [result, ledger]);
 
+  const rows = useMemo(() => data.flatMap((i) => (i.kind === 'row' ? [i.item.tx] : [])), [data]);
+  const selection = useSelection(result && ledger ? rows : null);
+
   const { run, busy, error } = useAction();
   const exportResults = () => {
     if (!result || !ledger || !subtransactions || !groups) return;
@@ -137,7 +143,11 @@ export function SearchScreen() {
 
   return (
     <KeyboardSpace style={styles.root}>
-      <ScreenHeader title="Search" onBack={() => router.back()} />
+      {selection.isOn ? (
+        <SelectionHeader selection={selection} />
+      ) : (
+        <ScreenHeader title="Search" onBack={() => router.back()} right={rows.length ? <SelectButton selection={selection} /> : null} />
+      )}
       <TextInput
         testID="search-input"
         accessibilityLabel={SEARCH_LABEL}
@@ -179,12 +189,14 @@ export function SearchScreen() {
               ) : (
                 <RegisterRow
                   item={item.item}
+                  {...choiceOf(selection, item.item.tx.id)}
                   onToggleCleared={() => toggle(item.item.tx)}
                   onPress={() => router.push(editHref(item.item.tx.id))}
                 />
               )
             }
           />
+          <ManyBar selection={selection} ledger={ledger} />
         </>
       ) : null}
     </KeyboardSpace>

@@ -1,4 +1,4 @@
-import type { CurrencyCode } from './currency';
+import { CURRENCIES, type CurrencyCode } from './currency';
 import { MONEY_OWED_GROUP } from './starterCategories';
 import type { Account, Category, CategoryGroup, Transaction } from './types';
 
@@ -76,7 +76,8 @@ export function totalsOf(payments: Payment[], accounts: Account[]): { net: Total
     const currency = currencies.get(t.accountId) ?? 'IQD';
     sums.set(currency, (sums.get(currency) ?? 0) + (isTransfer ? Math.abs(t.amount) : t.amount));
   }
-  const list = (sums: Map<CurrencyCode, number>) => [...sums].map(([currency, amount]) => ({ currency, amount }));
+  const list = (sums: Map<CurrencyCode, number>) =>
+    (Object.keys(CURRENCIES) as CurrencyCode[]).flatMap((currency) => (sums.has(currency) ? [{ currency, amount: sums.get(currency)! }] : []));
   return { net: list(net), moved: list(moved), transfers };
 }
 

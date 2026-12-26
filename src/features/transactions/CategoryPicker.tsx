@@ -133,11 +133,12 @@ export function CategoryList({
   );
 }
 
-export function CategoryPicker({ onClose, ...props }: CategoryListProps & { onClose: () => void }) {
+export function CategoryPicker({ onClose, title = 'Category', note, ...props }: CategoryListProps & { onClose: () => void; title?: string; note?: React.ReactNode }) {
   return (
     <Sheet visible onClose={onClose}>
       <View testID="category-picker">
-        <Text style={styles.title}>Category</Text>
+        <Text style={styles.title}>{title}</Text>
+        {note}
         <CategoryList {...props} />
       </View>
     </Sheet>
