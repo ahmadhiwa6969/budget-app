@@ -69,7 +69,7 @@ export function RegisterRow({
       </Pressable>
       <Pressable
         accessibilityRole={isChoosing ? 'checkbox' : 'button'}
-        accessibilityState={isChoosing ? { checked: isChosen } : undefined}
+        aria-checked={isChosen ?? undefined} // a browser takes no accessibilityState
         accessibilityLabel={`${item.title}, ${amount}, ${detail}${tx.kind === 'split' && item.needsCategory ? `, ${item.label}` : ''}${hasPhoto ? ', has a photo' : ''}${pending ? `, ${pending}` : ''}`}
         onPress={isChoosing ? onChoose : onPress}
         onLongPress={onChoose}
