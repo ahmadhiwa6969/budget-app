@@ -63,10 +63,14 @@ reviews → APK → merge to main after tests pass.
 - 4k: undoing the first amount of a category in a month leaves a row of 0, which counts as none, instead of deleting it.
 - 4k: a payment that got another category after the deletion of its own keeps it when the deletion is undone; the bar counts such payments.
 - 4k: a group can be deleted only when it is empty, as before.
-- 4k, web only: deleting a category is several requests. When one fails, the sheet stays, says so, and goes on from there when tried again; Undo is offered once
-  the sheet is closed. Leaving the page with the browser's Back in between offers none.
-- 4k, web only: as in 4j, a change by another device in the moment between reading an amount and writing it is lost, and a request that arrives
-  only after the server was asked isn't noticed.
+- 4k, web only: an action on assigned amounts is one write. The sheet closes also when nobody answered: the bar says `may be …`, and Undo asks the
+  server what became of it. An action never goes on in another sheet; one that fails after its sheet was closed is told in the bar (`Not done: …`).
+- 4k, web only: deleting a category is several requests. When one fails, the sheet stays, says why, and goes on when tried again there, to the same
+  category only. Closing it offers Undo at once; deleting anew after that is a new action, and its Undo covers only what it did itself.
+- 4k, web only: the assigned rows of a deleted category stay, at 0. Money that another device gives it at that moment is moved too, or is ready to assign again.
+- 4j and 4k, web only: a write is known by the times it carried. When another device was newer at one of the rows, the action starts again from what is there,
+  three times at most. Still lost: a change by another device between reading an amount and the reading of its time just before the write; and a request that
+  arrives only after the server was asked isn't noticed.
 - Seen in 4k, older than it: on a small phone with text at 1.5, a long category name beside a nine-digit amount breaks within a word on the Plan (`Registr|ation`).
 - 4k: a category's deletion and its Undo count as a change of its payments, so they are the last changed ones.
 - 4j: reconciled payments are never deleted among many; the form still deletes one, after its own warning.
