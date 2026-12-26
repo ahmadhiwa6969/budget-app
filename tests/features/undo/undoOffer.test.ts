@@ -1,5 +1,5 @@
 import { UndoRefused } from '../../../src/data/deletion';
-import { closeUndo, currentUndo, deleteWithUndo, endUndo, holdUndo, isUndoable, takeUndo, UNDO_MS, watchUndo } from '../../../src/features/undo/undoOffer';
+import { closeUndo, currentUndo, withUndo, endUndo, holdUndo, isUndoable, takeUndo, UNDO_MS, watchUndo } from '../../../src/features/undo/undoOffer';
 
 let mockMs: number | Promise<number> = 8_000;
 jest.mock('../../../src/platform/timeToAct', () => ({ timeToAct: async () => mockMs }));
@@ -18,7 +18,7 @@ afterEach(() => {
 
 test('offers the undo for eight seconds, and keeps what was deleted undoable from before the deletion until then', async () => {
   let duringDeletion = false;
-  await deleteWithUndo(['a', 'b'], async () => {
+  await withUndo(['a', 'b'], async () => {
     duringDeletion = isUndoable('a') && isUndoable('b');
     expect(currentUndo()).toBeNull();
     return async () => {};
@@ -31,9 +31,21 @@ test('offers the undo for eight seconds, and keeps what was deleted undoable fro
   expect([currentUndo(), isUndoable('a')]).toEqual([null, false]);
 });
 
+test('can have words of its own; an undo that could not do all of it says so, and is over', async () => {
+  const words = { done: '3 payments changed', back: '3 payments changed back.', failed: "The payments couldn't be changed back." };
+  const undo = jest.fn(async (): Promise<string | void> => '2 payments are back. 1 is not.');
+  await withUndo(['a'], async () => ({ undo, words }));
+  expect(currentUndo()).toEqual({ state: 'offered', message: null, words });
+  expect(await takeUndo()).toBe(false);
+  expect(currentUndo()).toEqual({ state: 'refused', message: '2 payments are back. 1 is not.', words });
+  expect(await takeUndo()).toBe(false);
+  closeUndo();
+  expect([currentUndo(), undo.mock.calls.length]).toEqual([null, 1]);
+});
+
 test('stays longer for someone who needs longer', async () => {
   mockMs = 30_000;
-  await deleteWithUndo(['a'], gone());
+  await withUndo(['a'], gone());
   await jest.advanceTimersByTimeAsync(29_000);
   expect(currentUndo()).not.toBeNull();
   await jest.advanceTimersByTimeAsync(2_000);
@@ -44,7 +56,7 @@ test('undoes once, however often it is pressed, and then the offer is gone', asy
   const undo = jest.fn(async () => {});
   const seen: (string | undefined)[] = [];
   const off = watchUndo(() => seen.push(currentUndo()?.state));
-  await deleteWithUndo(['a'], gone(undo));
+  await withUndo(['a'], gone(undo));
   const [first, second] = [takeUndo(), takeUndo()];
   expect(currentUndo()?.state).toBe('undoing');
   expect(await Promise.all([first, second])).toEqual([true, false]);
@@ -58,7 +70,7 @@ test('undoes once, however often it is pressed, and then the offer is gone', asy
 test('an undo that is slow is not timed out, and one that fails says so and stays to be tried again', async () => {
   let fail: (e: Error) => void = () => {};
   const undo = jest.fn(() => new Promise<void>((_, no) => (fail = no)));
-  await deleteWithUndo(['a'], gone(undo));
+  await withUndo(['a'], gone(undo));
   const run = takeUndo();
   await jest.advanceTimersByTimeAsync(60_000);
   expect(currentUndo()?.state).toBe('undoing');
@@ -76,7 +88,7 @@ test('one that is refused can only be closed', async () => {
   const undo = jest.fn(async () => {
     throw new UndoRefused('Card is closed now.');
   });
-  await deleteWithUndo(['a'], gone(undo));
+  await withUndo(['a'], gone(undo));
   await takeUndo();
   expect(currentUndo()).toEqual({ state: 'refused', message: 'Card is closed now.' });
   expect(await takeUndo()).toBe(false);
@@ -86,16 +98,16 @@ test('one that is refused can only be closed', async () => {
 });
 
 test('a deletion that fails offers nothing, and leaves an earlier offer alone', async () => {
-  await deleteWithUndo(['a'], gone());
-  await expect(deleteWithUndo(['b'], async () => Promise.reject(new Error('no')))).rejects.toThrow('no');
+  await withUndo(['a'], gone());
+  await expect(withUndo(['b'], async () => Promise.reject(new Error('no')))).rejects.toThrow('no');
   expect([currentUndo()?.state, isUndoable('a'), isUndoable('b')]).toEqual(['offered', true, false]);
 });
 
 test('the next deletion takes the place of the one before, with the full time', async () => {
   const [one, two] = [jest.fn(async () => {}), jest.fn(async () => {})];
-  await deleteWithUndo(['a'], gone(one));
+  await withUndo(['a'], gone(one));
   await jest.advanceTimersByTimeAsync(6_000);
-  await deleteWithUndo(['b'], gone(two));
+  await withUndo(['b'], gone(two));
   expect([isUndoable('a'), isUndoable('b')]).toEqual([false, true]);
   await jest.advanceTimersByTimeAsync(6_000);
   await takeUndo();
@@ -106,9 +118,9 @@ test('the next deletion takes the place of the one before, with the full time', 
 async function undoingThenAnother() {
   let end: { fail: (e: Error) => void; done: () => void } = null!;
   const undo = jest.fn(() => new Promise<void>((done, fail) => (end = { fail, done })));
-  await deleteWithUndo(['a'], gone(undo));
+  await withUndo(['a'], gone(undo));
   const run = takeUndo();
-  await deleteWithUndo(['b'], gone());
+  await withUndo(['b'], gone());
   return { undo, run, end };
 }
 
@@ -135,9 +147,9 @@ test.each([
 });
 
 test('one that failed already waits behind the next deletion too, and one that works is never heard of again', async () => {
-  await deleteWithUndo(['a'], gone(async () => Promise.reject(new Error('no'))));
+  await withUndo(['a'], gone(async () => Promise.reject(new Error('no'))));
   await takeUndo();
-  await deleteWithUndo(['b'], gone());
+  await withUndo(['b'], gone());
   expect(currentUndo()?.state).toBe('offered');
   closeUndo();
   expect(currentUndo()).toMatchObject({ state: 'failed', isEarlier: true });
@@ -162,7 +174,7 @@ test('ending it also silences an undo that fails later', async () => {
 
 test('while it is held (signing out) the offer is gone, a deletion opens none, and what runs already is waited for', async () => {
   let done: () => void = () => {};
-  await deleteWithUndo(['a'], gone(() => new Promise<void>((yes) => (done = yes))));
+  await withUndo(['a'], gone(() => new Promise<void>((yes) => (done = yes))));
   const run = takeUndo();
   const steps: string[] = [];
   const hold = holdUndo();
@@ -175,27 +187,27 @@ test('while it is held (signing out) the offer is gone, a deletion opens none, a
   await settle();
   expect(steps).toEqual(['settled']);
   let deleted: (undo: () => Promise<void>) => void = () => {};
-  const across = deleteWithUndo(['c'], () => new Promise((yes) => (deleted = yes)));
-  await deleteWithUndo(['b'], gone());
+  const across = withUndo(['c'], () => new Promise((yes) => (deleted = yes)));
+  await withUndo(['b'], gone());
   expect(currentUndo()).toBeNull();
   hold.release();
   deleted(async () => {}); // begun while it was held: the budget may be gone
   await across;
   expect(currentUndo()).toBeNull();
-  await deleteWithUndo(['d'], gone());
+  await withUndo(['d'], gone());
   expect(currentUndo()?.state).toBe('offered');
 });
 
 test('ending it (signing out, a restore) also ends the offer of a deletion that is still going on', async () => {
   let done: (undo: () => Promise<void>) => void = () => {};
-  const deletion = deleteWithUndo(['a'], () => new Promise((yes) => (done = yes)));
+  const deletion = withUndo(['a'], () => new Promise((yes) => (done = yes)));
   endUndo();
   expect(isUndoable('a')).toBe(false);
   done(async () => {});
   await deletion;
   await settle();
   expect(currentUndo()).toBeNull();
-  await deleteWithUndo(['b'], gone());
+  await withUndo(['b'], gone());
   endUndo();
   expect([currentUndo(), isUndoable('b')]).toEqual([null, false]);
   expect(await takeUndo()).toBe(false);

@@ -18,7 +18,7 @@ import { createServices, type Services } from '../../../src/data/services';
 import { clearOutbox, createSqliteRepository, readOutbox } from '../../../src/data/sqliteRepository';
 import type { Transaction } from '../../../src/domain/types';
 import { SessionProvider, useSession, type Session } from '../../../src/features/session';
-import { currentUndo, deleteWithUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
+import { currentUndo, withUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 
 let services: Services;
 let id = '';
@@ -48,7 +48,7 @@ async function mount() {
 }
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 const remove = () =>
-  deleteWithUndo([id], async () => {
+  withUndo([id], async () => {
     const deletion = await services.deleteTransaction(id);
     return () => services.undoDeletion(deletion);
   });
@@ -70,17 +70,17 @@ test('the offer ends at once, and none can be opened while the server is asked, 
   expect(client.auth.signOut).toHaveBeenCalledTimes(1); // it hangs there
   expect(currentUndo()).toBeNull();
   expect(await takeUndo()).toBe(false);
-  await deleteWithUndo(['x'], async () => async () => {});
+  await withUndo(['x'], async () => async () => {});
   expect(currentUndo()).toBeNull();
   await act(async () => (answer(), await leaving));
-  await deleteWithUndo(['y'], async () => async () => {}); // the next account has its own
+  await withUndo(['y'], async () => async () => {}); // the next account has its own
   expect(currentUndo()?.state).toBe('offered');
 });
 
 test('an undo that is running is waited for, and counts as a change that was not sent', async () => {
   const { client, out, db } = await mount();
   let go: () => void = () => {};
-  await deleteWithUndo([id], async () => {
+  await withUndo([id], async () => {
     const deletion = await services.deleteTransaction(id);
     return async () => {
       await new Promise<void>((yes) => (go = yes));

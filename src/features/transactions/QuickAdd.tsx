@@ -19,7 +19,7 @@ import { NO_REPEAT, type RepeatDraft } from '../schedules/repeatDraft';
 import { useSession } from '../session';
 import { useAction } from '../shared/useAction';
 import { useLeaveOnce } from '../shared/useLeaveOnce';
-import { deleteWithUndo, legsOf } from '../undo/undoOffer';
+import { withUndo, legsOf } from '../undo/undoOffer';
 import { claimLatePhoto, draftPhotoOf } from './draftPhotos';
 import { EntryForm, type FormCommon } from './EntryForm';
 import { useEntrySave } from './entrySave';
@@ -318,7 +318,7 @@ function DeleteButton({
     run(async () => {
       deleting.current = true;
       try {
-        await deleteWithUndo(legsOf(tx), async () => {
+        await withUndo(legsOf(tx), async () => {
           const deletion = await services.deleteTransaction(tx.id, { force: reconciled });
           return () => services.undoDeletion(deletion);
         });

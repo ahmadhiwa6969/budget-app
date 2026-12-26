@@ -43,7 +43,7 @@ import { createSqliteRepository } from '../../../src/data/sqliteRepository';
 import type { Repository } from '../../../src/data/repository';
 import { today } from '../../../src/data/serviceUtils';
 import type { Transaction } from '../../../src/domain/types';
-import { currentUndo, deleteWithUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
+import { currentUndo, withUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 
 let services: Services;
 let repo: Repository;
@@ -82,7 +82,7 @@ const bar = () => screen.queryByTestId('undo-bar');
 const bottom = () => (StyleSheet.flatten(screen.getByTestId('undo-place').props.style) as { bottom: number }).bottom;
 const remove = async (undo?: () => Promise<void>) =>
   act(() =>
-    deleteWithUndo([ids.tx], async () => {
+    withUndo([ids.tx], async () => {
       const deletion = await services.deleteTransaction(ids.tx);
       return undo ?? (() => services.undoDeletion(deletion));
     }),
@@ -166,7 +166,7 @@ test('says when it fails, and can be tried again; what can never work can only b
 
   await act(async () => services.undoDeletion(await services.deleteTransaction((await live())[0]))); // leave the budget as it is
   const { UndoRefused } = require('../../../src/data/deletion');
-  await act(() => deleteWithUndo(['x'], async () => async () => Promise.reject(new UndoRefused('Card is closed now.'))));
+  await act(() => withUndo(['x'], async () => async () => Promise.reject(new UndoRefused('Card is closed now.'))));
   await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
   expect(await screen.findByText('Card is closed now.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
@@ -174,14 +174,45 @@ test('says when it fails, and can be tried again; what can never work can only b
   expect(bar()).toBeNull();
 });
 
+test('many payments: its own words, for each thing that can come of it', async () => {
+  await open('/reports');
+  const { manyWords } = require('../../../src/features/many/words');
+  const words = manyWords('delete', 12);
+  const undo = jest.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce(undefined);
+  await act(() => withUndo(['x'], async () => ({ undo, words })));
+  expect(screen.getByText('12 payments deleted')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText("The payments couldn't be brought back.")).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(bar()).toBeNull());
+  expect(announced).toHaveBeenLastCalledWith('12 payments brought back.');
+  await act(() => withUndo(['x'], async () => ({ undo: async () => "10 payments are back. 2 can't be: Card is closed now.", words })));
+  await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText("10 payments are back. 2 can't be: Card is closed now.")).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'OK' }));
+  expect(bar()).toBeNull();
+});
+
+test('stands above a bar at the bottom of the screen in front, for as long as that is there', async () => {
+  const { coverBottom } = require('../../../src/features/undo/undoOffer');
+  await open('/search');
+  await remove();
+  const free = bottom();
+  let uncover = () => {};
+  await act(async () => void (uncover = coverBottom(64)));
+  expect(bottom()).toBe(free + 64);
+  await act(async () => uncover());
+  expect(bottom()).toBe(free);
+});
+
 test('an earlier payment that could not be brought back is called so, and each message is read out', async () => {
   await open('/reports');
   announced.mockClear();
   let fail: (e: Error) => void = () => {};
-  await act(() => deleteWithUndo(['a'], async () => () => new Promise<void>((_, no) => (fail = no))));
+  await act(() => withUndo(['a'], async () => () => new Promise<void>((_, no) => (fail = no))));
   await act(async () => void takeUndo());
-  await act(() => deleteWithUndo(['b'], async () => async () => {}));
-  await act(() => deleteWithUndo(['c'], async () => async () => {}));
+  await act(() => withUndo(['b'], async () => async () => {}));
+  await act(() => withUndo(['c'], async () => async () => {}));
   expect(announced.mock.calls.filter(([t]) => t.startsWith('Payment deleted'))).toHaveLength(3);
   await act(async () => fail(new Error('no')));
   expect(screen.getByText('Payment deleted')).toBeTruthy();

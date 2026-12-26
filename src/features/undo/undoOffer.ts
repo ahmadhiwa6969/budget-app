@@ -2,14 +2,19 @@ import { UndoRefused } from '../../data/deletion';
 import type { Transaction } from '../../domain/types';
 import { timeToAct } from '../../platform/timeToAct';
 
-// The last deletion, which can be undone right now. It lives only in memory, and outlasts the screen that deleted.
+// The last deletion, or the last change of many payments, which can be undone right now. It lives only in memory, and outlasts the
+// screen that did it.
 
 export const UNDO_MS = 8_000;
 
 /** offered: for a while. failed: until it is tried again or closed. refused: it can't be undone, and `message` says why.
  * `isEarlier`: another deletion came after this one, and was shown first. */
-export type UndoState = { state: 'offered' | 'undoing' | 'failed' | 'refused'; message: string | null; isEarlier?: true };
-type Offer = { ids: string[]; undo: () => Promise<void>; shown: UndoState; timer?: ReturnType<typeof setTimeout> };
+export type UndoState = { state: 'offered' | 'undoing' | 'failed' | 'refused'; message: string | null; isEarlier?: true; words?: UndoWords };
+/** What the bar says, when it isn't about one deleted payment. */
+export type UndoWords = { done: string; back: string; failed: string };
+/** A text says that not all of it could be undone, and why; it can't be tried again. */
+type Undo = () => Promise<void | string>;
+type Offer = { ids: string[]; undo: Undo; shown: UndoState; timer?: ReturnType<typeof setTimeout> };
 
 let offer: Offer | null = null;
 /** Those whose undo was running or had failed when the next deletion came. They show again after it, unless the undo works. */
@@ -30,7 +35,8 @@ function set(next: Offer | null): void {
 const close = () => set(earlier.shift() ?? null);
 function show(o: Offer, shown: UndoState): void {
   clearTimeout(o.timer);
-  o.shown = o.shown.isEarlier ? { ...shown, isEarlier: true } : shown;
+  const { isEarlier, words } = o.shown;
+  o.shown = { ...shown, ...(isEarlier && { isEarlier }), ...(words && { words }) };
   tell();
 }
 function track<T>(work: Promise<T>): Promise<T> {
@@ -84,21 +90,22 @@ function hideAfter(o: Offer, ms: number): void {
 }
 
 /**
- * Runs `remove`, which deletes the rows `ids` and returns how to undo that (null when it deleted nothing), and then offers the undo.
- * Throws what `remove` throws.
+ * Runs `remove`, which deletes or changes the rows `ids` and returns how to undo that (null when it did nothing), and then offers the
+ * undo. Throws what `remove` throws.
  */
-export async function deleteWithUndo(ids: string[], remove: () => Promise<(() => Promise<void>) | null>): Promise<void> {
+export async function withUndo(ids: string[], remove: () => Promise<Undo | { undo: Undo; words: UndoWords } | null>): Promise<void> {
   if (holds > 0) return void (await track(remove()));
   deleting.add(ids);
-  let undo: (() => Promise<void>) | null;
+  let result: Awaited<ReturnType<typeof remove>>;
   try {
-    undo = await track(remove());
+    result = await track(remove());
   } catch (e) {
     deleting.delete(ids);
     throw e;
   }
-  if (!deleting.delete(ids) || !undo) return; // ended meanwhile, or nothing to undo
-  const mine: Offer = { ids, undo, shown: { state: 'offered', message: null } };
+  if (!deleting.delete(ids) || !result) return; // ended meanwhile, or nothing to undo
+  const { undo, words } = typeof result === 'function' ? { undo: result, words: undefined } : result;
+  const mine: Offer = { ids, undo, shown: { state: 'offered', message: null, ...(words && { words }) } };
   const from = Date.now();
   if (offer && (offer.shown.state === 'undoing' || offer.shown.state === 'failed')) {
     offer.shown = { ...offer.shown, isEarlier: true };
@@ -119,13 +126,33 @@ export async function takeUndo(): Promise<boolean> {
   const mine = offer;
   if (!mine || (mine.shown.state !== 'offered' && mine.shown.state !== 'failed')) return false;
   show(mine, { state: 'undoing', message: null });
-  try {
-    await track(mine.undo());
-  } catch (e) {
-    if (offer === mine || earlier.includes(mine)) show(mine, { state: e instanceof UndoRefused ? 'refused' : 'failed', message: e instanceof Error ? e.message : String(e) });
+  const say = (shown: UndoState) => {
+    if (offer === mine || earlier.includes(mine)) show(mine, shown);
     return false;
+  };
+  try {
+    const partly = await track(mine.undo());
+    if (partly) return say({ state: 'refused', message: partly });
+  } catch (e) {
+    return say({ state: e instanceof UndoRefused ? 'refused' : 'failed', message: e instanceof Error ? e.message : String(e) });
   }
   earlier = earlier.filter((o) => o !== mine);
   if (offer === mine) close();
   return true;
 }
+
+// ---------- What covers the bottom of the screen ----------
+
+const covers = new Set<{ height: number }>();
+
+/** The undo stands above a bar of this height, until the returned function is called. */
+export function coverBottom(height: number): () => void {
+  const mine = { height };
+  covers.add(mine);
+  tell();
+  return () => {
+    covers.delete(mine);
+    tell();
+  };
+}
+export const bottomCover = (): number => Math.max(0, ...[...covers].map((c) => c.height));
