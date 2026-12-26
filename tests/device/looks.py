@@ -65,24 +65,11 @@ def looks(p: Phone) -> None:
     p.shot("balance")
     p.reads_whole(p.see(id="bal_amount"))
     is_dark(p, "bal_root")
-    # As narrow as it goes. Holding it brings the handles; those from placing it may be there still or not.
-    p.home()
-    left, top, right, bottom = p.see(id="bal_root").box
-    p.sh(f"input swipe {left + 30} {bottom - 30} {left + 30} {bottom - 30} 1500")
-    # While it could still be moved, the launcher shows everything smaller.
-    p.until(lambda: [n.box for n in p.find(id="bal_root")] == [(left, top, right, bottom)], "The launcher still moves the widget")
-    p.shot("balance-handles")
-    p.sh(f"input swipe {right} {(top + bottom) // 2} {left + 60} {(top + bottom) // 2} 1500")
-    p.until(lambda: p.see(id="bal_root").box[2] < right - 100, "The balance widget doesn't get narrower")
-    p.home()
-    p.see(re.compile(f"^(IQD )?{money(START - 12_500)}$"), id="bal_amount")
-    p.shot("balance-narrow")
-    p.reads_whole(p.see(id="bal_amount"))
     p.tap(p.see(id="bal_switch"))
     p.see("Show on widget")
     p.shot("balance-switch")
     p.tap("Ready to Assign")
-    p.see(re.compile(f"^(IQD )?{money(START)}$"), id="bal_amount")
+    p.see(f"IQD {money(START)}", id="bal_amount")
     p.home()
     place_widget(p, "Quick add")
     p.see(id="qa_amount")
@@ -116,6 +103,21 @@ def looks(p: Phone) -> None:
     p.see(re.compile("^(IQD )?250,000,000,000$"), id="qa_amount")
     p.shot("quick-add-longest")
     p.reads_whole(p.see(id="qa_amount"))
+
+    # Last of all: a launcher that has just let go of a widget may crash when it is given another one.
+    # As narrow as it goes. Holding it brings the handles; those from placing it may be there still or not.
+    p.home()
+    left, top, right, bottom = p.see(id="bal_root").box
+    p.sh(f"input swipe {left + 30} {bottom - 30} {left + 30} {bottom - 30} 1500")
+    # While it could still be moved, the launcher shows everything smaller.
+    p.until(lambda: [n.box for n in p.find(id="bal_root")] == [(left, top, right, bottom)], "The launcher still moves the widget")
+    p.shot("balance-handles")
+    p.sh(f"input swipe {right} {(top + bottom) // 2} {left + 60} {(top + bottom) // 2} 1500")
+    p.until(lambda: p.see(id="bal_root").box[2] < right - 100, "The balance widget doesn't get narrower")
+    p.home()
+    p.see(re.compile(f"^(IQD )?{money(START)}$"), id="bal_amount")
+    p.shot("balance-narrow")
+    p.reads_whole(p.see(id="bal_amount"))
 
 
 def is_dark(p: Phone, widget: str) -> None:
