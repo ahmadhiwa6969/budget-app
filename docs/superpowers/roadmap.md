@@ -58,7 +58,8 @@ reviews → APK → merge to main after tests pass.
 - 4i: Undo makes the payment the one changed last, so the widget may start with its account, or a loan's payback with its category.
 - 4i, web only: a deletion whose answer was lost says that it failed, though it may have worked, and then has no Undo.
 - 4i: payments captured before this version keep the order they had within a minute.
-- 4i: Back in the moment before the app lock is decided is dropped, not done afterwards.
+- 4i: Back in the moment before the app lock is decided is dropped, not done afterwards. When that takes over 2 seconds, Back leaves the app.
+- 4i: signing out ends the offer at once, and waits for an Undo that is running; on a dead line, on the web, that can take a while.
 - 4i needs a device check: with TalkBack the bar is read out and Undo can be reached in time; delete on the phone and undo after a sync, then look on the web.
 - 4h: reminders aren't exact: Android may bring the one for nine o'clock up to an hour later.
 - 4h: the widgets were never seen on Android 7 (nor 8 to 14): the virtual phone has Android 15.
@@ -258,7 +259,7 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
   phone's clock is moved), a tap opens the bill, entered once. `looks`: dark, gesture navigation, text at 1.3, both widgets; the texts on them
   are whole at both ends, also the narrowest balance, twelve digits and a Kurdish category.
 - **Covers since 4i:** `everyday` deletes a transfer with a fee and a split with a photo and undoes both; every balance on Plan and Accounts is as before,
-  also after a restart, and the photo shows. `capture`: its page changes while open, and payments of one minute stand in order.
+  also after a restart, and the photo shows. `small_phone`: twelve digits stand whole beside the currency. `capture`: its page changes while open, and payments of one minute stand in order.
 - `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
 - **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";
   fingerprint; a maker's own Android (battery rules, launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since

@@ -374,6 +374,15 @@ def small_phone(p: Phone) -> None:
     new_payment(p, "47250")
     p.shot("keypad")
     labels(p, "Expense", "Income", "Transfer", "Loan")
+    p.keys("1111111")
+    longest = p.see("472,501,111,111", id="amount")
+    p.shot("twelve-digits")
+    p.reads_whole(longest)
+    beside = p.see(id="currency").box
+    p.expect(longest.box[0] >= 0 and longest.box[2] <= beside[0], f"Twelve digits don't fit beside the currency: {longest.box}, {beside}")
+    for _ in "1111111":
+        p.tap("Delete digit", within="keypad")
+    p.see("47,250", id="amount")
     # With the finger on a field, which is a large part of what shows of the form.
     for name in ("Name / note", "Payee"):
         p.scroll_to(name)
