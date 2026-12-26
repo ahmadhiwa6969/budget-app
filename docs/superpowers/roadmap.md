@@ -67,6 +67,7 @@ reviews → APK → merge to main after tests pass.
   the sheet is closed. Leaving the page with the browser's Back in between offers none.
 - 4k, web only: as in 4j, a change by another device in the moment between reading an amount and writing it is lost, and a request that arrives
   only after the server was asked isn't noticed.
+- Seen in 4k, older than it: on a small phone with text at 1.5, a long category name beside a nine-digit amount breaks within a word on the Plan (`Registr|ation`).
 - 4k: a category's deletion and its Undo count as a change of its payments, so they are the last changed ones.
 - 4j: reconciled payments are never deleted among many; the form still deletes one, after its own warning.
 - 4j: after a transfer deleted with others its fee stays, as in the form, unless it was chosen too.
