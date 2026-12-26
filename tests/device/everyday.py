@@ -20,9 +20,7 @@ def everyday(p: Phone) -> None:
     p.tap(p.scroll_to("Fee, None"))
     p.keys("1000")
     p.see("Fee, 1,000")
-    p.scroll_back()
-    p.field("Name / note")
-    p.write("For the week")
+    note(p, "For the week")
     p.shot("transfer")
     p.tap("Save transfer")
     p.see("Add transaction")
@@ -35,6 +33,7 @@ def everyday(p: Phone) -> None:
     p.keys("100")
     p.see("You received, $100.00")
     p.see(re.compile("Rate 1 USD = 1,310 IQD"))
+    note(p, "Dollars")
     p.shot("exchange")
     p.tap("Save transfer")
     p.see("Add transaction")
@@ -42,8 +41,10 @@ def everyday(p: Phone) -> None:
     p.tap("Add transaction")
     p.tap("Loan")
     p.see("Save loan")
-    from_account(p, "From")
+    # The account the money left: with that of the dollars the next amount would be in dollars.
+    starts_with(p, "From")
     p.keys("50000")
+    p.see("50,000", id="amount")
     p.tap("Add person")
     p.field("Name")
     p.write("Sara")
@@ -57,16 +58,18 @@ def everyday(p: Phone) -> None:
     p.tap("Add transaction")
     p.tap("Loan")
     p.tap("Got paid back")
-    from_account(p, "To")
+    starts_with(p, "To")
     p.keys("20000")
+    p.see("20,000", id="amount")
     p.tap("Sara", within="people")
+    note(p, "First part")
     p.shot("paid-back")
     p.tap("Save loan")
     p.see("Add transaction")
 
     p.tap("Add transaction")
     p.see("Save expense")
-    from_account(p, "From")
+    starts_with(p, "From")
     p.keys("3000")
     p.see("3,000", id="amount")
     p.field("Payee")
@@ -133,12 +136,17 @@ def everyday(p: Phone) -> None:
         p.shot("plan")
 
 
-def from_account(p: Phone, row: str) -> None:
-    """Chooses the card: after an exchange the forms start with the dollars."""
-    p.tap(p.scroll_to(re.compile(f"^{row}, ")))
-    p.tap(ACCOUNT, within="account-picker")
-    p.see(f"{row}, {ACCOUNT}")
+def starts_with(p: Phone, row: str) -> None:
+    p.scroll_to(f"{row}, {ACCOUNT}")
     p.scroll_back()
+
+
+def note(p: Phone, text: str) -> None:
+    """With the phone's keyboard, which stays open."""
+    p.scroll_back()
+    p.field("Name / note")
+    p.write(text)
+    p.see(text)
 
 
 def sideways(p: Phone, name: str, row: str):
@@ -202,7 +210,10 @@ def bill(p: Phone) -> None:
         p.shot("opened")
         # Entered by opening the app on its day, and the next one is a month later.
         p.gone("Next: Today")
-        p.see(re.compile("^Next: "))
+        following = date(due.year + due.month // 12, due.month % 12 + 1, 1)
+        end = (following + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+        following = min(following + timedelta(days=due.day - 1), end)
+        p.see(f"Next: {following.day} {following:%b %Y}")
         p.back()
         p.see("Total")
         rows = payments(p, START - 25_000)

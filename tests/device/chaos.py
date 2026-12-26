@@ -5,12 +5,11 @@ import sqlite3
 from contextlib import closing
 
 from phone import APP, Failed, Phone
-from steps import START, enter_split, make_budget, new_payment, payments, tab
+from steps import DATABASE, START, enter_split, make_budget, new_payment, payments, tab
 
 SEEDS = (11, 22, 33)
 PRESSES = 300  # before the app is sent away, and again when it is back; in each of STARTS, for each seed
 STARTS = ("Expense", "Transfer", "Loan", "Accounts")
-DATABASE = f"/data/data/{APP}/files/SQLite/budget.db"
 
 
 def chaos(p: Phone) -> None:

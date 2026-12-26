@@ -14,6 +14,12 @@ SHOP = "Corner Shop"
 def post(p: Phone, text: str) -> None:
     """A notification of the payment app."""
     p.sh(f"am broadcast --include-stopped-packages -n {PAY}/.Post --es text {shlex.quote(text)}")
+    shown(p, text)
+
+
+def shown(p: Phone, text: str) -> None:
+    """Android has the notification. Without it, that Budget kept nothing of it would prove nothing."""
+    p.until(lambda: text in p.sh("dumpsys notification --noredact"), f"Android doesn't show {text!r}")
 
 
 def capture(p: Phone) -> None:
@@ -51,6 +57,7 @@ def capture(p: Phone) -> None:
     # Another app's payment, which nobody chose, and a login code of the chosen one.
     p.home()
     p.sh("cmd notification post -t Bank other " + shlex.quote("You paid IQD 77,000 at Elsewhere"))
+    shown(p, "You paid IQD 77,000 at Elsewhere")
     post(p, f"Your login code is {CODE}. Don't share it.")
     post(p, f"You paid IQD 12,500 at {SHOP}")
     heard(p, "12,500")

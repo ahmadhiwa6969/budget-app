@@ -110,6 +110,8 @@ jobs:
 
   phone:
     needs: [build, build-old]
+    # Without the old version only `update` fails: it doesn't find that APK.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

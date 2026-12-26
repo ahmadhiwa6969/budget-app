@@ -8,6 +8,7 @@ from phone import APP, Failed, Phone
 HERE = Path(__file__).parent
 ACCOUNT = "Qi Card"  # the first of the suggested ones, so a payment starts with it
 START = 500_000
+DATABASE = f"/data/data/{APP}/files/SQLite/budget.db"
 
 
 def money(amount: int) -> str:
