@@ -97,7 +97,8 @@ def plan(p: Phone) -> None:
         p.see("Everyday")
         p.never("Edit Groceries")
         p.back()
-        p.see(id="rta-amount")
+        p.see("Add transaction")
+        p.scroll_back()
         p.scroll_to("Household, available 28,250")  # 80,000 - 12,250 - 4,500 - 35,000
         p.shot("without-it")
         undo(p, assigned)
@@ -115,8 +116,9 @@ def everything(p: Phone) -> list[str]:
     """Every amount on Plan and on Accounts, and the rows behind them. Ends on Plan, at its top."""
     found = figures(p, accounts_at_least=1)
     tab(p, "Plan")
-    p.see(id="rta-amount")
+    p.see("Add transaction")
     p.scroll_back()
+    p.see(id="rta-amount")
     return found + p.sh(f"""sqlite3 {DATABASE} "{'; '.join(ROWS)}" """).split("\n")
 
 
