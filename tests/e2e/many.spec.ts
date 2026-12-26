@@ -171,3 +171,58 @@ test('in the register beside Plan', async ({ page, baseURL }, info) => {
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(pane.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
 });
+
+test('a short window: the question and the picker scroll, and all of their buttons can be reached', async ({ page, baseURL }, info) => {
+  const isPhone = info.project.name === 'phone-390';
+  await offline(page, baseURL!);
+  await page.goto('/');
+  await onboard(page);
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).filter({ visible: true }).last();
+  const keys = async (digit: string) => {
+    await page.getByTestId('keypad').getByText(digit, { exact: true }).click();
+    await page.getByTestId('keypad').getByText('000', { exact: true }).click();
+  };
+  for (const digit of ['7', '8']) {
+    await button('Add transaction').click();
+    await keys(digit);
+    await button('Save expense').click();
+  }
+  await button('Add transaction').click();
+  await page.getByText('Transfer', { exact: true }).filter({ visible: true }).last().click();
+  await keys('5');
+  await page.getByTestId('to-accounts').getByRole('button', { name: 'FIB' }).click();
+  await button('Save transfer').click();
+  await (isPhone ? page.getByRole('tab', { name: /Accounts/ }) : page.getByTestId('side-nav').getByRole('tab', { name: 'Accounts' })).click();
+  await button('Search transactions').click();
+  await expect(page.getByTestId('search-summary')).toBeVisible();
+  await page.waitForTimeout(500);
+  await button('Select').click();
+  await button('Select all').click();
+
+  const sheet = page.getByTestId('sheet').filter({ visible: true });
+  const sizes = isPhone ? [{ width: 390, height: 568 }, { width: 320, height: 260 }] : [{ width: 1280, height: 500 }, { width: 1280, height: 260 }];
+  for (const size of sizes) {
+    await page.setViewportSize(size);
+    for (const [action, title, last] of [['Category', 'Category for 2 payments', 'Fees & charges'], ['Delete', 'Delete 3 payments?', 'Cancel']] as const) {
+      await button(action).click();
+      await page.waitForTimeout(500);
+      // It is all inside the window, with its first line on top, and what doesn't fit is a scroll away.
+      expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+      await expect(page.getByText(title)).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath(`short-${size.height}-${action}.png`) });
+      const { x, width, y, height } = (await sheet.boundingBox())!;
+      await page.mouse.move(x + width / 2, y + height - 40);
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.wheel(0, 2_000);
+        await page.waitForTimeout(100);
+      }
+      const end = sheet.getByRole('button').last();
+      await expect(end).toHaveAccessibleName(last);
+      await expect(end).toBeInViewport({ ratio: 0.9 });
+      await page.screenshot({ path: info.outputPath(`short-${size.height}-${action}-end.png`) });
+      if (action === 'Delete') await end.click();
+      else await page.getByLabel('Close sheet').filter({ visible: true }).click({ position: { x: 5, y: 2 } });
+      await expect(sheet).toHaveCount(0);
+    }
+  }
+});

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../theme';
 import { useKeyboardLift, useOwnsKeyboard } from './KeyboardSpace';
@@ -65,21 +65,17 @@ export function Sheet({
         <Pressable accessibilityLabel="Close sheet" style={styles.scrim} onPress={onClose} />
         <View testID="sheet" style={[styles.sheet, { paddingBottom }]}>
           <View style={styles.handle} />
-          {Platform.OS === 'web' ? (
-            <RoomCtx.Provider value={room}>{children}</RoomCtx.Provider>
-          ) : (
-            // Takes its content's height, so it only scrolls when there is less room than that.
-            <ScrollView
-              testID="sheet-scroll"
-              style={{ maxHeight: room }}
-              keyboardShouldPersistTaps="handled"
-              alwaysBounceVertical={false}
-            >
-              <RoomCtx.Provider value={room}>
-                <ContentMaxCtx.Provider value={contentMax}>{children}</ContentMaxCtx.Provider>
-              </RoomCtx.Provider>
-            </ScrollView>
-          )}
+          {/* Takes its content's height, so it only scrolls when there is less room than that: over a keyboard, or in a short window. */}
+          <ScrollView
+            testID="sheet-scroll"
+            style={{ maxHeight: room }}
+            keyboardShouldPersistTaps="handled"
+            alwaysBounceVertical={false}
+          >
+            <RoomCtx.Provider value={room}>
+              <ContentMaxCtx.Provider value={contentMax}>{children}</ContentMaxCtx.Provider>
+            </RoomCtx.Provider>
+          </ScrollView>
         </View>
       </View>
     </Modal>
