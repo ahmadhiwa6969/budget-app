@@ -4,12 +4,29 @@ import re
 import time
 from datetime import date, timedelta
 
-from phone import APP, Phone
-from steps import ACCOUNT, START, equal, make_budget, money, new_payment, payments, pick_category, tab
+from chaos import adds_up
+from phone import APP, Failed, Phone
+from steps import (
+    ACCOUNT,
+    START,
+    collect,
+    enter_split,
+    equal,
+    is_orange,
+    make_budget,
+    money,
+    new_payment,
+    payments,
+    pick_category,
+    push_receipt,
+    tab,
+)
+
+OFFER_MS = "accessibility_interactive_ui_timeout_ms"  # Android's "Time to take action", which the app goes by
 
 
 def everyday(p: Phone) -> None:
-    """A transfer with a fee, dinars to dollars, a loan and its return, a favourite, an edit and a delete; then the amounts everywhere."""
+    """A transfer with a fee, dinars to dollars, a loan and its return, a favourite, an edit and a delete; then the amounts everywhere, and two deletions undone."""
     make_budget(p)
 
     p.tap("Add transaction")
@@ -119,8 +136,14 @@ def everyday(p: Phone) -> None:
     p.tap("Delete")
     p.tap("Delete transaction")
     left += 1_500
+    p.see("Payment deleted")
+    p.see("Undo")
+    p.shot("deleted")
     p.see(re.compile(money(left)), id="register-balance")
     p.gone(re.compile("^Taxi, −3,000"))
+    p.gone("Payment deleted")  # left alone it goes, and nothing comes back
+    p.see(re.compile(money(left)), id="register-balance")
+    p.never(re.compile("^Taxi, −3,000"))
     p.back()
 
     p.see(f"IQD {money(left + 231_000)}", within="accounts-total")
@@ -134,6 +157,72 @@ def everyday(p: Phone) -> None:
         p.scroll_back()
         p.scroll_to(row)
         p.shot("plan")
+
+    # The driver is slower than a finger.
+    p.sh(f"settings put secure {OFFER_MS} 60000")
+    try:
+        undone(p, re.compile("^For the week, −100,000"), left, 100_000)
+        push_receipt(p)
+        enter_split(p)
+        p.tap(p.scroll_to("Receipt, Add a photo"))
+        p.tap("Choose a photo")
+        p.left()
+        p.tap(re.compile("^Photo taken"))
+        p.see("Photo", within="receipt", seconds=60)
+        p.tap("Save expense")
+        p.see("Add transaction")
+        left -= 47_250
+        split = re.compile("−47,250, balance .*has a photo")
+        undone(p, split, left, 47_250)
+    finally:
+        p.sh(f"settings delete secure {OFFER_MS}")
+    adds_up(p, 0)  # after a restart
+    payments(p, left)
+    p.tap(p.scroll_to(split))
+    p.see("Save changes")
+    p.scroll_to("Category, Split (2)")
+    p.tap(p.scroll_to("Photo", within="receipt"))
+    x, y = p.see(id="photo-viewer").center
+    p.until(lambda: is_orange(p.colour(x, y)), "The photo of the payment that was brought back doesn't show")
+    p.shot("photo-is-back")
+
+
+def undone(p: Phone, row: re.Pattern[str], left: int, amount: int) -> None:
+    """Deletes this payment of the first account, and takes the deletion back: every balance is as it was."""
+    before = figures(p)
+    p.tap(f"{ACCOUNT}, {money(left)}")
+    p.tap(p.scroll_to(row))
+    p.see("Save changes")
+    p.tap("Delete")
+    p.tap("Delete transaction")
+    p.see("Payment deleted")
+    p.see(re.compile(re.escape(money(left + amount))), id="register-balance")
+    p.never(row)
+    p.shot("offered")
+    p.tap("Undo")
+    p.gone("Payment deleted")
+    p.see(re.compile(re.escape(money(left))), id="register-balance")
+    p.scroll_to(row)
+    p.shot("brought-back")
+    p.back()
+    after = figures(p)
+    if after != before:
+        raise Failed(f"Not as before the deletion: {sorted(set(before) ^ set(after))}")
+
+
+def figures(p: Phone) -> list[str]:
+    """Every amount on Plan and on Accounts, where it ends."""
+    tab(p, "Plan")
+    p.scroll_back()
+    found = [f"Ready to Assign, {p.see(id='rta-amount').text}"] + collect(p, re.compile(r", (available|owes you|settled)"))
+    tab(p, "Accounts")
+    p.see("Total")
+    p.scroll_back()
+    total = [n.text for n in p.find(re.compile("^IQD "), within="accounts-total")]
+    accounts = collect(p, re.compile(r"^[^,]+, −?\$?[\d,.]+$"))
+    p.scroll_back()
+    p.expect(len(found) > 10 and total and len(accounts) > 2, f"Too few figures to compare: {found + total + accounts}")
+    return found + total + accounts
 
 
 def starts_with(p: Phone, row: str) -> None:

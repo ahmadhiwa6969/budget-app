@@ -64,6 +64,21 @@ def make_budget(p: Phone, shots: bool = False) -> None:
     shot("plan")
 
 
+def collect(p: Phone, what: re.Pattern[str]) -> list[str]:
+    """All that is called so in the largest list, from where it stands to its end."""
+    found: list[str] = []
+    last = None
+    while True:
+        root = p.screen()
+        found += [n.desc for n in p.find(what, on=root) if n.desc and n.desc not in found]
+        lists = [n for n in root.all() if n.scrolls and n.box[3] - n.box[1] > n.box[2] / 4]
+        if p.xml == last or not lists:
+            return found
+        last = p.xml
+        left, top, _, bottom = max(lists, key=lambda n: (n.box[2] - n.box[0]) * (n.box[3] - n.box[1])).box
+        p.sh(f"input swipe {left + 20} {top + (bottom - top) * 3 // 4} {left + 20} {top + (bottom - top) // 4} 600")
+
+
 def tab(p: Phone, name: str) -> None:
     p.see(name)
     p.tap(max(p.find(name), key=lambda n: n.box[1]))
@@ -135,7 +150,7 @@ def names(rows: list[str]) -> list[str]:
 
 
 def leave_register(p: Phone) -> None:
-    # Back in front the app covers itself until it knows whether to lock; until then Back leaves it.
+    # Back in front the app covers itself until it knows whether to lock; until then Back does nothing.
     p.see(id="register-balance")
     p.back()
     p.see("Total")

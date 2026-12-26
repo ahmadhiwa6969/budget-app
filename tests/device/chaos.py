@@ -112,7 +112,7 @@ def adds_up(p: Phone, seed: int) -> None:
         if shown != (abs(balance) if kind == "liability" else balance):
             raise Failed(f"Seed {seed}: {row.desc!r}, but its payments make {balance}")
     p.shot(f"accounts-{seed}")
-    print(f"NOTE  chaos: seed {seed}: {count} payments on {len(accounts)} accounts add up", flush=True)
+    print(f"NOTE  {p.name}: seed {seed}: {count} payments on {len(accounts)} accounts add up", flush=True)
 
 
 def amount(text: str) -> int:
