@@ -142,7 +142,8 @@ internal object QuickAdd {
     val s = before.withKey(key)
     store(context, id, s)
     if (before == reconciled && s.shownStatus == before.shownStatus) {
-      manager(context).partiallyUpdateAppWidget(id, QuickAddRenderer.keys(context, s, snap))
+      val m = manager(context)
+      m.partiallyUpdateAppWidget(id, QuickAddRenderer.keys(context, s, snap, m.getAppWidgetOptions(id)))
     } else {
       draw(context, id, s, snap)
     }

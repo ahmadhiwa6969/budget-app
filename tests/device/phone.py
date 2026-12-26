@@ -81,8 +81,8 @@ def _node(e: ET.Element) -> Node:
 
 
 class Phone:
-    def __init__(self, out: Path):
-        self.out, self.name = out, out.name
+    def __init__(self, out: Path, apk: Path):
+        self.out, self.name, self.apk = out, out.name, apk
         self.shots = 0
         self.xml = ""
         self.wrong: list[str] = []
@@ -249,8 +249,10 @@ class Phone:
             # The lowest one: the amount above the keys can be a single digit too.
             self.tap(max(self.find(d, within=pad, on=screen), key=lambda n: n.box[1]))
 
-    def write(self, text: str) -> None:
-        """Into the field that has the focus."""
+    def write(self, text: str, at_end: bool = False) -> None:
+        """Into the field that has the focus. `at_end`: behind what is there; the finger can have put the cursor anywhere."""
+        if at_end:
+            self.sh("input keyevent KEYCODE_MOVE_END")
         self.sh(f"input text {shlex.quote(text.replace(' ', '%s'))}")
 
     def back(self) -> None:
@@ -317,22 +319,48 @@ class Phone:
     def colour(self, x: int, y: int) -> tuple[int, int, int]:
         return self.pixels()(x, y)
 
-    def reads_whole(self, node: Node, box: Box | None = None) -> None:
-        """Its text has no line break within a word, and doesn't end in dots. uiautomator gives the text as the app set it, so the picture decides."""
-        left, top, right, bottom = box or node.box
-        at = self.pixels()
-        colours = {(x, y): at(x, y) for x in range(left, right) for y in range(top, bottom)}
-        ground = Counter(colours.values()).most_common(1)[0][0]
-        ink = [place for place, c in colours.items() if sum(abs(a - b) for a, b in zip(c, ground)) > 200]
-        name = " ".join(node.text.split())
-        if not ink:
-            return self.expect(False, f"{name!r} can't be seen")
-        rows = sorted({y for _, y in ink})
-        # The dot of an i is nearer to its stem than one line is to the next.
-        lines = 1 + sum(b - a > 6 for a, b in zip(rows, rows[1:]))
-        self.expect(lines <= len(name.split()), f"{name!r} is broken into {lines} lines")
-        columns = sorted({x for x, _ in ink}, reverse=True)
-        last = next((a for a, b in zip(columns, columns[1:]) if a - b > 1), columns[-1])
-        end = [y for x, y in ink if x >= last]
-        is_dot = max(end) - min(end) < (rows[-1] - rows[0]) / lines / 4
-        self.expect("…" not in name and not is_dot, f"{name!r} ends in dots")
+    def reads_whole(self, node: Node, box: Box | None = None, is_full: bool = False) -> None:
+        """Its text has no line break within a word, and doesn't start or end in dots. uiautomator gives the text as the app set it, so the
+        picture decides. `is_full`: the box is of a fixed height, which could cut a line."""
+        for fault in faults(self.pixels(), box or node.box, node.text, is_full):
+            self.expect(False, f"{' '.join(node.text.split())!r} {fault}")
+
+
+def faults(at, box: Box, name: str, is_full: bool = False) -> list[str]:
+    """What is wrong with how this text looks. `at` gives the colour of a place."""
+    left, top, right, bottom = box
+    colours = {(x, y): at(x, y) for x in range(left, right) for y in range(top, bottom)}
+    ground = Counter(colours.values()).most_common(1)[0][0]
+    ink = [place for place, c in colours.items() if sum(abs(a - b) for a, b in zip(c, ground)) > 200]
+    if not ink:
+        return ["can't be seen"]
+    found = []
+    rows = sorted({y for _, y in ink})
+    if is_full and (rows[0] <= top + 1 or rows[-1] >= bottom - 2):
+        found.append("is cut at its upper or lower edge")
+    # Android leaves out a line that has no room.
+    if "\n" in name and not (rows[0] < top + (bottom - top) * 0.4 and rows[-1] > top + (bottom - top) * 0.6):
+        found.append("doesn't show both of its lines")
+    if re.search("[\u0600-\u06ff]", name):
+        return found + ["ends in dots"] * ("…" in name)  # its letters have dots of their own, at any height
+    # The dot of an i is nearer to its stem than one line is to the next.
+    lines = 1 + sum(b - a > 6 for a, b in zip(rows, rows[1:]))
+    if lines > len(name.split()):
+        found.append(f"is broken into {lines} lines")
+    columns = sorted({x for x, _ in ink})
+    line = (rows[-1] - rows[0]) / lines
+    last = next((b for a, b in zip(columns[-2::-1], columns[:0:-1]) if b - a > 1), columns[0])
+    end = [y for x, y in ink if x >= last]
+    if "…" in name or max(end) - min(end) < line / 4:
+        found.append("ends in dots")
+    first = next((a for a, b in zip(columns, columns[1:]) if b - a > 1), columns[-1])
+    start = [y for x, y in ink if x <= first]
+    # At the foot of a line; a minus is higher.
+    if max(start) - min(start) < line / 4 and any(0 <= foot - max(start) < line / 3 for foot in _feet(rows)):
+        found.append("starts with dots")
+    return found
+
+
+def _feet(rows: list[int]) -> list[int]:
+    """The last row of each line."""
+    return [a for a, b in zip(rows, rows[1:]) if b - a > 6] + rows[-1:]

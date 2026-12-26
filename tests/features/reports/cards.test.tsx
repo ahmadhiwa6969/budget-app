@@ -80,6 +80,13 @@ test('SpendingCard: group rows show a tap cue; category rows are not buttons', a
   expect(screen.queryByRole('button', { name: label })).toBeNull();
 });
 
+test('SpendingCard: the share has room for "100%" with large text', async () => {
+  await render(<SpendingCard input={F} period="this_month" />);
+  const style = StyleSheet.flatten(screen.getAllByText(/%$/)[0].props.style);
+  expect(style.width).toBeUndefined();
+  expect(style.minWidth).toBe(40);
+});
+
 test('a period tapped before the store loads is not overwritten by the stored one', async () => {
   let resolve: (v: string | null) => void = () => {};
   const store: TipStore = { get: () => new Promise((r) => (resolve = r)), set: jest.fn(async () => {}) };

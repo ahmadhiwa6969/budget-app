@@ -19,7 +19,7 @@ reviews → APK → merge to main after tests pass.
 - Add screen: Loan tab (Lent, Got paid back, Borrowed, Paid back; shares the widget's writes); screens and sheets clear the phone's navigation bar.
 - Sheets stay above the keyboard; tall ones scroll.
 - 4e (part): fields and buttons on full screens stay above the keyboard (**not yet checked on a phone**).
-- 4e (part): favourites (**not yet checked on a phone**). Save as favourite on Add, chips that fill the form with one tap, and
+- 4e (part): favourites (**one was saved and used on the virtual phone; the rest not yet checked on a phone**). Save as favourite on Add, chips that fill the form with one tap, and
   More → Favourites to change, order and delete them. Synced via `budget_settings`; no new table.
 - 4e (part): restore a budget from a backup file (**not yet checked on a phone**). More → Backup and export: choose a file, compare it with the
   budget in the app, confirm. A copy of the present budget is kept on the phone first. Android only.
@@ -29,7 +29,7 @@ reviews → APK → merge to main after tests pass.
   Undo. The payment is always saved first. Made small and without place or camera details; private, synced, and kept on the phone offline.
 - 4e (part): an unfinished payment is kept (**not yet checked on a phone**). When Android closes the app during a new payment, Plan offers
   `Unfinished payment · 47,250` with Continue and Discard, for a day. Its prepared photos come back too. Only on the phone, never synced.
-- 4d Payment capture (**not yet checked on a phone**): reads the owner's chosen payment apps' notifications on the phone, asks
+- 4d Payment capture (**checked on the virtual phone with invented payments; not yet with real ones**): reads the owner's chosen payment apps' notifications on the phone, asks
   about new wordings, learns them, and enters known ones for approval. More → Payment capture; Plan card → Captured.
 - 4f Sync that never hangs, and small repairs (**not yet checked on a phone**). A request without an answer ends after 30 seconds, and the sync
   tries again by itself. A paperclip in the register marks a payment with a photo; Edit can be used with large text on a small screen; an export
@@ -38,17 +38,28 @@ reviews → APK → merge to main after tests pass.
   or a tab of it. One save runs at a time per form.
 - 4g What the virtual phone found: the app's own icon and start screen; a swipe that starts on a right or centred field scrolls the form; the
   widget's chips and the tabs break no word; the step in onboarding isn't cut while typing; no permission to draw over other apps.
+- 4h With large text the widgets show amounts, tabs and names whole (at 1.3 the balance said `IQD 487,5…`), and `100%` in Reports stays on one line.
+- 4h An amount on a widget never loses a digit: it gets smaller, the names beside it give way, and at last the currency code goes. Android 7, which
+  can't fit a text by itself, gets the measured size. Kurdish and Arabic category names show both words on the chips.
+- 4h After a transfer, Add and the widget start with the account the money left, so the next amount doesn't turn into dollars after an exchange.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
-- 4g widget, large system text (calculated, not seen): from about 1.5 times, a long word ends in dots though its neighbour is short; the row of chips
-  is 30 dp high, so a second line may be cut.
+- 4h: a deleted payment can't be brought back (the question says so); only a removed photo has Undo.
+- 4h: reminders aren't exact: Android may bring the one for nine o'clock up to an hour later.
+- 4h: Payment capture's page doesn't change while it is open: a message that comes meanwhile is counted after leaving and coming back.
+- 4h: only a fraction of a second after coming back to the app, Back leaves it instead of going back a page: the lock isn't decided yet.
+- 4h: the widgets were never seen on Android 7 (nor 8 to 14): the virtual phone has Android 15.
+- 4h: two captured payments of the same minute stand in either order in the register (the time has no seconds, and their ids are hashes).
+- 4h: an amount of more than about ten digits is cut at the left edge of the form.
+- 4h widget, large system text: the row of chips keeps its height, so their text grows only by about a sixth; with three choices beside the
+  amount (Loan, Paid back) all of them are small.
 - 4g widget, a phone set to a right-to-left language: the dot may lie on the name. (Arabic and Kurdish names on an English phone are fine.)
 - 4g: pasting text with a line break into the middle of a note probably moves the cursor to the end.
 - 4g: tests/features/insets.test.tsx failed twice on a cold Jest cache (a route that is waited for), never on a warm one.
-- 4g needs a device check: a swipe that starts on Rate scrolls; the widget at the owner's own text size.
+- 4g needs a device check: a swipe that starts on Rate scrolls; the widgets at the owner's own text size, if it is above 1.3.
 - 4e restore: a budget whose backup is over 50 MB (about 80,000 transactions) can't be restored, nor replaced, since the copy made first has the
   same limit. The export says so.
 - 4f: a full batch of 200 rows on a line that sends less than about 1000 characters a second is ended and begun again each time, so it never gets
@@ -89,9 +100,9 @@ reviews → APK → merge to main after tests pass.
 - 4a: forecast pace is reduced by a schedule's monthly equivalent even with no occurrence in the
   window; schedules on closed accounts stay in Coming up (Enter now explains); offline auto-enter
   can overwrite a schedule edit from another device; phones that created the `bills` channel at
-  DEFAULT keep it until reinstall; reminders may be a few minutes late (no exact alarms).
-- 4a needs a device check: Android 13 prompt (incl. over the app lock), reminder tap opens the
-  schedule, widget-task auto-enter while the app is closed.
+  DEFAULT keep it until reinstall.
+- 4a needs a device check: Android's question about notifications over the app lock; a bill entered by the widget's task while the
+  app is closed.
 - 4b: the Money Lover format is only partly confirmed (verify against the owner's real file); USD
   history is valued at today's rate; the search payee net may differ from the payee card (refunds).
 - 4b: IQD↔USD exchange transfers in a Money Lover file never pair (each side imports uncategorised); Search/Reports minors (payee amount has no currency code, from>to dates from links not swapped).
@@ -144,8 +155,8 @@ reviews → APK → merge to main after tests pass.
 - 4c: deleting and re-scheduling a bill on one device, then scheduling the same row on a device that has not synced since, can still leave two schedules.
 - 4c: retrying a half-saved schedule with a changed rhythm or date keeps the stored ones without a message once it has advanced.
 - 4c: a no-payee transfer or income schedule hides spending suggestions with exactly the same name.
-- 4c needs a device check: upgrade over the installed version keeps the data; Assign it returns to one Plan.
-- Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that the keyboard doesn't cover Save in Add person, that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
+- 4c needs a device check: Assign it returns to one Plan.
+- Loan tab (2026-12-22): Borrowed always goes to Ready to Assign (the widget offers other categories); check on a phone that every screen and sheet clears the navigation bar, and that the widget's "Couldn't save" tap opens Loan.
 - 4e: Plan's category search shows its matches below the banners and Coming up, so on a small screen they need a scroll.
 - 4e: tapping Fee while typing can move the form twice (about a third of a second); lists keep their scroll after the keyboard.
 - 4e favourites, web only: Back has nowhere to go after a reload on the Favourites screen (by reading only).
@@ -170,11 +181,10 @@ reviews → APK → merge to main after tests pass.
 - 4e favourites: on a very small screen (360x568, with the test banner) the chips row leaves the amount partly cut.
 - Add, web only (its writes are not atomic): a schedule that failed part-way can stay behind when Repeat is then turned off.
 - 4e favourites need a device check:
-  1. Add a payment with Save as favourite: its name field stays above the keyboard, and the chip is there on the next Add.
-  2. Tap a chip while the keyboard is open: the form fills, the keyboard closes and the keypad comes back with the amount.
-  3. Swipe the chips row to Edit, change a favourite, and go back twice with the phone's Back: Add still has what was typed.
-  4. More → Favourites: move, change and delete one; the name field and Save stay above the keyboard; an Arabic name reads well.
-  5. Two quick taps on Save, and Back during a save: one payment, and one screen closes.
+  1. Tap a chip while the keyboard is open: the form fills, the keyboard closes and the keypad comes back with the amount.
+  2. Swipe the chips row to Edit, change a favourite, and go back twice with the phone's Back: Add still has what was typed.
+  3. More → Favourites: move, change and delete one; the name field and Save stay above the keyboard; an Arabic name reads well.
+  4. Two quick taps on Save, and Back during a save: one payment, and one screen closes.
 - 4e splits: Split evenly replaces the amounts that were typed, and has no undo.
 - 4e splits: a part that goes the other way than its payment (only from another device or a file) can be kept or typed anew, not entered.
 - 4e splits: two devices that edit one split offline can mix it (a note from one, amounts from the other), so that the parts don't add up. The split
@@ -206,13 +216,13 @@ reviews → APK → merge to main after tests pass.
   when a migration fails.
 - Android developer verification for sideloaded apps reaches all regions in 2027: decide how the owner keeps installing.
 - 4d needs a device check:
-  1. The access page opens; note the exact wording of "Allow restricted settings", and whether an update asks again.
+  1. When access is refused at first: note the exact wording of "Allow restricted settings", and whether an update asks again.
   2. The three payment apps show under Likely payment apps.
   3. A small real payment in each app shows in Check these with the right amount and name; a second one enters by itself.
-  4. A login code does not appear, and the "looked like a code" (or "no amount") count goes up. On Android 15+, note whether
-     payments arrive hidden.
+  4. A real login code of each app does not appear, and the "looked like a code" (or "no amount") count goes up. On Android 15+, note
+     whether payments arrive hidden.
   5. Capture works with Budget closed for a day, and after a restart of the phone.
-  6. Turn off empties the list and a later payment is not captured. Sign-out does the same.
+  6. Sign-out empties the list, and a later payment is not captured.
   7. Moving money between two of the apps creates one transfer.
   8. The check form and Save stay above the keyboard; words can be tapped with TalkBack; Arabic is aligned right.
   9. Speed of opening the app with messages waiting.
@@ -228,13 +238,22 @@ Payment capture is included by default; add `-F 'inputs[capture]=false'` to leav
 `.github/workflows/device-tests.yml` builds a test APK (the same code, no Supabase settings, its own application id) and drives it on Android 15
 emulators, with the driver in `tests/device/`. Everything it makes is public: invented data only, and no secret.
 - **Run it:** Actions → "Device tests" → Run workflow (once it is on main), or push a change in `tests/device/` or the workflow to `feat/**`. A
-  change of the app alone doesn't start it. About 20 minutes with a new APK, 12 when the app is the same as in an earlier run.
+  change of the app alone doesn't start it. About 25 minutes with a new APK, 15 when the app is the same as in an earlier run.
 - **Read it:** the job "Journeys" says `passed` or `FAILED` for each; the artifacts `results-…` have a picture of each step and the phone's log.
 - **Covers:** first start, tabs, a payment with the keypad and with the phone's keyboard; a split with Rest; an unfinished payment after the app was
   killed; photos from the camera and the picker after a restart; permissions; export, compare, Cancel, Replace and back from the copy; the app lock's
   cover, Back and PIN; the quick add widget; Add and Edit at 720x1280 with large text. Each journey was seen to fail on a build with a fault in it.
-- **Can't:** sign-in, sync and anything else with the server (the phone is offline); payment capture; fingerprint; a maker's own Android (battery rules,
-  launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since the emulator has no app that saves a shared file.
+- **Covers since 4h:** `update`: the version of APK 17, built from its commit, with payments, a split, a photo, a placed widget and an unfinished
+  payment, updated by installing over it. `capture`: Android's own page, a new wording that asks, a taught one to approve, a login code and another
+  app's message that leave no trace (each is on the phone first), turning off; the payment app is a small one of the tests (`pay-app/`). `chaos`: 7,200 random events on
+  three seeds, the app sent away and killed; no crash, and every balance is the sum of its payments. `everyday`: a transfer with a fee, dinars to
+  dollars, the next payment from the account the money left, a loan and its return, a favourite, an edit and a delete. `bill`: Android's question, reminders the day before and on the day (the
+  phone's clock is moved), a tap opens the bill, entered once. `looks`: dark, gesture navigation, text at 1.3, both widgets; the texts on them
+  are whole at both ends, also the narrowest balance, twelve digits and a Kurdish category.
+- `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
+- **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";
+  fingerprint; a maker's own Android (battery rules, launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since
+  the emulator has no app that saves a shared file.
 - A swipe with the finger on a field, words broken or cut off in the tabs and on the widget's chips, and a permission that isn't in its list fail
   the run too. `WRONG` in the log: a fault in how something looks; the journey goes on, and fails at its end.
 - Solved: the first press on Continue that did nothing. It never reached the app. Android's launcher draws the navigation bar in a window of its

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import app.budget.widgets.core.BalanceAccount
@@ -44,6 +45,12 @@ internal object Balance {
   private const val SLOT_BODY = 33
   private const val SLOT_ADD = 34
   private const val SLOT_SWITCH = 35
+
+  // Sizes in dp, as in widget_balance.xml and balance_widget_info.xml.
+  private const val AMOUNT_TEXT_SP = 20f
+  private const val AMOUNT_TEXT_LEAST = 14
+  private const val BESIDE_AMOUNT = 16 + 8 + 40 + 1 // the padding, +, and 1 for what the launcher rounds
+  private const val LEAST_WIDTH = 110
 
   /** The snapshot when the app is signed in and set up; null shows "Open Budget to get started". */
   fun snapshot(context: Context): BalanceSnapshot? {
@@ -91,10 +98,10 @@ internal object Balance {
 
   fun redraw(context: Context, id: Int) {
     val m = AppWidgetManager.getInstance(context)
-    m.updateAppWidget(id, views(context, id))
+    m.updateAppWidget(id, views(context, id, m.getAppWidgetOptions(id)))
   }
 
-  private fun views(context: Context, id: Int): RemoteViews {
+  private fun views(context: Context, id: Int, options: Bundle?): RemoteViews {
     val snap = snapshot(context)
     val choice = choice(context, id)
     // A deleted or closed account is missing from the snapshot's open accounts: fall back to Ready to Assign (keeps the switcher reachable).
@@ -103,7 +110,10 @@ internal object Balance {
 
     val v = RemoteViews(context.packageName, R.layout.widget_balance)
     v.setTextViewText(R.id.bal_name, account?.name ?: RTA_NAME)
-    v.setTextViewText(R.id.bal_amount, account?.balanceText ?: snap.rtaText)
+    val room = (QuickAddRenderer.leastWidth(options, LEAST_WIDTH) - BESIDE_AMOUNT) * context.resources.displayMetrics.density
+    val amount = QuickAddRenderer.amountFit(context, AMOUNT_TEXT_SP, AMOUNT_TEXT_LEAST).amount(account?.balanceText ?: snap.rtaText, room)
+    v.setTextViewText(R.id.bal_amount, amount.text)
+    v.setTextViewTextSize(R.id.bal_amount, TypedValue.COMPLEX_UNIT_PX, amount.size)
     val hours = Stale.hoursAgo(snap.writtenAt, System.currentTimeMillis())
     if (hours != null) {
       v.setTextViewText(R.id.bal_stale, Stale.label(hours))
