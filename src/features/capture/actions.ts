@@ -4,13 +4,14 @@ import { type Deletion, RECONCILED } from '../../data/services';
 import { must } from '../../data/serviceUtils';
 import type { Db } from '../../data/sqliteRepository';
 import { type PossibleDuplicate, isMove, possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
+import { otherLegId } from '../../domain/capture/ids';
 import { captureTokens, findAmounts, nameKey, nameText, readAmount, shapeOf } from '../../domain/capture/text';
 import { canTeachAmount } from '../../domain/capture/words';
 import type { AmountOption, AmountToken, CaptureAction, CaptureApp, CaptureCurrency, CaptureItem, CaptureRule, NameRange, Reading } from '../../domain/capture/types';
 import type { Account, Transaction } from '../../domain/types';
 import { captureStatus, enableCapture } from '../../platform/notificationCapture';
 import { captureGeneration, eraseCapture, isClearingCapture } from './clear';
-import { drainCaptures, enteredAs, otherLegId } from './drain';
+import { drainCaptures, enteredAs } from './drain';
 import { type CaptureStep, type CaptureTarget, captureTransaction } from './transaction';
 
 // What the owner can do with a captured message. Each action is one transaction over the ledger and the message, and
