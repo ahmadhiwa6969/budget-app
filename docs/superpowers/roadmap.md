@@ -39,14 +39,12 @@ reviews → APK → merge to main after tests pass.
 - 4g What the virtual phone found: the app's own icon and start screen; a swipe that starts on a right or centred field scrolls the form; the
   widget's chips and the tabs break no word; the step in onboarding isn't cut while typing; no permission to draw over other apps.
 - 4h With large text the widgets show amounts, tabs and names whole (at 1.3 the balance said `IQD 487,5…`), and `100%` in Reports stays on one line.
+- 4h After a transfer, Add and the widget start with the account the money left, so the next amount doesn't turn into dollars after an exchange.
 
 ## Next, in order
 1. **4e Quality** — Google sign-in.
 
 ## Parked minors (from reviews)
-- 4h: after a transfer without a fee, Add starts with the account the money went to (with a fee: the one it left). After an exchange to dollars the
-  next `3,000` is therefore 3,000 dollars unless the currency beside it is noticed. `defaultAccountId` takes the newest row, and both halves of a
-  transfer are written together. Suggestion: leave the receiving half out. The widget starts with the same account. The owner decides.
 - 4h: a deleted payment can't be brought back (the question says so); only a removed photo has Undo.
 - 4h: reminders aren't exact: Android may bring the one for nine o'clock up to an hour later.
 - 4h: Payment capture's page doesn't change while it is open: a message that comes meanwhile is counted after leaving and coming back.

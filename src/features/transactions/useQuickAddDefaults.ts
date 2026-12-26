@@ -44,7 +44,8 @@ export const onBudgetAccounts = (accounts: Account[]) => openAccounts(accounts).
 
 /**
  * The `param` account if it exists and is open; else the account of the latest-written user transaction (normal,
- * split or transfer) if open and on budget; else the first open on-budget account.
+ * split or transfer) if open and on budget; else the first open on-budget account. A transfer between two such accounts
+ * counts for the one the money left: after an exchange, the next amount must not turn into the other currency.
  */
 export function defaultAccountId(accounts: Account[], transactions: Transaction[], param?: string): string | null {
   if (param && accounts.some((a) => a.id === param && !a.closed)) return param;
@@ -52,6 +53,7 @@ export function defaultAccountId(accounts: Account[], transactions: Transaction[
   const last = transactions
     .filter((t) => !t.deleted && (t.kind === 'normal' || t.kind === 'split' || t.kind === 'transfer'))
     .filter((t) => candidates.some((a) => a.id === t.accountId))
+    .filter((t) => !(t.kind === 'transfer' && t.amount > 0 && candidates.some((a) => a.id === t.transferAccountId)))
     .reduce<Transaction | null>((best, t) => (!best || t.updatedAt > best.updatedAt ? t : best), null);
   return last?.accountId ?? candidates[0]?.id ?? null;
 }
