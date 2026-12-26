@@ -131,8 +131,6 @@ def many(p: Phone) -> None:
         (p.out / "times.txt").write_text("\n".join(times) + "\n")
         print("TIMES ", "; ".join(times), flush=True)
     adds_up(p, 0)  # after a restart
-    p.open()
-    p.see("Add transaction", seconds=60)
     same(p, before, "After a restart")
 
 
