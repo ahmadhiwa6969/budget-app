@@ -69,7 +69,7 @@ def looks(p: Phone) -> None:
     p.reads_whole(p.see("Qi Card · IQD ›", id="qa_pick_0"))
     chips(p)
     p.tap("Loan", id="qa_tab_3")
-    p.see("Person ›")
+    p.see("Person", id="qa_pick_0")
     p.reads_whole(p.see("Expense"))
     for name in ("Got paid back", "Borrowed", "Paid back"):
         p.reads_whole(p.see(name), is_full=True)
@@ -77,12 +77,13 @@ def looks(p: Phone) -> None:
     p.reads_whole(p.see(id="qa_amount"))
     # The most that stands beside the amount.
     p.tap("Paid back")
-    p.see("Category ›")
+    p.see("Category", id="qa_pick_2")
     for key in ("2", "5", "0", "000"):
         p.tap(key, id=f"qa_key_{key}")
     p.see("IQD 250,000", id="qa_amount")
     p.shot("quick-add-paid-back")
-    p.reads_whole(p.see(id="qa_amount"))
+    for id in ("qa_amount", "qa_pick_0", "qa_pick_1", "qa_pick_2"):
+        p.reads_whole(p.see(id=id))
 
 
 def height(box: tuple[int, int, int, int]) -> int:

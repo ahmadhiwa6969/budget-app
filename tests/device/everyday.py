@@ -127,7 +127,7 @@ def everyday(p: Phone) -> None:
     tab(p, "Plan")
     p.see(f"IQD {money(START)}", id="rta-amount")
     # From above to below, as they stand on Plan.
-    for row in (f"Taxi & transport, available {money(-4_500)}", f"Bank fees, available {money(-1_000)}", "Sara, owes you 30,000"):
+    for row in (f"Taxi & transport, available {money(-4_500)}", f"Bank fees, available {money(-1_000)}", "Lent to Sara, owes you 30,000"):
         p.scroll_back()
         p.scroll_to(row)
         p.shot("plan")
@@ -154,15 +154,16 @@ def sideways(p: Phone, name: str, row: str):
 
 
 def bill(p: Phone) -> None:
-    """A repeating bill: Android asks once, the reminder comes on its morning, a tap on it opens the bill, and it is entered once."""
+    """A repeating bill: Android asks once, reminders come on the morning before and on its own, a tap on it opens the bill, and it is entered once."""
     make_budget(p)
-    due = date.fromisoformat(p.sh("date +%F")) + timedelta(days=1)
+    today = date.fromisoformat(p.sh("date +%F"))
+    due = today + timedelta(days=2)
     try:
         new_payment(p, "25000")
         p.tap("Category, None")
         pick_category(p, "Bills", "Internet")
         p.tap(p.scroll_to("Pick a date"))
-        if due.day == 1:
+        if due.month != today.month:
             p.tap("Next month")
         p.tap(due.isoformat(), within="date-sheet")
         p.gone(id="date-sheet")
@@ -181,14 +182,17 @@ def bill(p: Phone) -> None:
         p.see("Total")
         p.home()
 
-        set_clock(p, moment(p, due, "08:50"))
-        time.sleep(20)
-        equal("Reminders before nine", reminders(p), 0)
         (p.out / "alarms.txt").write_text(p.sh(f"dumpsys alarm | grep -A 6 {APP}"))
-        # The reminder is set for nine, but isn't exact: Android may take up to an hour to bring it.
-        set_clock(p, moment(p, due, "10:05"))
-        p.until(lambda: reminders(p) == 1, "No reminder on the day of the bill", seconds=90)
+        # The reminders are set for nine, but aren't exact: Android may take up to an hour to bring them.
+        before = due - timedelta(days=1)
+        for day, already in ((before, 0), (due, 1)):
+            set_clock(p, moment(p, day, "08:50"))
+            time.sleep(20)
+            equal(f"Reminders before nine, {day}", reminders(p), already)
+            set_clock(p, moment(p, day, "10:05"))
+            p.until(lambda: reminders(p) == already + 1, f"No reminder on {day}", seconds=90)
         p.sh("cmd statusbar expand-notifications")
+        p.see(re.compile("^Internet — IQD 25,000 tomorrow"))
         p.see(re.compile("^Internet — IQD 25,000 today"))
         p.shot("reminder")
         p.tap(re.compile("^Internet — IQD 25,000 today"))
