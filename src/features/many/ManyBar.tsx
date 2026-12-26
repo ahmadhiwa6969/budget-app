@@ -166,7 +166,7 @@ function PickerSheet({ rows, kept, ledger, groups, onPick, onClose }: { rows: Tr
   return (
     <CategoryPicker
       title={`Category for ${count(rows.length, 'payment')}`}
-      note={notes.length ? <Lines lines={notes} /> : null}
+      note={notes.length ? <View style={styles.note}><Lines lines={notes} /></View> : null}
       categories={ledger.categories}
       groups={groups}
       budgetRows={budget?.rows}
@@ -205,6 +205,7 @@ const styles = StyleSheet.create({
   busyText: { flexShrink: 1, fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink },
   error: { fontFamily: theme.font.regular, fontSize: 13, color: theme.color.overFg },
   sheet: { gap: theme.space(2) },
+  note: { marginBottom: theme.space(2) },
   title: { fontFamily: theme.font.semibold, fontSize: 18, color: theme.color.ink },
   total: { fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   line: { fontFamily: theme.font.regular, fontSize: 14, color: theme.color.muted, marginBottom: theme.space(1), fontVariant: ['tabular-nums'] },
