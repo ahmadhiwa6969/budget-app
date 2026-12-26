@@ -120,7 +120,7 @@ function ReadyShell() {
       />
     );
 
-  useBackLeavesApp(!!cover);
+  useBackLeavesApp(!!cover, lock.checking);
 
   return (
     <>

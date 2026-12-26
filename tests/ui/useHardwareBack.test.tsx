@@ -17,8 +17,8 @@ afterEach(() => jest.restoreAllMocks());
 const onBack = jest.fn(() => true);
 const Screen = () => (useHardwareBack(onBack), null);
 /** As in app/_layout.tsx. `isLoaded`: the screen can come after the cover, when the app opens locked. */
-function App({ isCovered, isLoaded }: { isCovered: boolean; isLoaded: boolean }) {
-  useBackLeavesApp(isCovered);
+function App({ isCovered, isLoaded, isDeciding = false }: { isCovered: boolean; isLoaded: boolean; isDeciding?: boolean }) {
+  useBackLeavesApp(isCovered, isDeciding);
   return <SheetsHidden hidden={isCovered}>{isLoaded ? <Screen /> : null}</SheetsHidden>;
 }
 
@@ -37,4 +37,38 @@ test('a screen behind a cover is not told of Back, also when it came after the c
   await press();
   expect(onBack).toHaveBeenCalledTimes(1);
   expect(exit).toHaveBeenCalledTimes(1);
+});
+
+test('while it is being decided whether to lock, Back does nothing: it neither leaves the app nor reaches a screen', async () => {
+  const router = jest.fn(() => true);
+  listeners.push(router);
+  const exit = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+  onBack.mockClear();
+  const app = await render(<App isCovered isLoaded isDeciding />);
+  await press();
+  expect([onBack, router, exit].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+  // Not locked after all: the next one is for the screen again.
+  await app.rerender(<App isCovered={false} isLoaded />);
+  await press();
+  expect([onBack, router, exit].map((f) => f.mock.calls.length)).toEqual([1, 0, 0]);
+  // Locked: it leaves the app.
+  await app.rerender(<App isCovered isLoaded isDeciding />);
+  await app.rerender(<App isCovered isLoaded />);
+  await press();
+  expect([onBack, router, exit].map((f) => f.mock.calls.length)).toEqual([1, 0, 1]);
+});
+
+test('Back is caught from the moment that the cover is drawn', async () => {
+  let duringLayout = -1;
+  const Cover = () => {
+    React.useLayoutEffect(() => void (duringLayout = listeners.length));
+    return null;
+  };
+  const Shell = () => {
+    useBackLeavesApp(true, true);
+    return null;
+  };
+  // Layout effects run in this order, before anything can be pressed; a passive effect would come later.
+  await render(<><Shell /><Cover /></>);
+  expect(duringLayout).toBe(1);
 });
