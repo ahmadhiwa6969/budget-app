@@ -3,7 +3,7 @@ import { parseReceipts, readReceipt, type Receipt, RECEIPT_LIMIT } from '../doma
 import type { Account, BudgetSetting, Category, Subtransaction, Transaction } from '../domain/types';
 import { removeReceiptsOf } from './receiptServices';
 import { ID_WRITE, type Repository, ROW_WRITE } from './repository';
-import { editable, must } from './serviceUtils';
+import { editable, isWritten, must } from './serviceUtils';
 
 // Deleting a payment, and bringing back exactly what that took away.
 
@@ -18,6 +18,8 @@ export type Deletion = {
   categories: Category[];
   /** Web only, set by an undo that failed at the photos: the rest is back, and belongs to the owner again. */
   isMoneyBack?: boolean;
+  /** Web only: the server was gone before it could say whether the payment is deleted. */
+  isUnsure?: true;
 };
 
 /** The payment can't come back, whatever is tried again. The message is for the owner. */
@@ -53,26 +55,43 @@ export async function readPayments(tx: Repository, ids: string[]): Promise<Payme
 export async function removePayments(tx: Repository, payments: Payment[], known: Known, { keepsPhotos = false } = {}): Promise<Deletion[]> {
   const ids = payments.flat().map((t) => t.id);
   const parts = await tx.listIn<Subtransaction>('subtransactions', 'transactionId', ids);
-  await tx.softDeleteMany('transactions', ids);
+  // One write, so that one row says it for all.
+  const partsOf = groupBy(parts, (s) => s.transactionId);
+  const deletions = (photos: BudgetSetting[]) => {
+    const photosOf = groupBy(photos, (r) => readReceipt(r)?.receipt.transactionId);
+    return payments.map((transactions) =>
+      deletionOf(transactions, transactions.flatMap((t) => partsOf.get(t.id) ?? []), transactions.flatMap((t) => photosOf.get(t.id) ?? []), known),
+    );
+  };
+  const isKnown = await isWritten(
+    tx,
+    () => tx.softDeleteMany('transactions', ids),
+    async () => (await tx.listIn<Transaction>('transactions', 'id', ids)).length < ids.length,
+  );
+  if (!isKnown) return deletions([]).map((d) => ({ ...d, isUnsure: true }));
   try {
     for (const chunk of inChunks(parts, ID_WRITE)) await tx.softDeleteMany('subtransactions', chunk.map((s) => s.id));
   } catch (e) {
     if (!tx.isPiecemeal) throw e;
   }
-  const photos = keepsPhotos ? [] : await removeReceiptsOf(tx, ids);
-  const partsOf = groupBy(parts, (s) => s.transactionId);
-  const photosOf = groupBy(photos, (r) => readReceipt(r)?.receipt.transactionId);
-  return payments.map((transactions) => {
-    const subtransactions = transactions.flatMap((t) => partsOf.get(t.id) ?? []);
-    const categoryIds = [...transactions, ...subtransactions].map((x) => x.categoryId);
-    return {
-      transactions,
-      subtransactions,
-      receipts: transactions.flatMap((t) => photosOf.get(t.id) ?? []),
-      accounts: known.accounts.filter((a) => transactions.some((t) => t.accountId === a.id)),
-      categories: known.categories.filter((c) => categoryIds.includes(c.id)),
-    };
-  });
+  return deletions(keepsPhotos ? [] : await removeReceiptsOf(tx, ids));
+}
+
+function deletionOf(transactions: Payment, subtransactions: Subtransaction[], receipts: BudgetSetting[], known: Known): Deletion {
+  const categoryIds = [...transactions, ...subtransactions].map((x) => x.categoryId);
+  return {
+    transactions,
+    subtransactions,
+    receipts,
+    accounts: known.accounts.filter((a) => transactions.some((t) => t.accountId === a.id)),
+    categories: known.categories.filter((c) => categoryIds.includes(c.id)),
+  };
+}
+
+/** Those whose payments are deleted now. */
+export async function stillGone(tx: Repository, deletions: Deletion[]): Promise<Deletion[]> {
+  const live = new Set((await tx.listIn<Transaction>('transactions', 'id', deletions.flatMap((d) => d.transactions.map((t) => t.id)))).map((t) => t.id));
+  return deletions.filter((d) => d.transactions.some((t) => !live.has(t.id))).map(({ isUnsure: _u, ...d }) => d);
 }
 
 /** removePayments for one payment, named by one of its rows. */
@@ -83,7 +102,7 @@ export async function removeTransaction(tx: Repository, id: string, { force = fa
   return (await removePayments(tx, [peer ? [t, peer] : [t]], await readKnown(tx), { keepsPhotos }))[0];
 }
 
-const CHANGED = 'changed on another device meanwhile.';
+export const CHANGED = 'changed meanwhile.';
 
 const isSameMoney = (a: Transaction, b: Transaction) =>
   a.accountId === b.accountId && a.amount === b.amount && a.amountIqd === b.amountIqd && a.kind === b.kind && a.transferPeerId === b.transferPeerId;
@@ -110,8 +129,6 @@ export function countUndone(back: number, reasons: string[]): Undone {
   return { back, cant: [...groupBy(reasons, (r) => r)].map(([why, all]) => ({ why, count: all.length })) };
 }
 
-type Return = { d: Deletion; rows: Transaction[]; parts: Subtransaction[] };
-
 /**
  * Writes back what `removePayments` took away, with new times, so that it wins over the deletion on every device; each payment whole or not
  * at all. Returns those that can't come back, with the reason. Rows that are there again already stay as they are, so it can be tried
@@ -123,26 +140,30 @@ async function bringBack(tx: Repository, deletions: Deletion[]): Promise<Map<Del
   const reasons = new Map<Deletion, string>();
   const waiting = deletions.filter((d) => !d.isMoneyBack);
   if (!waiting.length) return reasons;
-  const ids = waiting.flatMap((d) => d.transactions.map((t) => t.id));
-  const liveRows = new Map((await tx.listIn<Transaction>('transactions', 'id', ids)).map((t) => [t.id, t]));
-  const liveParts = groupBy(await tx.listIn<Subtransaction>('subtransactions', 'transactionId', ids), (s) => s.transactionId);
   const now = await readKnown(tx);
-  const returns: Return[] = [];
-  for (const d of waiting) {
-    const parts = d.transactions.flatMap((t) => liveParts.get(t.id) ?? []);
-    const isAsBefore =
-      d.transactions.every((t) => !liveRows.has(t.id) || isSameMoney(liveRows.get(t.id)!, t)) &&
-      parts.every((p) => d.subtransactions.some((s) => s.id === p.id && isSamePart(s, p)));
-    const missing = d.transactions.filter((t) => !liveRows.has(t.id));
-    const missingParts = d.subtransactions.filter((s) => !parts.some((p) => p.id === s.id));
-    const why = isAsBefore ? missingNeed(now, d, missing, missingParts) : CHANGED;
-    if (why) reasons.set(d, why);
-    else returns.push({ d, rows: missing, parts: missingParts });
-  }
-  for (const chunk of inChunks(returns, ROW_WRITE, (r) => r.rows.length)) {
-    for (const parts of inChunks(chunk.flatMap((r) => r.parts), ROW_WRITE))
-      await tx.upsertMany<Subtransaction>('subtransactions', parts.map((s) => editable(s)));
-    await tx.upsertMany<Transaction>('transactions', chunk.flatMap((r) => r.rows).map((t) => editable(t)));
+  for (const chunk of inChunks(waiting, ROW_WRITE, (d) => d.transactions.length)) {
+    // Read just before they are written, for another device can have entered one of them again.
+    const ids = chunk.flatMap((d) => d.transactions.map((t) => t.id));
+    const liveRows = new Map((await tx.listIn<Transaction>('transactions', 'id', ids)).map((t) => [t.id, t]));
+    const liveParts = groupBy(await tx.listIn<Subtransaction>('subtransactions', 'transactionId', ids), (s) => s.transactionId);
+    const rows: Transaction[] = [];
+    const newParts: Subtransaction[] = [];
+    for (const d of chunk) {
+      const parts = d.transactions.flatMap((t) => liveParts.get(t.id) ?? []);
+      const isAsBefore =
+        d.transactions.every((t) => !liveRows.has(t.id) || isSameMoney(liveRows.get(t.id)!, t)) &&
+        parts.every((p) => d.subtransactions.some((s) => s.id === p.id && isSamePart(s, p)));
+      const missing = d.transactions.filter((t) => !liveRows.has(t.id));
+      const missingParts = d.subtransactions.filter((s) => !parts.some((p) => p.id === s.id));
+      const why = isAsBefore ? missingNeed(now, d, missing, missingParts) : CHANGED;
+      if (why) reasons.set(d, why);
+      else {
+        rows.push(...missing);
+        newParts.push(...missingParts);
+      }
+    }
+    for (const parts of inChunks(newParts, ROW_WRITE)) await tx.upsertMany<Subtransaction>('subtransactions', parts.map((s) => editable(s)));
+    await tx.upsertMany<Transaction>('transactions', rows.map((t) => editable(t)));
   }
   return reasons;
 }
@@ -150,7 +171,7 @@ async function bringBack(tx: Repository, deletions: Deletion[]): Promise<Map<Del
 /** Throws UndoRefused when the payment, or the rest of its photos, can't come back. Another error means that it can be tried again. */
 export async function restoreDeletion(tx: Repository, d: Deletion): Promise<void> {
   const why = (await bringBack(tx, [d])).get(d);
-  if (why === CHANGED) throw new UndoRefused('This payment was changed on another device meanwhile, so it is left as it is there.');
+  if (why === CHANGED) throw new UndoRefused('This payment was changed meanwhile, so it is left as it is.');
   if (why) throw new UndoRefused(`This payment can't be brought back: ${why}`);
   const refused = await photosBack(tx, [d], NOT_ITS_PHOTOS);
   if (refused.length) throw new UndoRefused(refused[0]);

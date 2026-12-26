@@ -152,7 +152,7 @@ describe.each(PLACES)('a deleted payment comes back exactly as it was: %s', (pla
     const deletion = await w.s.deleteTransaction(from.id);
     await w.repo.upsertMany<Transaction>('transactions', [{ ...editable(from), amount: -5_000, amountIqd: -5_000 }, { ...editable(to), amount: 5_000, amountIqd: 5_000 }]);
     const before = await w.all();
-    await expect(w.s.undoDeletion(deletion)).rejects.toThrow(new UndoRefused('This payment was changed on another device meanwhile, so it is left as it is there.'));
+    await expect(w.s.undoDeletion(deletion)).rejects.toThrow(new UndoRefused('This payment was changed meanwhile, so it is left as it is.'));
     expect(await w.all()).toEqual(before);
   });
 });
@@ -195,7 +195,7 @@ describe.each(PLACES)('a split that another device changed before it heard of th
     const { w, deletion, arrives } = await setUp();
     await arrives(part, payment);
     const before = await w.all();
-    await expect(w.s.undoDeletion(deletion)).rejects.toThrow(new UndoRefused('This payment was changed on another device meanwhile, so it is left as it is there.'));
+    await expect(w.s.undoDeletion(deletion)).rejects.toThrow(new UndoRefused('This payment was changed meanwhile, so it is left as it is.'));
     expect(await w.all()).toEqual(before);
   });
 });
@@ -298,8 +298,9 @@ describe('on the web, where any write can be the last', () => {
       const deletion = await w.s.deleteTransaction(id).catch(() => null);
       w.cut!.at = Infinity;
       const live = (await w.inner.list<Transaction>('transactions')).filter((t) => t.kind !== 'adjustment');
-      // Only the first write can fail it: after that the payment is gone, and what is left of it counts nowhere.
-      expect(deletion === null).toBe(at === 1);
+      // Only the first write can fail it: after that the payment is gone, and what is left of it counts nowhere. When its answer is lost, the
+      // server is asked what became of it.
+      expect(deletion === null).toBe(at === 1 && !isWritten);
       expect(live.length === 0).toBe(at > 1 || isWritten);
       if (live.length) expect(await w.all()).toEqual(before);
       if (!deletion) continue;

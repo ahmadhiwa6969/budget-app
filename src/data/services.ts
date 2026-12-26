@@ -13,7 +13,7 @@ import { createRateServices } from './rateServices';
 import { moveReceipts } from './receiptServices';
 import type { Repository, UpsertInput } from './repository';
 import { createScheduleServices, enterBill } from './scheduleServices';
-import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, systemCategory } from './serviceUtils';
+import { editable, isInflowCategory, makeRateFor, MONTH_RE, must, NO_ANSWER, systemCategory } from './serviceUtils';
 
 export type { CategoryInput, CategoryPatch, CreateAccountInput } from './categoryServices';
 export { type Deletion, NOT_ITS_PHOTOS, RECONCILED, type Undone, UndoRefused } from './deletion';
@@ -264,7 +264,7 @@ export function createServices(repo: Repository, getRate: (c: CurrencyCode) => n
   async function rewriteAsTransfer(tx: Repository, transactionId: string, input: AddTransferInput): Promise<Transaction[]> {
     const t = await must<Transaction>(tx, 'transactions', transactionId, 'Transaction');
     if (t.kind !== 'normal') throw new Error('Only a plain transaction can become a transfer');
-    await removeTransaction(tx, t.id, { keepsPhotos: true });
+    if ((await removeTransaction(tx, t.id, { keepsPhotos: true })).isUnsure) throw new Error(NO_ANSWER);
     // The memo goes on both legs, as for any transfer: editing one takes it from the leg the money left.
     const rows = await writeTransfer(tx, { ...input, name: input.name ?? t.name });
     // For its account this leg is the same payment, so its cleared balance stays.

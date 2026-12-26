@@ -3,10 +3,11 @@ import type { Repository, TableName } from '../../src/data/repository';
 /**
  * A repository as the web has it: without transactions, on a connection that can go. Write number `cut.at` fails, before it reached
  * the server or, with `isWritten`, after it: then only its answer is lost. While `cut.isDown`, nothing can be read or written.
+ * With `goesDown` the connection is gone from then on. `meanwhile` runs when write number n has reached the server: another device.
  * The next write reaches the server only when `cut.held` ends.
  */
 export function piecemeal(repo: Repository) {
-  const cut = { at: Infinity, isWritten: false, n: 0, isDown: false, held: null as Promise<void> | null };
+  const cut = { at: Infinity, isWritten: false, n: 0, isDown: false, held: null as Promise<void> | null, goesDown: false, meanwhile: null as ((n: number) => Promise<unknown>) | null };
   const answer = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A) => {
     if (cut.isDown) throw new Error('no answer');
     return fn(...a);
@@ -27,8 +28,11 @@ export function piecemeal(repo: Repository) {
           a[1] = rows.filter((_, i) => !stored[i] || Date.parse(stored[i].updatedAt) <= asked);
         }
       }
+      if (isCut && cut.goesDown) cut.isDown = true;
       if (isCut && !cut.isWritten) throw new Error('no answer');
+      const n = cut.n;
       const r = await fn(...a);
+      await cut.meanwhile?.(n);
       if (isCut) throw new Error('no answer');
       return r;
     });

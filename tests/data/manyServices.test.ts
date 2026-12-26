@@ -153,7 +153,7 @@ describe.each(PLACES)('many at once, with every kind of payment: %s', (place) =>
     // Another device brought one back with other money.
     await w.repo.upsert<Transaction>('transactions', { ...editable(w.captured), amount: -3_500, amountIqd: -3_500 });
     const r = await w.s.undoDeletions(done.undo!);
-    expect(r).toEqual({ back: 3, cant: [{ why: 'Spare is closed now.', count: 2 }, { why: 'changed on another device meanwhile.', count: 1 }] });
+    expect(r).toEqual({ back: 3, cant: [{ why: 'Spare is closed now.', count: 2 }, { why: 'changed meanwhile.', count: 1 }] });
     const live = await rowsOf(w);
     expect([half.id, half.transferPeerId, inSpare.id].map((id) => live.some((t) => t.id === id))).toEqual([false, false, false]);
     expect([w.out.id, w.back.id, w.plain.id, w.split.id].map((id) => live.some((t) => t.id === id))).toEqual([true, true, true, true]);
@@ -176,7 +176,7 @@ describe.each(PLACES)('many at once, with every kind of payment: %s', (place) =>
     await w.repo.upsert<Payee>('payees', { ...editable(shop), defaultCategoryId: rent });
     expect(await w.s.undoCategoryChange(done.undo!)).toEqual({
       back: 2,
-      cant: [{ why: 'changed on another device meanwhile.', count: 1 }, { why: 'deleted meanwhile.', count: 1 }, { why: 'their category Groceries was deleted.', count: 1 }],
+      cant: [{ why: 'changed meanwhile.', count: 1 }, { why: 'deleted meanwhile.', count: 1 }, { why: 'their category Groceries was deleted.', count: 1 }],
     });
     const get = (id: string) => w.repo.get<Transaction>('transactions', id);
     expect(await get(w.plain.id)).toMatchObject({ categoryId: rent });
@@ -219,7 +219,7 @@ describe('on the web, with 450 payments, some of them transfers and splits', () 
     return { ...w, ids, cut: w.cut! };
   };
 
-  test('a deletion takes three requests, and two more for the parts', async () => {
+  test('a deletion takes three writes, and one more for the parts', async () => {
     const w = await setUp();
     w.cut.n = 0;
     expect(await w.s.deleteMany(w.ids)).toMatchObject({ count: 425, failed: null });
@@ -238,7 +238,6 @@ describe('on the web, with 450 payments, some of them transfers and splits', () 
     const live = new Set((await rowsOf(w)).map((t) => t.id));
     expect(done.failed!.ids.length).toBeGreaterThan(0);
     expect(new Set(done.failed!.ids)).toEqual(new Set(w.ids.filter((id) => live.has(id))));
-    expect(done.failed!.error.message).toBe('no answer');
     const legs = before.rows.transactions.filter((t) => t.kind === 'transfer');
     for (const t of legs) expect(live.has(t.id)).toBe(live.has(t.transferPeerId!));
     const rest = await w.s.deleteMany(done.failed!.ids);
@@ -255,14 +254,14 @@ describe('on the web, with 450 payments, some of them transfers and splits', () 
       Object.assign(w.cut, { at: 1, n: 0 });
       const done = await run();
       w.cut.at = Infinity;
-      expect(done).toMatchObject({ count: 0, undo: null, failed: { error: { message: 'no answer' } } });
+      expect(done).toMatchObject({ count: 0, undo: null, failed: { unsure: 0 } });
       expect(await w.all()).toEqual(before);
     }
     w.cut.isDown = true;
     await expect(w.s.deleteMany(w.ids)).rejects.toThrow('no answer'); // before anything was written
   });
 
-  test('the category of 1,200: three requests; cut, the rest are done by trying again; the undo too', async () => {
+  test('the category of 1,200: six writes; cut, the rest are done by trying again; the undo too', async () => {
     const w = await setUp();
     const more = await w.inner.upsertMany<Transaction>('transactions', Array.from({ length: 1_200 }, () => ({ accountId: w.cash.id, date: D, amount: -1, amountIqd: -1 }) as Transaction));
     const ids = more.map((t) => t.id);
@@ -270,16 +269,176 @@ describe('on the web, with 450 payments, some of them transfers and splits', () 
     Object.assign(w.cut, { at: 2, n: 0 });
     const first = await w.s.changeCategory(ids, w.cat('Fuel'));
     w.cut.at = Infinity;
-    expect([first.count, first.failed!.ids]).toEqual([500, ids.slice(500)]);
+    expect([first.count, first.failed!.ids]).toEqual([200, ids.slice(200)]);
     w.cut.n = 0;
     const second = await w.s.changeCategory(first.failed!.ids, w.cat('Fuel'));
-    expect([second.count, second.failed, w.cut.n]).toEqual([700, null, 2]);
+    expect([second.count, second.failed, w.cut.n]).toEqual([1_000, null, 5]);
     await w.s.undoCategoryChange(first.undo!);
     Object.assign(w.cut, { at: 2, n: 0 });
     await expect(w.s.undoCategoryChange(second.undo!)).rejects.toThrow('no answer');
     w.cut.at = Infinity;
-    expect(await w.s.undoCategoryChange(second.undo!)).toEqual({ back: 700, cant: [] });
+    expect(await w.s.undoCategoryChange(second.undo!)).toEqual({ back: 1_000, cant: [] });
     expect(await w.all()).toEqual(before);
+  });
+
+  /** 450 with three categories, two sources and two payees. */
+  const labelled = async () => {
+    const w = await world('web');
+    const shops = await w.inner.upsertMany<Payee>('payees', [{ name: 'A', defaultCategoryId: null }, { name: 'B', defaultCategoryId: w.cat('Rent') }] as Payee[]);
+    const rows = await w.inner.upsertMany<Transaction>('transactions', Array.from({ length: 450 }, (_, i) => ({
+      accountId: w.cash.id, date: D, amount: -100 - i, amountIqd: -100 - i, payeeId: shops[i % 2].id, approved: i % 5 > 0,
+      categoryId: [null, w.cat('Fuel'), w.cat('Rent')][i % 3], categorySource: i % 5 > 0 ? 'manual' : 'captured',
+    }) as Transaction));
+    return { ...w, cut: w.cut!, ids: rows.map((t) => t.id) };
+  };
+  const mend = (cut: NonNullable<World['cut']>) => Object.assign(cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, meanwhile: null, n: 0 });
+  const patch = async (w: World, id: string, over: Partial<Transaction>) => w.inner.upsert<Transaction>('transactions', { ...editable((await w.inner.get<Transaction>('transactions', id))!), ...over });
+  /** All as before, but for what another device did. */
+  const all = async (w: World, id: string, over: Partial<Transaction>) => {
+    const { rows } = await w.all();
+    return rows.transactions.map((t) => (t.id === id ? { ...t, ...over } : t));
+  };
+
+  describe.each([1, 2, 3, 4])('the answer to write %i is lost', (at) => {
+    test('a deletion: the server is asked what became of it, so nothing failed, and Undo brings back all', async () => {
+      const w = await setUp();
+      const before = await w.all();
+      Object.assign(w.cut, { at, n: 0, isWritten: true });
+      const done = await w.s.deleteMany(w.ids);
+      mend(w.cut);
+      expect(done).toMatchObject({ count: 425, failed: null });
+      expect(await w.s.undoDeletions(done.undo!)).toEqual({ back: 425, cant: [] });
+      expect(await w.all()).toEqual(before);
+    });
+
+    test('a category: the same', async () => {
+      const w = await labelled();
+      const before = await w.all();
+      Object.assign(w.cut, { at, n: 0, isWritten: true });
+      const done = await w.s.changeCategory(w.ids, w.cat('Groceries'));
+      mend(w.cut);
+      expect(done).toMatchObject({ count: 450, failed: null });
+      expect(await w.s.undoCategoryChange(done.undo!)).toEqual({ back: 450, cant: [] });
+      expect(await w.all()).toEqual(before);
+    });
+
+    test.each([true, false])('and the connection with it (written: %s): it says for how many it is not known; Undo then, or after trying again, brings back all', async (isWritten) => {
+      for (const action of ['delete', 'category'] as const)
+        for (const isRetried of [true, false]) {
+          const w = action === 'delete' ? await setUp() : await labelled();
+          const before = await w.all();
+          const total = w.ids.length - (action === 'delete' ? 25 : 0);
+          const run = async (ids: string[], earlier?: any): Promise<any> => (action === 'delete' ? w.s.deleteMany(ids, earlier) : w.s.changeCategory(ids, w.cat('Groceries'), earlier));
+          const undo = async (u: any) => (action === 'delete' ? w.s.undoDeletions(u) : w.s.undoCategoryChange(u));
+          Object.assign(w.cut, { at, n: 0, isWritten, goesDown: true });
+          let done = await run(w.ids);
+          mend(w.cut);
+          if (action === 'delete' && at > 3) expect(done.failed).toBeNull(); // the parts and photos of a payment that is gone
+          else {
+            // The first write of a category teaches the payees.
+            const isKnown = action === 'category' && at === 1;
+            expect(done.failed.unsure > 0).toBe(!isKnown);
+            expect(done.count + done.failed.left).toBe(total);
+          }
+          if (done.failed && isRetried) done = await run(done.failed.ids, done);
+          if (isRetried) expect(done).toMatchObject({ count: total, failed: null });
+          if (done.undo) expect(await undo(done.undo)).toEqual({ back: done.count + (done.failed?.unsure ?? 0), cant: [] });
+          expect(await w.all()).toEqual(before);
+        }
+    });
+  });
+
+  test('a category that failed after the payees learned it: trying again, then Undo, gives the payees back too', async () => {
+    const w = await labelled();
+    const before = await w.all();
+    Object.assign(w.cut, { at: 2, n: 0 });
+    const first = await w.s.changeCategory(w.ids, w.cat('Groceries'));
+    mend(w.cut);
+    expect(first).toMatchObject({ count: 0, failed: { unsure: 0, left: 450 } });
+    const second = await w.s.changeCategory(first.failed!.ids, w.cat('Groceries'), first);
+    expect(second).toMatchObject({ count: 450, failed: null });
+    await w.s.undoCategoryChange(second.undo!);
+    expect(await w.all()).toEqual(before);
+  });
+
+  test('tried again with another category: one Undo for both', async () => {
+    const w = await labelled();
+    const before = await w.all();
+    Object.assign(w.cut, { at: 3, n: 0, isWritten: true, goesDown: true });
+    const first = await w.s.changeCategory(w.ids, w.cat('Groceries'));
+    mend(w.cut);
+    expect(first).toMatchObject({ count: 200, failed: { unsure: 200, left: 250 } });
+    const second = await w.s.changeCategory(first.failed!.ids, w.cat('bank_fees'), first);
+    expect(second).toMatchObject({ count: 450, failed: null });
+    expect(await w.s.undoCategoryChange(second.undo!)).toEqual({ back: 450, cant: [] });
+    expect(await w.all()).toEqual(before);
+  });
+
+  test('tried again after the first part was undone: only the rest is counted, and brought back', async () => {
+    const w = await setUp();
+    const before = await w.all();
+    Object.assign(w.cut, { at: 2, n: 0 });
+    const first = await w.s.deleteMany(w.ids);
+    mend(w.cut);
+    await w.s.undoDeletions(first.undo!);
+    const second = await w.s.deleteMany(first.failed!.ids, first);
+    expect(second.count).toBe(425 - first.count);
+    await w.s.undoDeletions(second.undo!);
+    expect(await w.all()).toEqual(before);
+  });
+
+  describe('another device changes a payment between two of the requests', () => {
+    const other = { amount: -7_777, amountIqd: -7_777, name: 'there' };
+
+    test('a deletion takes the new amount, and Undo brings that one back', async () => {
+      const w = await setUp();
+      const last = w.ids[w.ids.length - 2];
+      const expected = await all(w, last, other);
+      w.cut.n = 0;
+      w.cut.meanwhile = async (n) => n === 1 && patch(w, last, other);
+      const done = await w.s.deleteMany(w.ids);
+      mend(w.cut);
+      expect(done.count).toBe(425);
+      await w.s.undoDeletions(done.undo!);
+      expect((await w.all()).rows.transactions).toEqual(expected);
+    });
+
+    test('one that was reconciled there is not deleted', async () => {
+      const w = await setUp();
+      const last = w.ids[w.ids.length - 2];
+      w.cut.n = 0;
+      w.cut.meanwhile = async (n) => n === 1 && patch(w, last, { cleared: 'reconciled' });
+      expect(await w.s.deleteMany(w.ids)).toMatchObject({ count: 424, failed: null });
+      expect(await w.inner.get<Transaction>('transactions', last)).toMatchObject({ cleared: 'reconciled' });
+    });
+
+    test('Undo of a deletion leaves one that was entered there again with another amount', async () => {
+      const w = await setUp();
+      const more = await w.inner.upsertMany<Transaction>('transactions', Array.from({ length: 600 }, () => ({ accountId: w.cash.id, date: D, amount: -1, amountIqd: -1 }) as Transaction));
+      const last = more[599].id;
+      const expected = await all(w, last, other);
+      const done = await w.s.deleteMany(more.map((t) => t.id));
+      w.cut.n = 0;
+      w.cut.meanwhile = async (n) => n === 1 && w.inner.upsert<Transaction>('transactions', { ...editable(more[599]), ...other });
+      expect(await w.s.undoDeletions(done.undo!)).toEqual({ back: 599, cant: [{ why: 'changed meanwhile.', count: 1 }] });
+      expect((await w.all()).rows.transactions).toEqual(expected);
+    });
+
+    test.each([1, 2, 3])('a category and its Undo never write an amount (write %i)', async (at) => {
+      const w = await labelled();
+      const [last, another] = w.ids.slice(-2);
+      const before = await all(w, last, other);
+      w.cut.n = 0;
+      w.cut.meanwhile = async (n) => n === at && patch(w, last, other);
+      const done = await w.s.changeCategory(w.ids, w.cat('Groceries'));
+      expect(done).toMatchObject({ count: 450, failed: null });
+      expect(await w.inner.get<Transaction>('transactions', last)).toMatchObject({ ...other, categoryId: w.cat('Groceries') });
+      const second = { ...other, amount: -8_888, amountIqd: -8_888 };
+      w.cut.n = 0;
+      w.cut.meanwhile = async (n) => n === at && patch(w, another, second);
+      await w.s.undoCategoryChange(done.undo!);
+      expect((await w.all()).rows.transactions).toEqual(before.map((t) => (t.id === another ? { ...t, ...second } : t)));
+    });
   });
 
   test.each([1, 2, 3, 4, 5])('an undo cut at write %i shows no half transfer or split, and works the second time', async (at) => {

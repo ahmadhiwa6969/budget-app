@@ -16,6 +16,30 @@ export function editable<T extends { budgetId: string; updatedAt: string; delete
   return rest as unknown as UpsertInput<T>;
 }
 
+/** Of an error that stands for a write of the web which nobody answered. */
+export const NO_ANSWER = "The server didn't answer.";
+
+/**
+ * Runs a write. On the web its answer can be lost on the way, so after an error `isThere` looks whether it happened. False when that can't be
+ * found out either; throws when it didn't happen.
+ */
+export async function isWritten(tx: Repository, write: () => Promise<unknown>, isThere: () => Promise<boolean>): Promise<boolean> {
+  try {
+    await write();
+    return true;
+  } catch (e) {
+    if (!tx.isPiecemeal) throw e;
+    let is: boolean;
+    try {
+      is = await isThere();
+    } catch {
+      return false;
+    }
+    if (!is) throw e;
+    return true;
+  }
+}
+
 /** Fetches a live row or throws `{what} not found` (user-facing: the id is left out of the message). */
 export async function must<T>(repo: Repository, table: TableName, id: string, what: string): Promise<T> {
   const row = await repo.get<T>(table, id);
