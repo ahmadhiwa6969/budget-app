@@ -5,11 +5,13 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import app.budget.widgets.core.AmountFit
 import app.budget.widgets.core.ChipFit
 import app.budget.widgets.core.Keypad
 import app.budget.widgets.core.LoanKind
@@ -48,6 +50,9 @@ internal object QuickAddRenderer {
   private const val SLOT_OPEN = 32
   private const val SLOTS = 40
 
+  private const val AMOUNT_TEXT_LEAST = 10 // dp; smaller only when the currency code is gone already
+  private const val LEAST_WIDTH = 250 // minResizeWidth
+
   // Sizes in dp, as in budget_widgets_styles.xml and widget_quick_add.xml.
   private const val CHIP_TEXT_SP = 11f
   private const val CHIP_HEIGHT = 30
@@ -62,12 +67,27 @@ internal object QuickAddRenderer {
   private const val PICK_TEXT_SP = 12f
   private const val PICK_TEXT_LEAST = 11
   private const val AROUND_PICK = 12 + 4 + 1 // its padding and margin, and 1 for what the launcher rounds
-  private const val AMOUNT = 70 + 6 // "IQD 250,000" at its smallest, and the margin
+  private const val AMOUNT_MARGIN = 6 + 1 // and 1 for what the launcher rounds
+  private const val AMOUNT_USUAL = 70 // "IQD 250,000" at its least size; a longer one takes more from the names
+  private const val AMOUNT_TEXT_SP = 22f
 
   private fun dp(context: Context, v: Int) = (v * context.resources.displayMetrics.density).toInt()
 
   private fun textPaint(context: Context, sp: Float) =
     Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics) }
+
+  /** For an amount in bold, [sp] large at most. Android 7 can't fit a text by itself, so the size is always sent; later ones ignore it. */
+  internal fun amountFit(context: Context, sp: Float): AmountFit {
+    val paint = textPaint(context, sp).apply {
+      typeface = Typeface.DEFAULT_BOLD
+      fontFeatureSettings = "tnum"
+    }
+    return AmountFit(paint.textSize, minOf(paint.textSize, dp(context, AMOUNT_TEXT_LEAST).toFloat())) { paint.measureText(it) }
+  }
+
+  /** The narrowest a widget is on this phone, in dp; else [least], the least it can be made. */
+  internal fun leastWidth(options: Bundle?, least: Int): Int =
+    (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).takeIf { it > 0 } ?: least
 
   private fun code(widgetId: Int, slot: Int) = widgetId * SLOTS + slot
 
@@ -111,10 +131,50 @@ internal object QuickAddRenderer {
     return "$currency ${Keypad.group(state.digits)}".trim()
   }
 
-  /** Only what a key press changes: the amount and whether Save is enabled. For partiallyUpdateAppWidget. */
-  fun keys(context: Context, state: WidgetState, snap: Snapshot): RemoteViews =
+  /** The names beside the amount: account, person and category, each with the field that a tap on it chooses. */
+  private fun picks(state: WidgetState, snap: Snapshot): List<Pair<ChipFit.Pick, String>> {
+    val account = snap.account(state.accountId)
+    val accountPick = (account?.let { ChipFit.Pick(it.name, " · ${it.currency}") } ?: ChipFit.Pick("Account")) to PickerActivity.FIELD_ACCOUNT
+    val categoryPick = ChipFit.Pick(snap.category(state.categoryId)?.name ?: "Category") to PickerActivity.FIELD_CATEGORY
+    return when (state.tab) {
+      Tab.EXPENSE, Tab.INCOME -> listOf(accountPick)
+      // In the picks row, so the status line (over the chip row) never hides the accounts.
+      Tab.TRANSFER -> listOfNotNull(
+        ChipFit.Pick("From ${account?.name ?: "…"}") to PickerActivity.FIELD_ACCOUNT,
+        ChipFit.Pick("To ${snap.account(state.toAccountId)?.name ?: "…"}") to PickerActivity.FIELD_TO_ACCOUNT,
+        categoryPick.takeIf { state.categoryRequired },
+      )
+      Tab.LOAN -> listOfNotNull(
+        ChipFit.Pick(state.personChoices(snap).firstOrNull { it.id == state.personId }?.name ?: "Person") to PickerActivity.FIELD_PERSON,
+        accountPick,
+        categoryPick.takeIf { state.loanKind == LoanKind.BORROWED || state.loanKind == LoanKind.PAID_BACK },
+      )
+    }
+  }
+
+  /** The texts of the amount and the [picks] beside it: a longer amount takes its room from the names. */
+  private fun setAmountRow(v: RemoteViews, context: Context, state: WidgetState, snap: Snapshot, picks: List<ChipFit.Pick>, width: Int) {
+    val paint = textPaint(context, PICK_TEXT_SP)
+    val row = amountFit(context, AMOUNT_TEXT_SP).row(
+      amountText(state, snap),
+      dp(context, width - PADDING - AMOUNT_MARGIN).toFloat(),
+      dp(context, AMOUNT_USUAL).toFloat(),
+      picks,
+      dp(context, AROUND_PICK).toFloat(),
+      minOf(1f, dp(context, PICK_TEXT_LEAST) / paint.textSize),
+    ) { paint.measureText(it) }
+    row.picks.texts.forEachIndexed { i, text ->
+      v.setTextViewText(PICKS[i], text)
+      v.setTextViewTextSize(PICKS[i], TypedValue.COMPLEX_UNIT_PX, paint.textSize * row.picks.scale)
+    }
+    v.setTextViewText(R.id.qa_amount, row.amount.text)
+    v.setTextViewTextSize(R.id.qa_amount, TypedValue.COMPLEX_UNIT_PX, row.amount.size)
+  }
+
+  /** Only what a key press changes: the amount with the names beside it, and whether Save is enabled. For partiallyUpdateAppWidget. */
+  fun keys(context: Context, state: WidgetState, snap: Snapshot, options: Bundle?): RemoteViews =
     RemoteViews(context.packageName, R.layout.widget_quick_add).apply {
-      setTextViewText(R.id.qa_amount, amountText(state, snap))
+      setAmountRow(this, context, state, snap, picks(state, snap).map { it.first }, leastWidth(options, LEAST_WIDTH))
       setBoolean(R.id.qa_save, "setEnabled", state.canSave)
     }
 
@@ -127,9 +187,7 @@ internal object QuickAddRenderer {
     val onInk = context.getColor(R.color.budget_widget_on_ink)
     val onAccent = context.getColor(R.color.budget_widget_on_accent)
     val compact = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) ?: 0).let { it in 1 until 250 }
-
-    // The narrowest it is on this phone; else the least it can be made.
-    val width = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).takeIf { it > 0 } ?: 250
+    val width = leastWidth(options, LEAST_WIDTH)
 
     // Tabs: large text grows only as far as the longest name stays whole.
     val tabPaint = textPaint(context, TAB_TEXT_SP)
@@ -144,12 +202,9 @@ internal object QuickAddRenderer {
       v.setOnClickPendingIntent(TABS[i], action(context, widgetId, SLOT_TAB + i, QuickAddActionReceiver.ACTION_TAB, tab.name))
     }
 
-    // Chip row and picks
+    // Chip row
     val name = { id: String? -> snap.category(id)?.name }
-    val account = snap.account(state.accountId)
-    val accountChip = account?.let { ChipFit.Pick(it.name, " · ${it.currency}") } ?: ChipFit.Pick("Account")
     val chips = ArrayList<Chip>()
-    val picks = ArrayList<Pair<ChipFit.Pick, PendingIntent>>()
     var more = false
     val paint = textPaint(context, CHIP_TEXT_SP)
     // Every chip the same, also those with one line.
@@ -166,25 +221,11 @@ internal object QuickAddRenderer {
           chips += Chip(name(id) ?: "", text, id == state.categoryId, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_CHIP, id), CategoryDot.color(snap.category(id)?.color, muted))
         }
         more = true
-        picks += accountChip to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
       }
-      Tab.TRANSFER -> {
-        // In the picks row, so the status line (over the chip row) never hides the accounts.
-        picks += ChipFit.Pick("From ${account?.name ?: "…"}") to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_ACCOUNT)
-        picks += ChipFit.Pick("To ${snap.account(state.toAccountId)?.name ?: "…"}") to picker(context, widgetId, SLOT_PICK + 1, PickerActivity.FIELD_TO_ACCOUNT)
-        if (state.categoryRequired) {
-          picks += ChipFit.Pick(name(state.categoryId) ?: "Category") to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
-        }
-      }
+      Tab.TRANSFER -> Unit
       Tab.LOAN -> {
         LoanKind.entries.forEachIndexed { i, k ->
           chips += Chip(k.label, ChipFit.lines(k.label, textWidth), k == state.loanKind, action(context, widgetId, SLOT_CHIP + i, QuickAddActionReceiver.ACTION_LOAN_KIND, k.name))
-        }
-        val person = state.personChoices(snap).firstOrNull { it.id == state.personId }?.name
-        picks += ChipFit.Pick(person ?: "Person") to picker(context, widgetId, SLOT_PICK, PickerActivity.FIELD_PERSON)
-        picks += accountChip to picker(context, widgetId, SLOT_PICK + 1, PickerActivity.FIELD_ACCOUNT)
-        if (state.loanKind == LoanKind.BORROWED || state.loanKind == LoanKind.PAID_BACK) {
-          picks += ChipFit.Pick(name(state.categoryId) ?: "Category") to picker(context, widgetId, SLOT_PICK + 2, PickerActivity.FIELD_CATEGORY)
         }
       }
     }
@@ -213,24 +254,18 @@ internal object QuickAddRenderer {
     }
     v.setViewVisibility(R.id.qa_chip_more, if (more) View.VISIBLE else View.GONE)
     if (more) v.setOnClickPendingIntent(R.id.qa_chip_more, picker(context, widgetId, SLOT_CHIP + 4, PickerActivity.FIELD_CATEGORY))
-    // The amount comes first: it is never cut for a name.
-    val pickPaint = textPaint(context, PICK_TEXT_SP)
-    val pickRoom = dp(context, width - PADDING - AMOUNT).toFloat()
-    val least = minOf(1f, dp(context, PICK_TEXT_LEAST) / pickPaint.textSize)
-    val shown = ChipFit.picks(picks.map { it.first }, pickRoom, dp(context, AROUND_PICK).toFloat(), least) { pickPaint.measureText(it) }
+
+    // Names, amount, keypad, Save
+    val picks = picks(state, snap)
     PICKS.forEachIndexed { i, id ->
       val pick = picks.getOrNull(i)
       v.setViewVisibility(id, if (pick == null) View.GONE else View.VISIBLE)
       if (pick != null) {
-        v.setTextViewText(id, shown.texts[i])
-        v.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_PX, pickPaint.textSize * shown.scale)
         v.setContentDescription(id, pick.first.name + pick.first.extra)
-        v.setOnClickPendingIntent(id, pick.second)
+        v.setOnClickPendingIntent(id, picker(context, widgetId, SLOT_PICK + i, pick.second))
       }
     }
-
-    // Amount, keypad, Save
-    v.setTextViewText(R.id.qa_amount, amountText(state, snap))
+    setAmountRow(v, context, state, snap, picks.map { it.first }, width)
     KEYS.forEachIndexed { i, (id, key) ->
       v.setOnClickPendingIntent(id, action(context, widgetId, SLOT_KEY + i, QuickAddActionReceiver.ACTION_KEY, key))
       v.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 20f)
