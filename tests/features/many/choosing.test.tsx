@@ -121,6 +121,7 @@ test('a long press on a row starts choosing with it; then a tap marks, and nothi
   expect(box(/^Bakery/)).toBeChecked();
   expect(box(/^Dairy/)).not.toBeChecked();
   expect(screen.queryByRole('button', { name: /Mark/ })).toBeNull(); // the clearing dots rest, and no one hears of them
+  expect(screen.queryByLabelText(/^Mark (un)?cleared$/, { includeHiddenElements: true })).toBeNull();
   await fireEvent.press(box(/^Dairy/));
   expect(screen.getByText('2 selected')).toBeTruthy();
   await fireEvent.press(row(ids.fuel).getByTestId('mark', { includeHiddenElements: true }));

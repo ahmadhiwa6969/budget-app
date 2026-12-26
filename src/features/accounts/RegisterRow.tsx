@@ -45,10 +45,12 @@ export function RegisterRow({
     <View testID={`tx-${tx.id}`} style={[styles.row, isChosen && styles.chosen]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={CLEARED_LABEL[tx.cleared]}
+        accessibilityLabel={isChoosing ? undefined : CLEARED_LABEL[tx.cleared]}
         accessibilityState={{ checked: tx.cleared !== 'uncleared', disabled: tx.cleared === 'reconciled' }}
         disabled={tx.cleared === 'reconciled' && !isChoosing}
         // The rest of the row says whether it is chosen.
+        accessible={!isChoosing}
+        focusable={!isChoosing}
         aria-hidden={isChoosing}
         importantForAccessibility={isChoosing ? 'no-hide-descendants' : 'auto'}
         onPress={isChoosing ? onChoose : onToggleCleared}
