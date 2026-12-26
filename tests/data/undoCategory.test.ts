@@ -40,7 +40,7 @@ async function used(place: Place) {
   return { ...w, fuel, rent, plain, dollars, split, debt, reconciled, theirs, plan, figures, category };
 }
 type World = Awaited<ReturnType<typeof used>>;
-const mend = (cut: NonNullable<World['cut']>) => Object.assign(cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, meanwhile: null, n: 0 });
+const mend = (cut: NonNullable<World['cut']>) => Object.assign(cut, { at: Infinity, isWritten: false, goesDown: false, isDown: false, meanwhile: null, before: null, refusal: null, n: 0 });
 const patch = async (w: World, id: string, over: Partial<Transaction>) => w.inner.upsert<Transaction>('transactions', { ...editable((await w.inner.get<Transaction>('transactions', id))!), ...over });
 
 describe.each(PLACES)('%s', (place) => {
@@ -162,7 +162,7 @@ test('on the phone a write that fails anywhere leaves all as it was, both ways',
 });
 
 describe('on the web, where any request can be the last', () => {
-  const WRITES = 7;
+  const WRITES = 6;
   const total = async (w: World) => (await w.inner.list<Assignment>('assignments')).reduce((n, a) => n + a.amountIqd, 0);
   const cuts = Array.from({ length: WRITES }, (_, i) => i + 1).flatMap((at) =>
     ([[false, false], [true, false], [false, true], [true, true]] as const).map(([isWritten, goesDown]) => ({ at, isWritten, goesDown })),
@@ -175,8 +175,8 @@ describe('on the web, where any request can be the last', () => {
     expect(w.cut!.n).toBe(WRITES);
   });
 
-  test.each(cuts)('cut at write $at (written: $isWritten, then gone: $goesDown): no assigned money is lost, and Undo then, after trying again, or after another choice brings all back', async (how) => {
-    for (const next of ['undo', 'again', 'another'] as const) {
+  test.each(cuts)('cut at write $at (written: $isWritten, then gone: $goesDown): no assigned money is lost, and Undo then, after trying again, brings all back', async (how) => {
+    for (const next of ['undo', 'again'] as const) {
       const w = await used('web');
       const before = await w.figures();
       const assigned = await total(w);
@@ -196,13 +196,12 @@ describe('on the web, where any request can be the last', () => {
       if (how.isWritten && !how.goesDown) expect(done.failed).toBeNull();
       else expect(done.failed).toBe(how.goesDown && how.at === WRITES ? 'unsure' : 'partly');
       if (next !== 'undo') {
-        const to = next === 'again' ? w.rent : w.cat('Groceries');
         if (!done.failed) continue;
-        done = await w.s.deleteCategory(w.fuel, to, done);
+        done = await w.s.deleteCategory(w.fuel, w.rent, done);
         expect(done.failed).toBeNull();
         expect(await total(w)).toBe(assigned);
         const ref = await used('web');
-        await ref.s.deleteCategory(ref.fuel, next === 'again' ? ref.rent : ref.cat('Groceries'));
+        await ref.s.deleteCategory(ref.fuel, ref.rent);
         const view = async (x: World) => (await x.figures()).budget.rows;
         const [mine, clean] = [await view(w), await view(ref)];
         for (const name of ['Groceries', 'Rent']) expect(mine[w.cat(name)]).toEqual(clean[ref.cat(name)]);
@@ -263,6 +262,92 @@ describe('on the web, where any request can be the last', () => {
     w.cut!.meanwhile = null;
     expect(await w.s.undoCategoryDeletion(done.undo)).toEqual({ changed: 0 });
     expect(await w.inner.get<Transaction>('transactions', rows[449].id)).toMatchObject({ amount: -9_999, categoryId: w.fuel });
+  });
+
+  test('another device assigns to it while it is being deleted: that money goes along too, and comes back', async () => {
+    for (let at = 1; at <= WRITES; at++) {
+      const w = await used('web');
+      const assigned = await total(w);
+      w.cut!.n = 0;
+      w.cut!.meanwhile = async (n) => n === at && w.inner.upsert<Assignment>('assignments', { categoryId: w.fuel, month: '2026-10', amountIqd: (await w.inner.list<Assignment>('assignments', { categoryId: w.fuel, month: '2026-10' }))[0].amountIqd + 5_000 });
+      const done = await w.s.deleteCategory(w.fuel, w.rent);
+      w.cut!.meanwhile = null;
+      expect(done.failed).toBeNull();
+      const live = new Set((await w.inner.list<Category>('categories')).map((c) => c.id));
+      const seen = (await w.inner.list<Assignment>('assignments')).filter((a) => live.has(a.categoryId)).reduce((n, a) => n + a.amountIqd, 0);
+      if (at === WRITES) continue; // the category was gone before: the money is ready to assign
+      expect([at, seen]).toEqual([at, assigned + 5_000]);
+      await w.s.undoCategoryDeletion(done.undo);
+      expect([at, await total(w)]).toEqual([at, assigned + 5_000]);
+      expect((await w.figures()).budget.rows[w.rent].assigned).toBe(9_000);
+      expect((await w.inner.list<Assignment>('assignments', { categoryId: w.fuel, month: '2026-10' }))[0].amountIqd).toBe(6_000);
+    }
+  });
+
+  test('another device is faster at one of the amounts: no money is lost, and none stays behind', async () => {
+    for (const who of ['fuel', 'rent'] as const) {
+      const w = await used('web');
+      w.cut!.n = 0;
+      let isDone = false;
+      w.cut!.before = async (n) => {
+        if (n !== 3 || isDone) return;
+        isDone = true;
+        await w.inner.upsert<Assignment>('assignments', { categoryId: w[who], month: M, amountIqd: 70_000 });
+      };
+      const done = await w.s.deleteCategory(w.fuel, w.rent);
+      expect(done.failed).toBeNull();
+      const rows = (await w.figures()).budget.rows;
+      expect(rows[w.rent].assigned).toBe(who === 'fuel' ? 79_000 : 110_000);
+      await w.s.undoCategoryDeletion(done.undo);
+      const back = (await w.figures()).budget.rows;
+      expect([back[w.fuel].assigned, back[w.rent].assigned]).toEqual(who === 'fuel' ? [70_000, 9_000] : [40_000, 70_000]);
+    }
+  });
+
+  test('stopped, then another replacement, and then the first one again: Undo still brings all of it back', async () => {
+    for (let first = 1; first <= WRITES; first++)
+      for (let second = 1; second <= WRITES + 4; second++) {
+        const w = await used('web');
+        const before = await w.figures();
+        const assigned = await total(w);
+        const go = async (to: string, earlier: Awaited<ReturnType<typeof w.s.deleteCategory>> | null, at: number) => {
+          Object.assign(w.cut!, { at, n: 0 });
+          const done = await w.s.deleteCategory(w.fuel, to, earlier).catch(() => earlier);
+          mend(w.cut!);
+          expect(await total(w)).toBe(assigned);
+          return done;
+        };
+        let done = await go(w.rent, null, first);
+        done = await go(w.cat('Groceries'), done, second);
+        done = await go(w.rent, done, Infinity);
+        if (done) await w.s.undoCategoryDeletion(done.undo);
+        expect([first, second, await w.figures()]).toEqual([first, second, before]);
+      }
+  });
+
+  test('parts that were replaced since are counted as a payment that was changed', async () => {
+    const w = await used('web');
+    const done = await w.s.deleteCategory(w.fuel, w.rent);
+    await w.s.replaceSplits(w.split.id, { amount: -300, splits: [{ categoryId: w.rent, amount: -150 }, { categoryId: w.cat('Groceries'), amount: -150 }] });
+    expect(await w.s.undoCategoryDeletion(done.undo)).toEqual({ changed: 1 });
+  });
+
+  test('an undo that is refused half way, for an amount was changed at that moment, changes nothing', async () => {
+    const w = await used('web');
+    const done = await w.s.deleteCategory(w.fuel, w.rent);
+    w.cut!.n = 0;
+    w.cut!.meanwhile = async (n) => n === 1 && w.inner.upsert<Assignment>('assignments', { categoryId: w.rent, month: M, amountIqd: 3 });
+    await expect(w.s.undoCategoryDeletion(done.undo)).rejects.toThrow("The amount for Rent was changed meanwhile, so this isn't undone.");
+    w.cut!.meanwhile = null;
+    expect(await w.inner.get('categories', w.fuel)).toBeNull();
+    expect(await w.category(w.plain.id)).toBe(w.rent);
+  });
+
+  test('refused by the server, while another device has just moved one of the payments itself: that is no success', async () => {
+    const w = await used('web');
+    Object.assign(w.cut!, { at: 1, n: 0, refusal: { message: 'permission denied', code: '42501', status: 403 }, before: () => patch(w, w.plain.id, { categoryId: w.rent }) });
+    await expect(w.s.deleteCategory(w.fuel, w.rent)).rejects.toThrow('permission denied');
+    expect(await w.inner.get('categories', w.fuel)).not.toBeNull();
   });
 
   test('a group whose deletion got no answer', async () => {
