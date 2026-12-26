@@ -125,6 +125,7 @@ jobs:
           - { name: capture, screen: 1080 2340 480 1.0, journeys: capture }
           - { name: chaos, screen: 1080 2340 480 1.0, journeys: chaos }
           - { name: days, screen: 1080 2340 480 1.0, journeys: everyday bill }
+          - { name: many, screen: 1080 2340 480 1.0, journeys: many }
           - { name: looks, screen: 1080 2340 480 1.0, journeys: looks }
           - { name: small, screen: 720 1280 320 1.5, journeys: small_phone }
     name: phone (${{ matrix.name }})

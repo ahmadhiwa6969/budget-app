@@ -196,3 +196,25 @@ def labels(p: Phone, *names: str) -> None:
     """The app's own tabs, by their texts."""
     for name in names:
         p.reads_whole(next(n for n in p.find(name) if n.kind == "TextView"))
+
+
+def choose_and_ask(p: Phone, row: re.Pattern[str], question: str) -> None:
+    """In a register: one payment is chosen, and what both actions show can be read. Changes nothing."""
+    x, y = p.scroll_to(row).center
+    p.sh(f"input swipe {x} {y} {x} {y} 900")
+    p.see("1 selected")
+    p.shot("choosing")
+    labels(p, "1 selected", "Select all", "Category", "Delete")
+    p.tap("Category", within="choice-bar")
+    p.see(id="category-picker")
+    p.shot("choosing-category")
+    p.back()
+    p.gone(id="category-picker")
+    p.tap("Delete", within="choice-bar")
+    p.see(question)
+    p.shot("choosing-delete")
+    p.scroll_to("Cancel")
+    p.tap("Cancel")
+    p.gone(question)
+    p.back()
+    p.gone("1 selected")

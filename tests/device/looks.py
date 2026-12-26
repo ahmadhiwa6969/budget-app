@@ -3,7 +3,7 @@
 import re
 
 from phone import Failed, Phone
-from steps import ACCOUNT, DATABASE, START, chips, labels, make_budget, money, new_payment, payments, pick_category, place_widget, tab
+from steps import ACCOUNT, DATABASE, START, chips, choose_and_ask, labels, make_budget, money, new_payment, payments, pick_category, place_widget, tab
 
 KURDISH = "خواردنی دەرەوە"  # food outside
 
@@ -34,6 +34,7 @@ def looks(p: Phone) -> None:
     labels(p, "Plan", "Accounts", "Reports", "More")
     payments(p, START - 12_500)
     p.shot("register")
+    choose_and_ask(p, re.compile("^Corner shop, −12,500"), "Delete 1 payment?")
     p.back()
     p.see("Total")
     p.shot("accounts")
