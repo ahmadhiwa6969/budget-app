@@ -65,8 +65,12 @@ def looks(p: Phone) -> None:
     p.shot("balance")
     p.reads_whole(p.see(id="bal_amount"))
     is_dark(p, "bal_root")
-    # As narrow as it goes, by the handle that the launcher shows after placing it.
+    # As narrow as it goes. Holding it brings the handles; those from placing it may be there still or not.
+    p.home()
     left, top, right, bottom = p.see(id="bal_root").box
+    p.sh(f"input swipe {left + 30} {bottom - 30} {left + 30} {bottom - 30} 1500")
+    p.settle()
+    p.shot("balance-handles")
     p.sh(f"input swipe {right} {(top + bottom) // 2} {left + 60} {(top + bottom) // 2} 1500")
     p.until(lambda: p.see(id="bal_root").box[2] < right - 100, "The balance widget doesn't get narrower")
     p.home()
