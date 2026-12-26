@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import AddRoute from '../../app/add';
+import { currentUndo, endUndo } from '../../src/features/undo/undoOffer';
 import type { Repository } from '../../src/data/repository';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
@@ -636,6 +637,22 @@ describe('quick add: fix round 1', () => {
     await waitFor(async () => expect(await repo.get('transactions', id)).toBeNull());
     await act(() => repo.list('transactions'));
     expect(screen.queryByText(/no longer exists/)).toBeNull();
+  });
+
+  test('a deletion whose answer was lost, with the connection: the form closes, and Undo is offered in words that fit', async () => {
+    let id = '';
+    const { services } = await mount(async (s) => {
+      const c = await cash(s);
+      id = (await s.addTransaction({ accountId: c.id, date: today(), amount: -7_000, name: 'Lost' })).id;
+      return { id };
+    });
+    const { deleteTransaction } = services;
+    jest.spyOn(services, 'deleteTransaction').mockImplementationOnce(async (...a) => ({ ...(await deleteTransaction(...a)), isUnsure: true }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Delete transaction' }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(currentUndo()?.words).toEqual({ done: '1 payment may be deleted', back: 'The payment is as it was.', failed: "The payment couldn't be brought back." });
+    await act(async () => endUndo());
   });
 
   test('I7: delete asks "Delete this transaction?" first; Cancel keeps it', async () => {
