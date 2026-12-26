@@ -311,6 +311,25 @@ describe('month review', () => {
     expect(r.readyToAssignNow).toBe(computeBudget(R, '2026-12').readyToAssign);
   });
 
+  test('what has no category yet, spent and received apart, and with Ready to Assign it adds up', () => {
+    expect(monthReview(R, payees, '2026-11', '2026-12').uncategorised).toEqual({ spent: 0, received: 0 });
+    const more: ReportInput = {
+      ...R,
+      transactions: [
+        ...R.transactions,
+        tx({ account: 'cash', cat: null, date: '2026-11-07', iqd: -25_000 }),
+        tx({ account: 'cash', cat: 'gone', date: '2026-11-08', iqd: -5_000 }), // its category was deleted
+        tx({ account: 'cash', cat: null, date: '2026-11-09', iqd: 30_000 }),
+        tx({ account: 'cash', cat: null, date: '2026-10-09', iqd: -1_000 }), // another month
+        tx({ account: 'cash', cat: null, date: '2026-11-10', iqd: -400, kind: 'adjustment' }), // needs none
+      ],
+    };
+    const r = monthReview(more, payees, '2026-11', '2026-12');
+    expect(r.uncategorised).toEqual({ spent: 30_000, received: 30_000 });
+    // They cancel out on the Plan, and are still there.
+    expect(computeBudget(more, '2026-11').needsCategory).toBe(0);
+  });
+
   test('a split parent is one biggest row labelled Split', () => {
     const parent = tx({ id: 'sp', account: 'cash', cat: null, date: '2026-11-25', iqd: -500_000, kind: 'split' });
     const split: ReportInput = {

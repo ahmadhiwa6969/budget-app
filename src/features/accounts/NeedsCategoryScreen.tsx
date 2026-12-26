@@ -2,18 +2,23 @@ import Feather from '@expo/vector-icons/Feather';
 import { useRouter } from 'expo-router';
 import React, { useMemo } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { monthLabel } from '../../domain/forecast';
+import { Chip } from '../../ui/components';
 import { theme } from '../../ui/theme';
 import { needsCategoryItems } from './balances';
 import { editHref, useToggleCleared } from './registerActions';
 import { RegisterRow } from './RegisterRow';
 import { useLedger } from './useLedger';
 
-/** The Plan's "Needs a category" link: uncategorised rows across all on-budget accounts. */
-export function NeedsCategoryScreen() {
+/** The "Needs a category" link of the Plan, and of a month's review: uncategorised rows across all on-budget accounts. */
+export function NeedsCategoryScreen({ month }: { month?: string }) {
   const router = useRouter();
   const ledger = useLedger();
   const toggle = useToggleCleared();
-  const items = useMemo(() => (ledger ? needsCategoryItems(ledger) : []), [ledger]);
+  const items = useMemo(
+    () => (ledger ? needsCategoryItems(ledger).filter((i) => month === undefined || i.tx.date.startsWith(month)) : []),
+    [ledger, month],
+  );
   return (
     <View style={styles.root}>
       <View style={styles.header}>
@@ -21,7 +26,7 @@ export function NeedsCategoryScreen() {
           accessibilityRole="button"
           accessibilityLabel="All accounts"
           style={styles.back}
-          onPress={() => router.setParams({ filter: undefined })}
+          onPress={() => router.setParams({ filter: undefined, month: undefined })}
         >
           <Feather name="chevron-left" size={26} color={theme.color.ink2} />
         </Pressable>
@@ -29,6 +34,12 @@ export function NeedsCategoryScreen() {
           Needs a category
         </Text>
       </View>
+      {month === undefined ? null : (
+        <View style={styles.month}>
+          <Text style={styles.monthName}>{monthLabel(month)}</Text>
+          <Chip label="Show all months" onPress={() => router.setParams({ month: undefined })} />
+        </View>
+      )}
       {ledger ? (
         <FlatList
           data={items}
@@ -59,6 +70,8 @@ const styles = StyleSheet.create({
   },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, marginLeft: theme.space(1) },
+  month: { flexDirection: 'row', alignItems: 'center', gap: theme.space(3), paddingHorizontal: theme.space(4), paddingBottom: theme.space(3) },
+  monthName: { flex: 1, fontFamily: theme.font.medium, fontSize: 15, color: theme.color.ink2 },
   listContent: { paddingBottom: theme.space(10) },
   empty: {
     fontFamily: theme.font.regular,

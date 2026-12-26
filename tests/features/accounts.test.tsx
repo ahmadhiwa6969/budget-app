@@ -200,7 +200,26 @@ describe('accounts list', () => {
     await fireEvent.press(kiosk);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: target } });
     await fireEvent.press(screen.getByRole('button', { name: 'All accounts' }));
-    expect(mockSetParams).toHaveBeenCalledWith({ filter: undefined });
+    expect(mockSetParams).toHaveBeenCalledWith({ filter: undefined, month: undefined });
+  });
+
+  test('needs-category of one month (from its review) says so, and can show the others', async () => {
+    const at = (s: Services, accountId: string, date: string, payeeName: string) => s.addTransaction({ accountId, date, amount: -7_000, payeeName });
+    let card = '';
+    const { services } = await mount(
+      async (s) => {
+        card = (await s.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 })).id;
+        await at(s, card, '2026-11-12', 'Kiosk');
+        await at(s, card, '2026-10-12', 'Station');
+      },
+      () => <AccountsScreen filter="needs-category" month="2026-11" />,
+    );
+    expect(await screen.findByRole('button', { name: /^Kiosk, −7,000/ })).toBeTruthy();
+    expect(screen.queryByText('Station')).toBeNull();
+    expect(screen.getByText('November 2026')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show all months' }));
+    expect(mockSetParams).toHaveBeenCalledWith({ month: undefined });
+    void services;
   });
 });
 

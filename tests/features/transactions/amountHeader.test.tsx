@@ -37,7 +37,7 @@ test.each([
 
 test('goes by the place it really has, once that is known', async () => {
   mockDims = { ...mockDims, width: 1280 };
-  await render(<AmountHeader digits="999999999999" currency="IQD" />);
+  await render(<AmountHeader digits="999999999999" currency="IQD" onPress={() => {}} />);
   expect(size()).toBe(44);
   await fireEvent(screen.getByTestId('amount-row'), 'layout', { nativeEvent: { layout: { width: 320, height: 60, x: 0, y: 0 } } });
   await fireEvent(screen.getByTestId('currency-frame'), 'layout', { nativeEvent: { layout: { width: 60, height: 32, x: 0, y: 0 } } });

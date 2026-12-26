@@ -113,6 +113,25 @@ describe('review screen', () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: tx.id } });
   });
 
+  test('what has no category yet is said, with the way to it; without any, nothing is', async () => {
+    const { services, cashId, repo, ids } = await mount(<ReviewScreen month="2026-11" />);
+    await screen.findByTestId('review-summary');
+    expect(screen.queryByTestId('review-uncategorised')).toBeNull();
+    await act(async () => void (await services.addTransaction({ accountId: cashId, date: '2026-11-13', amount: -25_000 })));
+    const card = await screen.findByTestId('review-uncategorised');
+    expect(card).toHaveTextContent(/^Needs a categorySpentIQD 25,000/);
+    expect(card).toHaveTextContent(/This review leaves it out. Only Ready to Assign counts it\./);
+    expect(card).not.toHaveTextContent(/Received/);
+    await act(async () => void (await services.addTransaction({ accountId: cashId, date: '2026-11-14', amount: 4_000 })));
+    await waitFor(() => expect(card).toHaveTextContent(/ReceivedIQD 4,000/));
+    await press('Choose categories');
+    expect(mockDismissTo).toHaveBeenCalledWith({ pathname: '/(tabs)/accounts', params: { filter: 'needs-category', month: '2026-11' } });
+    await act(async () => {
+      for (const t of await repo.list<Transaction>('transactions')) if (t.kind === 'normal' && !t.categoryId) await services.updateTransaction(t.id, { categoryId: ids.Rent });
+    });
+    await waitFor(() => expect(screen.queryByTestId('review-uncategorised')).toBeNull());
+  });
+
   test('a planned month: drops, a new category, overspending, a USD expense and an over-assigned budget', async () => {
     await mount(<ReviewScreen month="2026-11" />, async ({ services, ids }) => {
       const usd = await services.createAccount({ name: 'Dollars', type: 'cash', currency: 'USD', startingBalance: 0 });

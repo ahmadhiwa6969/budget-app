@@ -457,6 +457,8 @@ export type MonthReview = {
   decreases: CategoryChange[];
   planned: boolean;
   overspent: { categoryId: string; name: string; amount: number }[];
+  /** What still needs a category, positive. The rest of the review leaves it out, Ready to Assign has it. */
+  uncategorised: { spent: number; received: number };
   biggest: ReviewExpense[];
   newPayees: NewPayee[];
   leftover: number;
@@ -520,6 +522,19 @@ function biggestExpenses(input: ReportInput, payees: Payee[], month: string): Re
   return rows.slice(0, REVIEW_TOP);
 }
 
+/** Lines that need a category, as computeBudget counts them; spent and received apart, for together they can be nothing. */
+function uncategorisedIn(input: ReportInput, month: string): MonthReview['uncategorised'] {
+  const known = new Set(input.categories.filter((c) => !c.deleted).map((c) => c.id));
+  const out = { spent: 0, received: 0 };
+  forEachBudgetLine(input, (l) => {
+    if (monthOf(l.date) !== month || (l.categoryId !== null && known.has(l.categoryId))) return;
+    if (l.categoryId === null && (l.kind === 'adjustment' || l.kind === 'revaluation')) return;
+    if (l.amountIqd < 0) out.spent -= l.amountIqd;
+    else out.received += l.amountIqd;
+  });
+  return out;
+}
+
 /** Live payees whose earliest live transaction (revaluations aside) falls in `month`, by that date then name. */
 function newPayeesIn(input: ReportInput, payees: Payee[], month: string): NewPayee[] {
   const first = new Map<string, string>();
@@ -577,6 +592,7 @@ export function monthReview(input: ReportInput, payees: Payee[], month: string, 
     decreases,
     planned,
     overspent,
+    uncategorised: uncategorisedIn(input, month),
     biggest: biggestExpenses(input, payees, month),
     newPayees: newPayeesIn(input, payees, month),
     leftover: view.readyToAssign,
