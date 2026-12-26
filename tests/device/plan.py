@@ -15,12 +15,14 @@ ROWS = (
     "select id, name, default_category_id from payees where not deleted order by id",
     "select category_id, month, amount_iqd from assignments where not deleted and amount_iqd != 0 order by 1, 2",
 )
+# To the end of the Plan and back takes the driver about a minute, on a slow day a little more.
+LONG_MS = 120_000
 
 
 def plan(p: Phone) -> None:
     """Assign, move, cover and auto-assign, and a category with payments, a part of a split and a target deleted: each undone, every amount as before."""
     make_budget(p)
-    p.sh(f"settings put secure {OFFER_MS} 60000")  # the driver is slower than a finger
+    p.sh(f"settings put secure {OFFER_MS} {LONG_MS}")  # the driver is slower than a finger
     try:
         enter_split(p)  # Groceries 12,250 and Household 35,000
         p.tap("Save expense")
@@ -54,7 +56,7 @@ def plan(p: Phone) -> None:
         p.shot("sheet")
         p.back()
         p.gone(id="assign-sheet")
-        p.until(lambda: not p.find(id="undo-bar"), "The bar stays", seconds=90)
+        p.until(lambda: not p.find(id="undo-bar"), "The bar stays", seconds=LONG_MS / 1000 + 30)
         assigned = everything(p)
 
         p.tap(p.scroll_to("Groceries, available 63,250"))
@@ -190,7 +192,7 @@ def delete(p: Phone, category: str, replacement: str) -> None:
 
 def offered_look(p: Phone, category: str, digits: str, words: str) -> None:
     """For another journey's look: an amount assigned, its bar above the last row, and taken back."""
-    p.sh(f"settings put secure {OFFER_MS} 60000")
+    p.sh(f"settings put secure {OFFER_MS} {LONG_MS}")
     try:
         assign(p, category, digits)
         offers(p, words)
