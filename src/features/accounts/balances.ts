@@ -1,7 +1,8 @@
 import { isLiability } from '../../domain/balances';
+import { uncategorisedLines } from '../../domain/budget';
 import type { CurrencyCode } from '../../domain/currency';
 import { formatMoney } from '../../domain/money';
-import type { Account, Category, Payee, Transaction } from '../../domain/types';
+import type { Account, Category, Payee, Subtransaction, Transaction } from '../../domain/types';
 
 export { accountTotals, iqdValue, isLiability, type Totals } from '../../domain/balances';
 
@@ -80,11 +81,22 @@ export function registerItems(ledger: Ledger, opts: { accountId: string } | { ro
   return out.reverse();
 }
 
-/** Rows on on-budget accounts that need a category (as computeBudget counts them). */
-export function needsCategoryItems(ledger: Ledger): RegisterItem[] {
-  const onBudget = new Set(ledger.accounts.filter((a) => !isLiability(a)).map((a) => a.id));
-  const all = registerItems(ledger, { rows: ledger.transactions.filter((t) => onBudget.has(t.accountId)) });
-  return all.filter((i) => i.needsCategory);
+/** `withoutCategoryIqd`: how much of the row needs a category, in dinars with its sign. */
+export type NeedsCategoryItem = RegisterItem & { withoutCategoryIqd: number };
+
+/**
+ * Rows that need a category, exactly those that the budget counts so. A split is among them when a part's category was deleted, or when
+ * its parts leave something out; its label then says how much.
+ */
+export function needsCategoryItems(ledger: Ledger & { subtransactions: Subtransaction[] }): NeedsCategoryItem[] {
+  const sums = new Map<string, number>();
+  for (const l of uncategorisedLines(ledger)) sums.set(l.transactionId, (sums.get(l.transactionId) ?? 0) + l.amountIqd);
+  return registerItems(ledger, { rows: ledger.transactions.filter((t) => sums.has(t.id)) }).map((i) => {
+    const withoutCategoryIqd = sums.get(i.tx.id)!;
+    const isPart = i.tx.kind === 'split' && withoutCategoryIqd !== 0;
+    const label = isPart ? `${moneyLabel(Math.abs(withoutCategoryIqd), 'IQD')} needs a category` : 'Needs a category';
+    return { ...i, label, needsCategory: true, withoutCategoryIqd };
+  });
 }
 
 /** Search by payee / name (title), category label, or amount (formatted, or its digits). */

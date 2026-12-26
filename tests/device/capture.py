@@ -56,10 +56,13 @@ def capture(p: Phone) -> None:
     p.see("Capture is on")
     p.shot("on")
 
-    # Another app's payment, which nobody chose, and a login code of the chosen one.
-    p.home()
+    # Another app's payment, which nobody chose, and a login code of the chosen one. The page is open meanwhile, and changes by itself.
+    p.never(re.compile("not kept"))
     post(p, "You paid IQD 77,000 at Elsewhere", by=OTHER)
     post(p, f"Your login code is {CODE}. Don't share it.")
+    p.see(re.compile("^1 not kept"))
+    p.shot("changed")
+    p.home()
     post(p, f"You paid IQD 12,500 at {SHOP}")
     heard(p, "12,500")
     p.open()
@@ -87,18 +90,23 @@ def capture(p: Phone) -> None:
     p.until(p.pid, "Android doesn't start the listener again", seconds=90)
     post(p, f"You paid IQD 8,250 at {SHOP}")
     heard(p, "8,250")
+    # At once, so mostly in the same minute, which is all that a payment says of its time.
+    post(p, f"You paid IQD 3,000 at {SHOP}")
+    heard(p, "3,000")
     p.open()
-    p.tap("From your payment apps, 1 to approve", seconds=60)
+    p.tap("From your payment apps, 2 to approve", seconds=60)
     p.see("READY TO APPROVE")
     p.never("CHECK THESE")
     p.shot("ready")
+    p.tap(re.compile("^Approve .*3,000"))
+    p.gone(re.compile("^Approve .*3,000"))
     p.tap(re.compile("^Approve .*8,250"))
     p.see("Nothing to review.")
     p.back()
     p.see("Add transaction")
     p.never(re.compile("^From your payment apps"))
-    # In any order: the app knows the minute, and both may have come in the same one.
-    equal("Payments", sorted(names(payments(p, START - 20_750))), [f"{SHOP}, −12,500", f"{SHOP}, −8,250"])
+    # The last one first, as they came.
+    equal("Payments", names(payments(p, START - 23_750)), [f"{SHOP}, −3,000", f"{SHOP}, −8,250", f"{SHOP}, −12,500"])
     p.shot("register")
     p.back()
     p.see("Total")
@@ -116,11 +124,11 @@ def capture(p: Phone) -> None:
     p.sh("sleep 5")
     equal("Files that hold what came after turning off", kept(p, "6,000 at"), "")
     p.open()
-    # Back in front the app covers itself until it knows whether to lock; until then Back leaves it.
+    # Back in front the app covers itself until it knows whether to lock; until then Back does nothing.
     p.see("Add payments automatically")
     leave_settings(p)
     p.never(re.compile("^From your payment apps"))
-    equal("Payments at the end", len(payments(p, START - 20_750)), 2)
+    equal("Payments at the end", len(payments(p, START - 23_750)), 3)
 
 
 def heard(p: Phone, text: str) -> None:

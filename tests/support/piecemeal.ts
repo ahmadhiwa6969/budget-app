@@ -13,6 +13,7 @@ export function piecemeal(repo: Repository) {
   };
   const write = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
     answer(async (...a: A) => {
+      if (Array.isArray(a[1]) && a[1].length === 0) return fn(...a); // nothing to send
       const isCut = ++cut.n === cut.at;
       const { held } = cut;
       cut.held = null;
@@ -41,6 +42,7 @@ export function piecemeal(repo: Repository) {
     upsert: write(repo.upsert as (...a: unknown[]) => Promise<unknown>) as Repository['upsert'],
     upsertMany: write(repo.upsertMany as (...a: unknown[]) => Promise<unknown>) as Repository['upsertMany'],
     softDelete: write(repo.softDelete),
+    softDeleteMany: write(repo.softDeleteMany),
     transaction: (fn) => fn(self),
     onChange(cb) {
       listeners.add(cb);

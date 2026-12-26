@@ -15,6 +15,7 @@ import {
   youOwe,
   type ReportInput,
 } from '../../src/domain/reports';
+import { needsCategoryItems } from '../../src/features/accounts/balances';
 import type { Payee } from '../../src/domain/types';
 import { asg, rate, A, aomBase, F, inc, out, sub, times, transfer, tx, withTransferAndRevaluation, acct, cat, grp, base } from '../support/reportFixtures';
 
@@ -309,6 +310,68 @@ describe('month review', () => {
     expect(r.spending).toBe(spendingReport(R, '2026-11', '2026-11').total);
     expect(r.leftover).toBe(computeBudget(R, '2026-11').readyToAssign);
     expect(r.readyToAssignNow).toBe(computeBudget(R, '2026-12').readyToAssign);
+  });
+
+  test('what has no category yet, spent and received apart, and with Ready to Assign it adds up', () => {
+    expect(monthReview(R, payees, '2026-11', '2026-12').uncategorised).toEqual({ spent: 0, received: 0 });
+    const more: ReportInput = {
+      ...R,
+      transactions: [
+        ...R.transactions,
+        tx({ account: 'cash', cat: null, date: '2026-11-07', iqd: -25_000 }),
+        tx({ account: 'cash', cat: 'gone', date: '2026-11-08', iqd: -5_000 }), // its category was deleted
+        tx({ account: 'cash', cat: null, date: '2026-11-09', iqd: 30_000 }),
+        tx({ account: 'cash', cat: null, date: '2026-10-09', iqd: -1_000 }), // another month
+        tx({ account: 'cash', cat: null, date: '2026-11-10', iqd: -400, kind: 'adjustment' }), // needs none
+      ],
+    };
+    const r = monthReview(more, payees, '2026-11', '2026-12');
+    expect(r.uncategorised).toEqual({ spent: 30_000, received: 30_000 });
+    // They cancel out on the Plan, and are still there.
+    expect(computeBudget(more, '2026-11').needsCategory).toBe(0);
+  });
+
+  test('what has no category yet: the same money on the card, on Plan and in the list it leads to', () => {
+    const part = (transactionId: string, cat: string, iqd: number, deleted = false) => ({ ...sub(transactionId, cat, iqd), deleted });
+    const split = (id: string, iqd: number, o: object = {}) => tx({ id, account: 'cash', cat: null, date: '2026-11-07', iqd, kind: 'split', ...o });
+    const more: ReportInput = {
+      ...R,
+      accounts: [...R.accounts, acct('ali', 'liability', 'IQD')],
+      transactions: [
+        ...R.transactions,
+        split('rest', -10_000), // 3,000 of it on no part
+        split('gone', -9_000), // 4,000 on a category that was deleted
+        split('both', -8_000), // 1,000 and 2,000
+        split('whole', -7_000),
+        split('refund', 6_000), // 6,500 too much on its part, so 500 the other way
+        { ...split('dead', -5_000), deleted: true },
+        split('off', -4_000, { account: 'ali' }), // that account is not in the budget
+        tx({ id: 'plain', account: 'cash', cat: null, date: '2026-11-08', iqd: -600 }),
+        { ...tx({ id: 'plain-dead', account: 'cash', cat: null, date: '2026-11-08', iqd: -601 }), deleted: true },
+        tx({ id: 'on-ali', account: 'ali', cat: null, date: '2026-11-08', iqd: -602 }),
+        { ...tx({ id: 'repaid', account: 'cash', cat: null, date: '2026-11-09', iqd: -50, kind: 'transfer' }), transferAccountId: 'ali' },
+        { ...tx({ id: 'repaid-2', account: 'ali', cat: null, date: '2026-11-09', iqd: 50, kind: 'transfer' }), transferAccountId: 'cash' },
+        { ...tx({ id: 'moved', account: 'cash', cat: null, date: '2026-11-09', iqd: -70, kind: 'transfer' }), transferAccountId: 'usd' },
+        tx({ id: 'fixed', account: 'cash', cat: 'gone', date: '2026-11-10', iqd: -9, kind: 'adjustment' }),
+      ],
+      subtransactions: [
+        part('rest', 'groc', -7_000), part('rest', 'fuel', -3_000, true),
+        part('gone', 'groc', -5_000), part('gone', 'no-such', -4_000),
+        part('both', 'groc', -5_000), part('both', 'no-such', -1_000),
+        part('whole', 'groc', -7_000),
+        part('refund', 'groc', 6_500),
+        part('dead', 'no-such', -5_000),
+        part('off', 'no-such', -4_000),
+      ],
+    };
+    const { spent, received } = monthReview(more, payees, '2026-11', '2026-12').uncategorised;
+    expect({ spent, received }).toEqual({ spent: 3_000 + 4_000 + 3_000 + 500 + 600 + 50 + 9, received: 0 });
+    expect(received - spent).toBe(computeBudget(more, '2026-11').needsCategory);
+    const list = needsCategoryItems({ ...more, payees });
+    expect(list.map((i) => i.tx.id).sort()).toEqual(['both', 'fixed', 'gone', 'plain', 'refund', 'repaid', 'rest']);
+    expect(list.reduce((n, i) => n + i.withoutCategoryIqd, 0)).toBe(received - spent);
+    expect(Object.fromEntries(list.map((i) => [i.tx.id, i.label]))).toMatchObject({ rest: 'IQD 3,000 needs a category', both: 'IQD 3,000 needs a category', plain: 'Needs a category', fixed: 'Needs a category' });
+    expect(list.every((i) => i.needsCategory)).toBe(true);
   });
 
   test('a split parent is one biggest row labelled Split', () => {

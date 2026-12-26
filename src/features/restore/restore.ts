@@ -5,6 +5,7 @@ import { type BackupSummary, countLater, type Loose, readBackup, remapBackup, su
 import { type CopyFolder, pruneCopies } from '../../platform/restoreCopies';
 import type { SyncLike } from '../import/syncFirst';
 import { exportOf, neededCopies, noteNeeded, openCopies, saveExport } from './copyBudget';
+import { endUndo } from '../undo/undoOffer';
 
 export const RESTORE_OFFLINE = 'Connect to the internet to restore, so this phone has your latest data first.';
 export const RESTORE_SYNC_FAILED = "Your budget couldn't be synced first, so nothing was changed. Try again in a moment.";
@@ -106,6 +107,7 @@ export async function prepareRestore(deps: RestoreDeps, text: string): Promise<P
     mustBeOpen();
     const before = state;
     state = 'sent';
+    endUndo();
     try {
       await replaceBudget(db, budgetId, seen, next.rows);
     } catch (e) {

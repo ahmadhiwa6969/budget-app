@@ -198,6 +198,20 @@ function makeRepo(
       notify(table);
     },
 
+    async softDeleteMany(table: TableName, ids: string[]): Promise<void> {
+      if (ids.length === 0) return;
+      const newest = Math.max(0, ...[...(await storedStamps(table, ids)).values()].map(isoMs));
+      // One UPDATE: all of them or none.
+      check(
+        await client
+          .from(table)
+          .update({ deleted: true, updated_at: stamp(s, new Date(newest).toISOString()) })
+          .in('id', ids)
+          .eq('budget_id', budgetId),
+      );
+      notify(table);
+    },
+
     /**
      * NOT atomic: PostgREST has no multi-request transactions, so each write inside fn commits
      * on its own and a failure part-way leaves earlier writes in place (multi-row web writes are

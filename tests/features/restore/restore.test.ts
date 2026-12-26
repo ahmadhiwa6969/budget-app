@@ -8,6 +8,7 @@ import { BACKUP_DAMAGED, countLater, readBackup, summarise } from '../../../src/
 import type { BudgetSetting, Payee, Transaction } from '../../../src/domain/types';
 import { COPY_FAILED, prepareRestore, RESTORE_FAILED, RESTORE_OFFLINE, RESTORE_SYNC_FAILED, type RestoreDeps } from '../../../src/features/restore/restore';
 import { budgetSettingId } from '../../../src/domain/budgetSettings';
+import { currentUndo, deleteWithUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 import { exportJson } from '../../../src/platform/export';
 import { listCopies } from '../../../src/platform/restoreCopies';
 import { memoryFolder } from '../../support/copyFolder';
@@ -75,6 +76,20 @@ test('syncs again just before it replaces, and lets the own writers finish after
   await r.replace();
   expect(a.log).toEqual(['sync', 'sync', 'settle']);
   expect((await readOutbox(a.db as never, 1000)).length).toBeGreaterThan(5);
+});
+
+test('a deletion from before can no longer be undone', async () => {
+  const a = await app();
+  const t = await a.add();
+  const undo = jest.fn(async () => {});
+  await deleteWithUndo([t.id], async () => (await a.services.deleteTransaction(t.id), undo));
+  const r = await prepareRestore(a.deps, a.text);
+  await r.copy();
+  expect(currentUndo()).not.toBeNull();
+  await r.replace();
+  expect(currentUndo()).toBeNull();
+  await takeUndo();
+  expect(undo).not.toHaveBeenCalled();
 });
 
 test('a budget that does not sync: everything works without', async () => {

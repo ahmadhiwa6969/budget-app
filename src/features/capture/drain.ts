@@ -2,25 +2,17 @@ import { captureStore, TransactionLost } from '../../data/captureStore';
 import type { Repository } from '../../data/repository';
 import { type Db, readRows } from '../../data/sqliteRepository';
 import { decide } from '../../domain/capture/decide';
+import { capturedId, otherLegId, samePost } from '../../domain/capture/ids';
 import type { CaptureContext, CaptureEntry, CaptureItem } from '../../domain/capture/types';
 import { pacer } from '../../domain/pacer';
 import { effectiveRate, noRateMessage } from '../../domain/rates';
 import type { Account, Category, Payee, RateEntry, ScheduledTransaction, Transaction } from '../../domain/types';
-import { uuidv5 } from '../../domain/uuid5';
-import { ackCaptureQueue, captureAvailable, type QueuedNotification, readCaptureQueue } from '../../platform/notificationCapture';
+import { ackCaptureQueue, captureAvailable, readCaptureQueue } from '../../platform/notificationCapture';
+import { isUndoable } from '../undo/undoOffer';
 import { captureGeneration, isClearingCapture } from './clear';
 import { CaptureStopped, type CaptureStep, type CaptureTarget, captureTransaction, safeMessage } from './transaction';
 
 export type { CaptureTarget } from './transaction';
-
-const CAPTURE_NAMESPACE = '5d0c7a52-93d4-4c1b-9e0e-7f4b1a6c2d38';
-
-/** The same post always gets the same id, which is also the id of the row that it becomes. */
-const itemId = (budgetId: string, { pkg, key, when, text }: QueuedNotification) =>
-  uuidv5(`${budgetId}|${pkg}|${key}|${when}|${text}`, CAPTURE_NAMESPACE);
-
-/** The id of the other leg of the transfer that a message becomes. */
-export const otherLegId = (id: string) => uuidv5(`${id}|to`, CAPTURE_NAMESPACE);
 
 /** Budgets whose ledger is up to date, so that a payment entered on another device is seen. */
 const upToDate = new WeakSet<Repository>();
@@ -66,11 +58,15 @@ async function storeQueue(t: CaptureTarget, pass: Pass): Promise<void> {
     // Another app's messages were not left for this budget: a sign-out may have failed to empty the phone.
     const chosen = new Set((await store.apps()).map((a) => a.pkg));
     const mine = queue.filter((q) => chosen.has(q.pkg));
+    const known = new Set((await store.items()).map((i) => samePost(i.id)));
     const pause = pacer();
     for (const q of mine) {
       await pause();
+      const id = capturedId(t.budgetId, q);
+      if (known.has(samePost(id))) continue;
+      known.add(samePost(id));
       await store.addItem({
-        id: itemId(t.budgetId, q),
+        id,
         pkg: q.pkg,
         postedAt: q.postedAt,
         text: q.text,
@@ -88,14 +84,14 @@ async function storeQueue(t: CaptureTarget, pass: Pass): Promise<void> {
   await ackCaptureQueue(stored);
 }
 
-/** Erases what is past its time, and the text of entered messages whose row is approved or deleted. */
+/** Erases what is past its time, and the text of entered messages whose row is approved, or deleted for good. */
 async function purge(t: CaptureTarget): Promise<void> {
   const store = captureStore(t.db);
   const entered = (await store.items()).filter((i) => i.status === 'entered' && i.text !== null && i.transactionId !== null);
   const rows = new Map((await readRows(t.db, 'transactions', entered.map((i) => i.transactionId!))).map((r) => [r.id, r]));
   const decided = entered.filter((i) => {
     const row = rows.get(i.transactionId);
-    return row !== undefined && (row.deleted || row.approved);
+    return row !== undefined && (row.approved || (row.deleted && !isUndoable(row.id)));
   });
   await store.purge(Date.now(), new Set(decided.map((i) => i.id)));
 }

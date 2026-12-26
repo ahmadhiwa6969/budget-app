@@ -218,6 +218,13 @@ function makeRepo(db: Db, budgetId: string, touched: Set<TableName> | null): Rep
       });
     },
 
+    async softDeleteMany(table: TableName, ids: string[]): Promise<void> {
+      if (ids.length === 0) return;
+      await repo.transaction(async (tx) => {
+        for (const id of ids) await tx.softDelete(table, id);
+      });
+    },
+
     /**
      * Runs fn atomically; concurrent writes/transactions on the same db queue behind it.
      * Inside fn, use ONLY the provided tx repository. Calling the outer repository, or the

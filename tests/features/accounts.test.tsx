@@ -5,7 +5,7 @@ import type { Repository } from '../../src/data/repository';
 import * as receiptRows from '../../src/domain/receipts';
 import { today } from '../../src/data/serviceUtils';
 import type { Services } from '../../src/data/services';
-import type { Account, Category, Transaction } from '../../src/domain/types';
+import type { Account, Category, Subtransaction, Transaction } from '../../src/domain/types';
 import { AccountsScreen } from '../../src/features/accounts/AccountsScreen';
 import { RegisterScreen } from '../../src/features/accounts/RegisterScreen';
 import { DataProvider, useDataReady, useRepo, useServices } from '../../src/features/data';
@@ -200,7 +200,45 @@ describe('accounts list', () => {
     await fireEvent.press(kiosk);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/add', params: { id: target } });
     await fireEvent.press(screen.getByRole('button', { name: 'All accounts' }));
-    expect(mockSetParams).toHaveBeenCalledWith({ filter: undefined });
+    expect(mockSetParams).toHaveBeenCalledWith({ filter: undefined, month: undefined });
+  });
+
+  test('needs-category lists a split whose parts leave something out, says how much, and drops it once that has a category', async () => {
+    let split = { id: '' };
+    const { services, repo } = await mount(
+      async (s, repo) => {
+        const cash = await s.createAccount({ name: 'Cash', type: 'cash', currency: 'IQD', startingBalance: 100_000 });
+        const [fuel, rent] = [await catId(repo, 'Fuel'), await catId(repo, 'Rent')];
+        split = await s.addTransaction({ accountId: cash.id, date: today(), amount: -9_000, payeeName: 'Bazaar', splits: [{ categoryId: fuel, amount: -5_000 }, { categoryId: rent, amount: -4_000 }] });
+        const part = (await repo.list<Subtransaction>('subtransactions', { transactionId: split.id })).find((p) => p.amount === -4_000)!;
+        await repo.softDelete('subtransactions', part.id);
+      },
+      () => <AccountsScreen filter="needs-category" />,
+    );
+    expect(await screen.findByRole('button', { name: /^Bazaar, −9,000, Cash, IQD 4,000 needs a category/ })).toBeTruthy();
+    expect(screen.getByText('IQD 4,000 needs a category')).toBeTruthy();
+    const [fuel, rent] = [await catId(repo, 'Fuel'), await catId(repo, 'Rent')];
+    await act(async () => void (await services.replaceSplits(split.id, { amount: -9_000, splits: [{ categoryId: fuel, amount: -5_000 }, { categoryId: rent, amount: -4_000 }] })));
+    expect(await screen.findByText('Everything has a category.')).toBeTruthy();
+  });
+
+  test('needs-category of one month (from its review) says so, and can show the others', async () => {
+    const at = (s: Services, accountId: string, date: string, payeeName: string) => s.addTransaction({ accountId, date, amount: -7_000, payeeName });
+    let card = '';
+    const { services } = await mount(
+      async (s) => {
+        card = (await s.createAccount({ name: 'Card', type: 'card', currency: 'IQD', startingBalance: 0 })).id;
+        await at(s, card, '2026-11-12', 'Kiosk');
+        await at(s, card, '2026-10-12', 'Station');
+      },
+      () => <AccountsScreen filter="needs-category" month="2026-11" />,
+    );
+    expect(await screen.findByRole('button', { name: /^Kiosk, −7,000/ })).toBeTruthy();
+    expect(screen.queryByText('Station')).toBeNull();
+    expect(screen.getByText('November 2026')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show all months' }));
+    expect(mockSetParams).toHaveBeenCalledWith({ month: undefined });
+    void services;
   });
 });
 

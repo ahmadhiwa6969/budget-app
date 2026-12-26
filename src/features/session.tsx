@@ -17,6 +17,7 @@ import { forgetPhotoTemps } from '../platform/pickPhoto';
 import { cancelAllReminders } from '../platform/notifications';
 import { clearCapture, stopCapture } from './capture/clear';
 import { DATA_LEFT, dropCopies, PHOTOS_LEFT, saveUnsentBudget } from './restore/sessionCopies';
+import { holdUndo } from './undo/undoOffer';
 import { clearWidgets } from './widgets/clear';
 import { FAKE_BUDGET_ID, FAKE_REPO } from './fakeRepo';
 
@@ -455,9 +456,12 @@ export function SessionProvider({
       async signOut(opts) {
         if (!client) return; // local-only: nothing to sign out of
         const d = dbRef.current;
-        if (d) await syncRef.current?.syncNow().catch(() => undefined);
-        if (d && !opts?.force) await syncRef.current?.sendPhotos();
+        // An undo that said it worked would be lost with the budget. One that runs already is finished first, so that the check sees it.
+        const undo = holdUndo();
         try {
+          await undo.settled;
+          if (d) await syncRef.current?.syncNow().catch(() => undefined);
+          if (d && !opts?.force) await syncRef.current?.sendPhotos();
           await serial(async () => {
             if (d) {
               // Stop sync and capture first, then check: nothing can land in the outbox between the check and the wipe.
@@ -481,6 +485,7 @@ export function SessionProvider({
           });
         } finally {
           isSigningOut.current = false;
+          undo.release();
         }
       },
 

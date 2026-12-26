@@ -1,4 +1,5 @@
 import { CAPTURE_FAILED, captureStore, type CaptureTx } from '../../data/captureStore';
+import { UndoRefused } from '../../data/deletion';
 import type { Repository } from '../../data/repository';
 import type { Services, TransactionWriters } from '../../data/services';
 import type { Db } from '../../data/sqliteRepository';
@@ -51,6 +52,6 @@ export async function captureTransaction<R>(
     store.announce();
     return result;
   } catch (e) {
-    throw e instanceof CaptureStopped ? e : new Error(safeMessage(e));
+    throw e instanceof CaptureStopped || e instanceof UndoRefused ? e : new Error(safeMessage(e));
   }
 }

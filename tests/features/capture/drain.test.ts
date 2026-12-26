@@ -2,8 +2,9 @@
 import { CAPTURE_FAILED } from '../../../src/data/captureStore';
 import { createServices } from '../../../src/data/services';
 import { createSqliteRepository } from '../../../src/data/sqliteRepository';
+import { capturedId, otherLegId } from '../../../src/domain/capture/ids';
 import { uuidv5 } from '../../../src/domain/uuid5';
-import type { Payee, Transaction } from '../../../src/domain/types';
+import type { Account, Category, Payee, Transaction } from '../../../src/domain/types';
 import type { QueuedNotification } from '../../../src/platform/notificationCapture';
 import {
   type CaptureSetup, captureSetup, DATE, HOUR, item, MINUTE, NOW, paid, POSTED, PRIVATE, queued, RECEIVED, RECEIVED_SHAPE, rule, SENT, SENT_SHAPE,
@@ -24,13 +25,18 @@ jest.mock('../../../src/platform/notificationCapture', () => ({
   }),
 }));
 
+import { deleteWithUndo, endUndo, takeUndo } from '../../../src/features/undo/undoOffer';
 import { ackCaptureQueue, clearNativeCapture, readCaptureQueue } from '../../../src/platform/notificationCapture';
 import { clearCapture, stopCapture } from '../../../src/features/capture/clear';
+import { registerItems } from '../../../src/features/accounts/balances';
+import { readyToApprove } from '../../../src/features/capture/captured';
 import { allowDeciding, type CaptureTarget, drainCaptures, loadContext } from '../../../src/features/capture/drain';
 
 let s: CaptureSetup;
 let warn: jest.SpyInstance;
-const idOf = (q: QueuedNotification) =>
+const idOf = (q: QueuedNotification) => capturedId('b1', q);
+/** As earlier versions wrote it. */
+const oldIdOf = (q: QueuedNotification) =>
   uuidv5(`b1|${q.pkg}|${q.key}|${q.when}|${q.text}`, '5d0c7a52-93d4-4c1b-9e0e-7f4b1a6c2d38');
 const post = (...messages: QueuedNotification[]) => {
   mockPhone.queue.push(...messages);
@@ -96,6 +102,21 @@ describe('what a message becomes', () => {
     expect(await s.store.item(second)).toMatchObject({ status: 'check', reason: 'same_again' });
   });
 
+  test('payments of one minute stand in the order they came, in the register and to approve, on every device', async () => {
+    await s.store.saveRule(rule());
+    const amounts = [7_000, 3_000, 9_000, 1_000, 8_000, 2_000];
+    post(...amounts.map((n, i) => queued({ text: paid('Hiwa Market', n.toLocaleString('en')), postedAt: POSTED + i * 1_000 })));
+    await drain();
+    const rows = await s.rows();
+    expect(new Set(rows.map((t) => `${t.date} ${t.time}`)).size).toBe(1);
+    const expected = amounts.map((n) => -n);
+    // Rows come from any database in any order: only what is on them counts.
+    const mixed = [...rows].sort((a, b) => a.amount - b.amount);
+    expect(readyToApprove(mixed).map((t) => t.amount)).toEqual(expected);
+    const ledger = { transactions: mixed, subtransactions: [], accounts: await s.repo.list<Account>('accounts'), categories: await s.repo.list<Category>('categories'), payees: await s.repo.list<Payee>('payees') };
+    expect(registerItems(ledger, { accountId: 'Card' }).map((r) => r.tx.amount)).toEqual([...expected].reverse());
+  });
+
   test('a move is one transfer, and each message links to the row in the account of its own app', async () => {
     await s.store.saveRule(rule({ shape: SENT_SHAPE, action: 'move_out', otherAccountId: 'Wallet' }));
     await s.store.saveRule(rule({ pkg: 'fast', shape: RECEIVED_SHAPE, action: 'move_in', otherAccountId: 'Card' }));
@@ -106,7 +127,7 @@ describe('what a message becomes', () => {
     expect(rows.every((t) => t.kind === 'transfer' && !t.approved && t.categorySource === 'captured' && t.name === null)).toBe(true);
     expect(await s.stored(sent)).toMatchObject({ accountId: 'Card', amount: -25_000 });
     const theirs = rows.find((t) => t.id !== sent)!;
-    expect(theirs).toMatchObject({ id: uuidv5(`${sent}|to`, '5d0c7a52-93d4-4c1b-9e0e-7f4b1a6c2d38'), accountId: 'Wallet', amount: 25_000 });
+    expect(theirs).toMatchObject({ id: otherLegId(sent), accountId: 'Wallet', amount: 25_000 });
     expect(await s.store.item(sent)).toMatchObject({ status: 'entered', transactionId: sent });
     expect(await s.store.item(received)).toMatchObject({ status: 'done', transactionId: theirs.id, text: null });
 
@@ -134,6 +155,27 @@ describe('what a message becomes', () => {
     await drain();
     expect((await s.store.items()).map((i) => [i.id, i.text === null])).toEqual([[a, true], [b, true], [c, false]]);
   });
+
+  test('but not while its deletion can still be undone', async () => {
+    await s.store.saveRule(rule());
+    const [id] = post(queued());
+    await drain();
+    await deleteWithUndo([id], async () => {
+      const deletion = await s.services.deleteTransaction(id);
+      await drain(); // Plan looks for messages as soon as the form has closed
+      return () => s.services.undoDeletion(deletion);
+    });
+    await drain();
+    expect((await s.store.item(id))!.text).not.toBeNull();
+    expect(await takeUndo()).toBe(true);
+    await drain();
+    expect(await s.store.item(id)).toMatchObject({ status: 'entered', transactionId: id, text: paid() });
+    const deletion = await s.services.deleteTransaction(id);
+    await deleteWithUndo([id], async () => () => s.services.undoDeletion(deletion));
+    endUndo();
+    await drain();
+    expect((await s.store.item(id))!.text).toBeNull();
+  });
 });
 
 describe('never twice', () => {
@@ -151,6 +193,23 @@ describe('never twice', () => {
     expect(await s.rows()).toEqual(rows);
     expect(await s.store.items()).toEqual(items);
     expect(mockPhone.queue).toEqual([]);
+  });
+
+  test('a post that an earlier version stored, or that comes again at another time, is the same post', async () => {
+    await s.store.saveRule(rule());
+    const q = queued();
+    await s.store.addItem(item({ id: oldIdOf(q) }));
+    post(q);
+    await drain();
+    expect((await s.rows()).map((t) => t.id)).toEqual([oldIdOf(q)]);
+    expect(mockPhone.queue).toEqual([]);
+    const next = queued({ postedAt: POSTED + 3 * HOUR });
+    const [id] = post(next, { ...next, seq: next.seq + 1000, postedAt: next.postedAt + 700 });
+    await drain();
+    post({ ...next, seq: next.seq + 2000, postedAt: next.postedAt + 900 });
+    await drain();
+    expect((await s.store.items()).map((i) => i.id)).toEqual([oldIdOf(q), id]);
+    expect(await s.rows()).toHaveLength(2);
   });
 
   test('a captured row the owner deleted is not written again', async () => {
@@ -244,7 +303,7 @@ describe('a call for another budget or repository during a run', () => {
     const done = drainCaptures(other('b2'));
     answer();
     await Promise.all([run, done]);
-    expect((await s.store.items()).map((i) => i.id)).toEqual([uuidv5(`b2|${q.pkg}|${q.key}|${q.when}|${q.text}`, '5d0c7a52-93d4-4c1b-9e0e-7f4b1a6c2d38')]);
+    expect((await s.store.items()).map((i) => i.id)).toEqual([capturedId('b2', q)]);
   });
 
   test('the old run takes back what it was entering', async () => {

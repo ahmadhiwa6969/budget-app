@@ -1,16 +1,17 @@
 import { uuidv7 } from 'uuidv7';
 import { captureStore } from '../../data/captureStore';
-import { RECONCILED } from '../../data/services';
+import { type Deletion, RECONCILED } from '../../data/services';
 import { must } from '../../data/serviceUtils';
 import type { Db } from '../../data/sqliteRepository';
 import { type PossibleDuplicate, isMove, possibleDuplicates, postedDate, repeatedRow } from '../../domain/capture/decide';
+import { otherLegId } from '../../domain/capture/ids';
 import { captureTokens, findAmounts, nameKey, nameText, readAmount, shapeOf } from '../../domain/capture/text';
 import { canTeachAmount } from '../../domain/capture/words';
 import type { AmountOption, AmountToken, CaptureAction, CaptureApp, CaptureCurrency, CaptureItem, CaptureRule, NameRange, Reading } from '../../domain/capture/types';
 import type { Account, Transaction } from '../../domain/types';
 import { captureStatus, enableCapture } from '../../platform/notificationCapture';
 import { captureGeneration, eraseCapture, isClearingCapture } from './clear';
-import { drainCaptures, enteredAs, otherLegId } from './drain';
+import { drainCaptures, enteredAs } from './drain';
 import { type CaptureStep, type CaptureTarget, captureTransaction } from './transaction';
 
 // What the owner can do with a captured message. Each action is one transaction over the ledger and the message, and
@@ -268,26 +269,46 @@ export function whyNotRemoved({ captured, other }: PossibleDuplicate, transactio
   return captured.cleared === 'reconciled' || peer?.cleared === 'reconciled' ? RECONCILED : null;
 }
 
-/** Deletes the captured one of a pair of possible duplicates. `now` as for possibleDuplicates. */
-export async function removeDuplicate(t: CaptureTarget, itemId: string, now: number = Date.now()): Promise<void> {
-  await captureTransaction(t, captureGeneration(), async ({ repo, write, store }) => {
+/**
+ * Deletes the captured one of a pair of possible duplicates. `now` as for possibleDuplicates. Returns what undoes it, the messages too;
+ * null when there was nothing left to do.
+ */
+export async function removeDuplicate(t: CaptureTarget, itemId: string, now: number = Date.now()): Promise<(() => Promise<void>) | null> {
+  return captureTransaction(t, captureGeneration(), async ({ repo, write, store }) => {
     const items = await store.items();
     const item = items.find((i) => i.id === itemId);
     if (!item) throw new Error(GONE);
-    if (item.status === 'done') return;
+    if (item.status === 'done') return null;
     const rows = await repo.list<Transaction>('transactions');
     const pair = possibleDuplicates(items, rows, now).find((p) => p.itemId === itemId);
     if (!pair) throw new Error('This payment is no longer there twice.');
     const { captured, other } = pair;
     const refusal = whyNotRemoved(pair, rows);
     if (refusal !== null) throw new Error(refusal);
-    await write.deleteTransaction(captured.id);
+    const deletion = await write.deleteTransaction(captured.id);
     // The payment that stays now stands for these messages, so a later message is not taken for it.
     const stays = new Map([[captured.id, other.id]]);
     if (captured.transferPeerId !== null) stays.set(captured.transferPeerId, other.transferPeerId!);
-    for (const i of items) {
-      const transactionId = i.transactionId === null ? undefined : stays.get(i.transactionId);
-      if (transactionId !== undefined) await store.updateItem(i.id, { ...SETTLED, status: 'done', transactionId });
+    const relinked = items.flatMap((was) => {
+      const transactionId = was.transactionId === null ? undefined : stays.get(was.transactionId);
+      return transactionId === undefined ? [] : [{ was, now: { ...SETTLED, status: 'done', transactionId } as const }];
+    });
+    for (const { was, now } of relinked) await store.updateItem(was.id, now);
+    return () => undoRemoval(t, deletion, relinked);
+  });
+}
+
+type Relinked = { was: CaptureItem; now: { status: 'done'; transactionId: string } }[];
+
+/** The payment, and the messages that are still as the removal left them: turning capture off erases them, and nothing brings one back. */
+function undoRemoval(t: CaptureTarget, deletion: Deletion, relinked: Relinked): Promise<void> {
+  return captureTransaction(t, captureGeneration(), async ({ write, store }) => {
+    await write.undoDeletion(deletion);
+    for (const { was, now } of relinked) {
+      const item = await store.item(was.id);
+      if (item?.status !== now.status || item.transactionId !== now.transactionId) continue;
+      const { status, text, reason, detail, transactionId } = was;
+      await store.updateItem(was.id, { status, text, reason, detail, transactionId });
     }
   });
 }

@@ -82,6 +82,7 @@ export function ReviewScreen({ month: initial }: { month?: string }) {
 function Sections({ review, current }: { review: MonthReview; current: boolean }) {
   const router = useRouter();
   const name = monthLabel(review.month);
+  const { spent, received } = review.uncategorised;
   const morePayees = review.newPayees.length - MAX_PAYEES;
 
   return (
@@ -91,6 +92,21 @@ function Sections({ review, current }: { review: MonthReview; current: boolean }
         <Row label="Spending" value={iqd(review.spending)} />
         <Row label="Net" value={signedIqd(review.net)} over={review.net < 0} />
       </View>
+
+      {spent > 0 || received > 0 ? (
+        <Card testID="review-uncategorised" title="Needs a category">
+          {spent > 0 ? <Row label="Spent" value={iqd(spent)} /> : null}
+          {received > 0 ? <Row label="Received" value={iqd(received)} /> : null}
+          <Text style={styles.note}>Income, Spending and the categories below leave it out. Ready to Assign counts it.</Text>
+          <Button
+            variant="chip"
+            label="Choose categories"
+            onPress={() =>
+              router.dismissTo({ pathname: '/(tabs)/accounts', params: { filter: 'needs-category', month: review.month } } as unknown as Href)
+            }
+          />
+        </Card>
+      ) : null}
 
       <Card testID="review-changes" title={`Changes vs ${monthLabel(review.previous)}`}>
         <Changes title="Went up" rows={review.increases} none="No category went up." />

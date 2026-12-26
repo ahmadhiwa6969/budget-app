@@ -54,7 +54,7 @@ export function RegisterRow({
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${amount}, ${detail}${hasPhoto ? ', has a photo' : ''}${pending ? `, ${pending}` : ''}`}
+        accessibilityLabel={`${item.title}, ${amount}, ${detail}${tx.kind === 'split' && item.needsCategory ? `, ${item.label}` : ''}${hasPhoto ? ', has a photo' : ''}${pending ? `, ${pending}` : ''}`}
         onPress={onPress}
         style={styles.body}
       >

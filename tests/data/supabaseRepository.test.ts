@@ -235,6 +235,25 @@ describe('supabaseRepository', () => {
     expect(seen).toEqual(['accounts']);
   });
 
+  test('softDeleteMany deletes all in one statement, past the newest stored stamp', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const { client, calls } = fakeClient((c) => (op(c, 'update') ? { data: null } : { data: [{ id: 't1', updated_at: '2026-01-01T00:00:00Z' }, { id: 't2', updated_at: future }] }));
+    const repo = createSupabaseRepository(client, BUDGET);
+    const seen: string[] = [];
+    repo.onChange((t) => seen.push(t));
+    await repo.softDeleteMany('transactions', []);
+    expect(calls).toHaveLength(0);
+    await repo.softDeleteMany('transactions', ['t1', 't2']);
+    const writes = calls.filter((c) => op(c, 'update'));
+    expect(writes).toHaveLength(1);
+    const [, patch] = op(writes[0], 'update')!;
+    expect(patch).toEqual({ deleted: true, updated_at: expect.any(String) });
+    expect(patch.updated_at > future).toBe(true);
+    expect(ops(writes[0], 'in')).toEqual([['in', 'id', ['t1', 't2']]]);
+    expect(ops(writes[0], 'eq')).toEqual([['eq', 'budget_id', BUDGET]]);
+    expect(seen).toEqual(['transactions']);
+  });
+
   test('throws with the Supabase error message', async () => {
     const { client } = fakeClient(() => ({ error: { message: 'new row violates row-level security' } }));
     const repo = createSupabaseRepository(client, BUDGET);

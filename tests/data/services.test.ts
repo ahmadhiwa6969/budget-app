@@ -1183,6 +1183,7 @@ describe('writes that are cut off on the web', () => {
       upsert: write(repo.upsert as any) as any,
       upsertMany: write(repo.upsertMany as any) as any,
       softDelete: write(repo.softDelete),
+      softDeleteMany: write(repo.softDeleteMany),
       transaction: (fn) => fn(self),
       isPiecemeal: true,
     };

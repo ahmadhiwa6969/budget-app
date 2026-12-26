@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import type { CurrencyCode } from '../../domain/currency';
 import { keypadToMinor } from '../../domain/keypad';
 import { formatMoney } from '../../domain/money';
@@ -43,6 +43,23 @@ export function ModeTabs({ mode, allowed, onChange }: { mode: AddMode; allowed: 
   );
 }
 
+const AMOUNT_SIZE = 44;
+/** Of the font's size, a little more than what Inter Bold takes with figures of one width. */
+const FIGURE = 0.66;
+const SEPARATOR = 0.28;
+/** The height of the row at that size. */
+const AMOUNT_ROW = 66;
+/** Beside the amount: the gap, and the currency in its frame. */
+const AMOUNT_GAP = 10;
+const CURRENCY_FRAME = 26;
+const CURRENCY_TEXT = 28;
+
+/** The size at which the whole amount stands on one line in `room`. */
+function amountSize(text: string, room: number, fontScale: number): number {
+  const ems = [...text].reduce((n, c) => n + (c >= '0' && c <= '9' ? FIGURE : SEPARATOR), 0);
+  return Math.min(AMOUNT_SIZE, Math.floor(room / ems / fontScale));
+}
+
 /** Big amount with the account's currency (display only) and the optional Name / note. */
 export function AmountHeader({
   digits,
@@ -65,6 +82,12 @@ export function AmountHeader({
   const target = useKeypadTarget(!onPress || !!active);
   // While typing, a tap always brings the keypad back.
   const press = onPress ?? (lift > 0 ? closeKeyboard : undefined);
+  const window = useWindowDimensions();
+  // Until they are laid out, as they are on a phone.
+  const [rowWidth, setRowWidth] = useState(window.width - 2 * theme.space(4));
+  const [currencyWidth, setCurrencyWidth] = useState(CURRENCY_FRAME + CURRENCY_TEXT * window.fontScale);
+  const text = plainAmount(keypadToMinor(digits, currency), currency);
+  const fontSize = amountSize(text, rowWidth - AMOUNT_GAP - currencyWidth, window.fontScale);
   return (
     <View>
       <Pressable
@@ -74,12 +97,14 @@ export function AmountHeader({
         accessibilityLabel={press ? 'Amount' : undefined}
         disabled={!press}
         onPress={press}
-        style={[styles.amountRow, active && styles.activeField]}
+        onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+        // As high as with the largest text, so that the form below stays where it is.
+        style={[styles.amountRow, { minHeight: AMOUNT_ROW * window.fontScale }, active && styles.activeField]}
       >
-        <Text testID="amount" style={styles.amount}>
-          {plainAmount(keypadToMinor(digits, currency), currency)}
+        <Text testID="amount" style={[styles.amount, { fontSize }]}>
+          {text}
         </Text>
-        <View style={styles.currency}>
+        <View testID="currency-frame" onLayout={(e) => setCurrencyWidth(e.nativeEvent.layout.width)} style={styles.currency}>
           <Text testID="currency" style={styles.currencyText}>
             {currency}
           </Text>
@@ -282,11 +307,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: theme.space(2.5),
+    gap: AMOUNT_GAP,
     paddingVertical: theme.space(1.5),
     borderRadius: theme.radius.md,
   },
-  amount: { fontFamily: theme.font.bold, fontSize: 44, color: theme.color.ink, fontVariant: ['tabular-nums'] },
+  amount: { fontFamily: theme.font.bold, color: theme.color.ink, fontVariant: ['tabular-nums'] },
   currency: {
     minHeight: 32,
     borderWidth: 1,

@@ -2,6 +2,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { type Href, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MONTH_RE } from '../../data/serviceUtils';
 import { moneyOnHand } from '../../domain/balances';
 import { formatMoney } from '../../domain/money';
 import type { Account } from '../../domain/types';
@@ -15,9 +16,9 @@ import { accountTotals, iqdValue, isLiability } from './balances';
 import { NeedsCategoryScreen } from './NeedsCategoryScreen';
 import { useLedger } from './useLedger';
 
-/** The Accounts tab; `filter="needs-category"` (from the Plan) shows the uncategorised rows instead. */
-export function AccountsScreen({ filter }: { filter?: string }) {
-  return filter === 'needs-category' ? <NeedsCategoryScreen /> : <AccountList />;
+/** The Accounts tab; `filter="needs-category"` (from the Plan) shows the uncategorised rows instead, of one `month` when given. */
+export function AccountsScreen({ filter, month }: { filter?: string; month?: string }) {
+  return filter === 'needs-category' ? <NeedsCategoryScreen month={month && MONTH_RE.test(month) ? month : undefined} /> : <AccountList />;
 }
 
 function AccountList() {
