@@ -233,6 +233,56 @@ test('Category says beforehand what it leaves alone, changes the rest and teache
   expect((await get(ids.milk)).categoryId).toBe(cat('Groceries'));
 });
 
+test('the payments change while the question is open: it always says what it will do now', async () => {
+  await open('cash');
+  for (const name of [/^Bakery/, /^Dairy/, /^Station/]) await (name.test('Bakery') ? fireEvent(button(name), 'longPress') : fireEvent.press(box(name)));
+  await press('Delete');
+  expect(screen.getByText('Delete 3 payments?')).toBeTruthy();
+  await act(async () => void (await services.deleteTransaction(ids.bread)));
+  expect(await screen.findByText('Delete 2 payments?')).toBeTruthy();
+  await act(async () => void (await services.updateTransaction(ids.milk, { cleared: 'reconciled' })));
+  await act(async () => void (await services.updateTransaction(ids.fuel, { amount: -31_000 })));
+  expect(await screen.findByText('Delete 1 payment?')).toBeTruthy();
+  expect(screen.getByText('Total: IQD −31,000')).toBeTruthy();
+  expect(screen.getByText('1 reconciled payment stays: open it to delete it.')).toBeTruthy();
+  await press('Delete 1 payment');
+  expect(await screen.findByText('1 payment deleted')).toBeTruthy();
+  const left = await live();
+  expect([ids.bread, ids.milk, ids.fuel].map((id) => left.includes(id))).toEqual([false, true, false]);
+});
+
+test('a payment of a debt: it says that its category is chosen in the form', async () => {
+  await open('cash');
+  await act(async () => {
+    const debt = await services.createAccount({ name: 'Laptop', type: 'liability', currency: 'IQD', startingBalance: 0 });
+    await services.addTransfer({ fromAccountId: ids.cash, toAccountId: debt.id, amount: 500, date: today(), categoryId: cat('Fuel') });
+  });
+  await fireEvent(button(/^Fuel, .*500/), 'longPress');
+  await press('Category');
+  expect(screen.getByText('1 transfer with an “I owe” account stays: open it to choose its category.')).toBeTruthy();
+});
+
+test('a long press on the lock of a reconciled row chooses it, and a tap there does nothing', async () => {
+  await open('cash');
+  const lock = screen.getByRole('image', { name: 'Reconciled' });
+  await fireEvent.press(lock);
+  expect(screen.queryByText(/selected$/)).toBeNull();
+  expect((await get(ids.locked)).cleared).toBe('reconciled');
+  await fireEvent(lock, 'longPress');
+  expect(await screen.findByText('1 selected')).toBeTruthy();
+  expect(box(/^Rent office/)).toBeChecked();
+});
+
+test('while choosing, what changes the account waits', async () => {
+  await open('cash');
+  const names = ['Set balance', 'Reconcile'];
+  for (const name of names) expect(button(name)).toBeEnabled();
+  await press('Select');
+  for (const name of names) expect(button(name)).toBeDisabled();
+  await press('Close selection');
+  for (const name of names) expect(button(name)).toBeEnabled();
+});
+
 test('payments that wait for approval: it says that they are approved', async () => {
   await open('cash');
   await act(async () => void (await services.addTransaction({ accountId: ids.cash, date: today(), amount: -70, payeeName: 'Kiosk', approved: false, categorySource: 'captured' })));

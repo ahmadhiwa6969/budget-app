@@ -35,6 +35,10 @@ test('what Category leaves alone; Ready to Assign takes no spending', () => {
   expect(why({ categoryId: 'food', cleared: 'reconciled', approved: false, categorySource: 'captured' })).toBeNull();
   expect(why({ kind: 'transfer' })).toBe('transfer');
   expect(why({ kind: 'split' })).toBe('split');
+  // The form has a category for one that pays or takes a debt, whether or not it has one.
+  const owing = new Set(['ali', 'bank']);
+  const between = (accountId: string, transferAccountId: string) => keptFromCategory([row('a', { kind: 'transfer', accountId, transferAccountId })], people, false, owing);
+  expect([between('cash', 'ali'), between('ali', 'cash'), between('ali', 'bank'), between('cash', 'usd')]).toEqual(['debt', 'debt', 'transfer', 'transfer']);
   expect(why({ kind: 'adjustment' })).toBe('automatic');
   expect(why({ categoryId: 'sara' })).toBe('loan');
   expect(why({ amount: 0 })).toBe('empty');

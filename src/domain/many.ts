@@ -25,7 +25,7 @@ export function paymentsOf(rows: Transaction[], byId: ReadonlyMap<string, Transa
 }
 
 /** Why a payment is left alone. */
-export type Kept = 'automatic' | 'reconciled' | 'transfer' | 'split' | 'loan' | 'empty' | 'spending';
+export type Kept = 'automatic' | 'reconciled' | 'transfer' | 'debt' | 'split' | 'loan' | 'empty' | 'spending';
 
 /** The form deletes a reconciled payment after a warning of its own; among many it could be overlooked. */
 export function keptFromDelete(payment: Payment): Kept | null {
@@ -39,9 +39,13 @@ export function peopleCategories(categories: Category[], groups: CategoryGroup[]
   return new Set(categories.filter((c) => owed.has(c.groupId)).map((c) => c.id));
 }
 
-/** `isReadyToAssign`: whether the new category is that one, which the form offers for income only. */
-export function keptFromCategory([t]: Payment, people: ReadonlySet<string>, isReadyToAssign = false): Kept | null {
+/**
+ * `isReadyToAssign`: whether the new category is that one, which the form offers for income only. `owing`: the "I owe" accounts. A transfer
+ * with one of them has a category in the form, so the owner hears of it.
+ */
+export function keptFromCategory([t]: Payment, people: ReadonlySet<string>, isReadyToAssign = false, owing: ReadonlySet<string> = new Set()): Kept | null {
   if (isAutomatic(t)) return 'automatic';
+  if (t.kind === 'transfer' && owing.has(t.accountId) !== owing.has(t.transferAccountId ?? '')) return 'debt';
   if (t.kind === 'transfer' || t.kind === 'split') return t.kind;
   if (t.categoryId !== null && people.has(t.categoryId)) return 'loan';
   if (t.amount === 0) return 'empty'; // the form saves none without an amount

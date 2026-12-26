@@ -90,7 +90,9 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Set balance"
-                  style={styles.iconButton}
+                  accessibilityState={{ disabled: selection.isOn }}
+                  disabled={selection.isOn}
+                  style={[styles.iconButton, selection.isOn && styles.off]}
                   onPress={() => setSheet('setBalance')}
                 >
                   <Feather name="edit-2" size={18} color={theme.color.ink2} />
@@ -102,8 +104,8 @@ export function RegisterScreen({ id, embedded = false }: { id: string; embedded?
               {account.closed ? <Text style={styles.cleared}>Closed</Text> : null}
               {notice ? <Text style={styles.notice}>{notice}</Text> : null}
               <View style={styles.reconcile}>
-                <Button variant="chip" label="Reconcile" onPress={() => setSheet('reconcile')} />
-                {owed ? <Button variant="chip" label="Payoff plan" onPress={() => setSheet('payoff')} /> : null}
+                <Button variant="chip" label="Reconcile" disabled={selection.isOn} onPress={() => setSheet('reconcile')} />
+                {owed ? <Button variant="chip" label="Payoff plan" disabled={selection.isOn} onPress={() => setSheet('payoff')} /> : null}
               </View>
             </View>
             <TextInput
@@ -318,6 +320,7 @@ const styles = StyleSheet.create({
     paddingBottom: theme.space(1),
   },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  off: { opacity: 0.5 },
   title: { flex: 1, fontFamily: theme.font.semibold, fontSize: 20, color: theme.color.ink, marginLeft: theme.space(1) },
   summary: { paddingHorizontal: theme.space(5), paddingBottom: theme.space(2) },
   balanceRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space(1) },

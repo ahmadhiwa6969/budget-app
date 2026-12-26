@@ -16,23 +16,34 @@ test('an undo says how many can not come back, and why', () => {
   expect(undoneText('category', { back: 1, cant: [{ why: 'deleted meanwhile.', count: 4 }] })).toBe('1 payment is as it was. 4 stay as they are: deleted meanwhile.');
 });
 
-test('a part on the web', () => {
-  expect(partlyDone('delete', 200, 225)).toBe("200 payments were deleted. The server didn't confirm the other 225: they are still selected.");
-  expect(partlyDone('category', 1, 1)).toBe("1 payment was changed. The server didn't confirm the other one: it is still selected.");
-  expect(partlyDone('category', 0, 3)).toBe("The server didn't confirm the change. Nothing is lost: you can try again.");
-  expect(partlyDone('delete', 0, 3)).toBe("The server didn't confirm the deletion. Nothing is lost: you can try again.");
+test('a part on the web: what is known, and nothing else', () => {
+  const said = (action: 'delete' | 'category', count: number, left: number, unsure: number) => partlyDone(action, count, { left, unsure });
+  expect(said('delete', 200, 225, 0)).toBe('200 payments were deleted. The other 225 were not: they are still selected, and you can try again.');
+  expect(said('category', 1, 1, 0)).toBe('1 payment was changed. The other one was not: it is still selected, and you can try again.');
+  expect(said('category', 0, 3, 0)).toBe('Nothing was changed. You can try again.');
+  expect(said('delete', 0, 1, 1)).toBe("The server didn't answer, so 1 payment may be deleted already. You can try again, or undo it.");
+  expect(said('category', 200, 250, 200)).toBe("200 payments were changed. The server didn't answer, so another 200 may be changed already. The other 50 were not. You can try again, or undo it.");
+  expect(said('delete', 200, 1, 1)).toBe("200 payments were deleted. The server didn't answer, so another one may be deleted already. You can try again, or undo it.");
+});
+
+test('the offer to undo what may be done', () => {
+  expect(manyWords('delete', 0, 200)).toEqual({ done: '200 payments may be deleted', back: 'The payments are as they were.', failed: "The payments couldn't be brought back." });
+  expect(manyWords('category', 200, 1)).toEqual({ done: '200 payments changed, and maybe 1 more', back: 'The payments are as they were.', failed: "The payments couldn't be changed back." });
+  expect(manyWords('delete', 0, 1)).toEqual({ done: '1 payment may be deleted', back: 'The payment is as it was.', failed: "The payment couldn't be brought back." });
 });
 
 test('what is left alone, and why', () => {
   expect(keptLines('delete', { reconciled: 2, automatic: 1 })).toEqual(['2 reconciled payments stay: open one to delete it.', '1 automatic adjustment stays.']);
   expect(keptLines('delete', { reconciled: 1 })).toEqual(['1 reconciled payment stays: open it to delete it.']);
-  expect(keptLines('category', { transfer: 1, split: 2, loan: 1, automatic: 3, empty: 1 })).toEqual([
+  expect(keptLines('category', { transfer: 1, debt: 1, split: 2, loan: 1, automatic: 3, empty: 1 })).toEqual([
     '1 transfer stays: it has no category.',
+    '1 transfer with an “I owe” account stays: open it to choose its category.',
     '2 split payments stay: each part has its own category.',
     '1 loan stays: its category is a person.',
     '3 automatic adjustments stay.',
     '1 payment without an amount stays.',
   ]);
+  expect(keptLines('category', { debt: 2 })).toEqual(['2 transfers with an “I owe” account stay: open one to choose its category.']);
 });
 
 test('totals in each currency, with the minus of the app', () => {

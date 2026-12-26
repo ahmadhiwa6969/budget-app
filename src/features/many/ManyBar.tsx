@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { Many } from '../../data/manyServices';
 import type { Undone } from '../../data/deletion';
 import { today } from '../../data/serviceUtils';
 import { keptFromCategory, keptFromDelete, paymentsOf, peopleCategories, sortOut, totalsOf } from '../../domain/many';
+import { isLiability } from '../../domain/balances';
 import type { CategoryGroup, Transaction } from '../../domain/types';
 import { Button, Sheet, useIsInFront } from '../../ui/components';
 import { painted } from '../../ui/painted';
@@ -36,11 +37,16 @@ function Bar({ selection, ledger }: Props) {
     if (!asking || !groups) return null;
     const payments = paymentsOf(chosen, new Map(ledger.transactions.map((t) => [t.id, t])));
     const people = peopleCategories(ledger.categories, groups);
-    return sortOut(payments, asking === 'delete' ? keptFromDelete : (p) => keptFromCategory(p, people));
+    const owing = new Set(ledger.accounts.filter(isLiability).map((a) => a.id));
+    return sortOut(payments, asking === 'delete' ? keptFromDelete : (p) => keptFromCategory(p, people, false, owing));
   }, [asking, chosen, ledger, groups]);
 
-  async function act<U>(action: ManyAction, n: number, run: () => Promise<Many<U>>, undo: (u: U) => Promise<Undone>) {
-    const ids = chosen.flatMap((t) => (t.transferPeerId ? [t.id, t.transferPeerId] : [t.id]));
+  /** What was done before a request failed. Trying again continues it, so that one undo stands for both; it goes when choosing ends. */
+  const last = useRef<{ action: ManyAction; ids: string[]; result: Many<any> } | null>(null);
+
+  async function act<U>(action: ManyAction, n: number, run: (earlier: Many<U> | null) => Promise<Many<U>>, undo: (u: U) => Promise<Undone>) {
+    const earlier = last.current?.action === action ? last.current : null;
+    const ids = [...new Set([...(earlier?.ids ?? []), ...chosen.flatMap((t) => (t.transferPeerId ? [t.id, t.transferPeerId] : [t.id]))])];
     setAsking(null);
     setError(null);
     setBusy(`${action === 'delete' ? 'Deleting' : 'Changing'} ${count(n, 'payment')}…`);
@@ -49,32 +55,35 @@ function Bar({ selection, ledger }: Props) {
       await painted(); // many rows can keep the app from drawing for a moment
       let result: Many<U> | null = null;
       await withUndo(ids, async () => {
-        result = await run();
-        const taken = result.undo;
-        if (taken === null) return null;
+        result = await run(earlier?.result ?? null);
+        const { undo: taken, count: done, failed } = result;
+        const unsure = failed?.unsure ?? 0;
+        if (taken === null || done + unsure === 0) return null;
         return {
-          words: manyWords(action, result.count),
+          words: manyWords(action, done, unsure),
           undo: async () => {
-            if (n > MANY) await painted();
+            if (done + unsure > MANY) await painted();
             return undoneText(action, await undo(taken));
           },
         };
       });
       const { count: done, failed } = result!;
       if (!failed) return selection.end();
+      last.current = { action, ids, result: result! };
       // The rows that are done have no mark when they left the list; those that are still in it lose theirs here.
       selection.keep(failed.ids);
-      setError(partlyDone(action, done, failed.ids.length));
+      setError(partlyDone(action, done, failed));
     } catch {
       // The reason can be the database's own, with the values of a row.
-      setError(`Nothing was ${action === 'delete' ? 'deleted' : 'changed'}. Please try again.`);
+      setError(earlier ? "The server didn't answer. You can try again." : `Nothing was ${action === 'delete' ? 'deleted' : 'changed'}. Please try again.`);
     }
     setBusy(null);
     selection.setLocked(false);
   }
 
-  const remove = (n: number) => act('delete', n, () => services.deleteMany(chosen.map((t) => t.id)), services.undoDeletions);
-  const change = (n: number, categoryId: string) => act('category', n, () => services.changeCategory(chosen.map((t) => t.id), categoryId), services.undoCategoryChange);
+  const rowIds = () => chosen.map((t) => t.id);
+  const remove = (n: number) => act('delete', n, (earlier) => services.deleteMany(rowIds(), earlier), services.undoDeletions);
+  const change = (n: number, categoryId: string) => act('category', n, (earlier) => services.changeCategory(rowIds(), categoryId, earlier), services.undoCategoryChange);
 
   const isOff = chosen.length === 0;
   const close = () => setAsking(null);

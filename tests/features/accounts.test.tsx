@@ -422,7 +422,9 @@ describe('register', () => {
     });
     const [start] = (await txs(repo, ids.cash)).filter((t) => t.name === 'Starting balance');
     const lock = await within(screen.getByTestId(`tx-${start.id}`)).findByLabelText('Reconciled');
-    expect(lock.props.accessibilityState).toMatchObject({ disabled: true });
+    expect(lock.props.accessibilityRole).toBe('image');
+    await fireEvent.press(lock);
+    expect((await repo.get<Transaction>('transactions', start.id))!.cleared).toBe('reconciled');
   });
 
   test('search by payee, name, category or amount; uncleared and flagged filters', async () => {

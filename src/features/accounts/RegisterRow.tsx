@@ -13,6 +13,8 @@ const CLEARED_LABEL: Record<Transaction['cleared'], string> = {
   reconciled: 'Reconciled',
 };
 
+const nothing = () => {};
+
 /** One register line: cleared indicator (tap to toggle) and the transaction (tap to edit). A long press starts choosing rows. */
 export function RegisterRow({
   item,
@@ -44,16 +46,16 @@ export function RegisterRow({
   return (
     <View testID={`tx-${tx.id}`} style={[styles.row, isChosen && styles.chosen]}>
       <Pressable
-        accessibilityRole="button"
+        // The lock only says something, but it isn't disabled: that would take the long press from it too.
+        accessibilityRole={tx.cleared === 'reconciled' ? 'image' : 'button'}
         accessibilityLabel={isChoosing ? undefined : CLEARED_LABEL[tx.cleared]}
-        accessibilityState={{ checked: tx.cleared !== 'uncleared', disabled: tx.cleared === 'reconciled' }}
-        disabled={tx.cleared === 'reconciled' && !isChoosing}
+        accessibilityState={tx.cleared === 'reconciled' ? undefined : { checked: tx.cleared !== 'uncleared' }}
         // The rest of the row says whether it is chosen.
         accessible={!isChoosing}
         focusable={!isChoosing}
         aria-hidden={isChoosing}
         importantForAccessibility={isChoosing ? 'no-hide-descendants' : 'auto'}
-        onPress={isChoosing ? onChoose : onToggleCleared}
+        onPress={isChoosing ? onChoose : tx.cleared === 'reconciled' ? nothing : onToggleCleared}
         onLongPress={onChoose}
         style={styles.toggle}
       >
