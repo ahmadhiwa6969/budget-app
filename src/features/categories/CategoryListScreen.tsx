@@ -1,12 +1,13 @@
 import { type Href, useRouter } from 'expo-router';
 import React, { useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { createTries, type Tries } from '../../data/unanswered';
 import { FEES_GROUP, MONEY_OWED_GROUP, SYSTEM_GROUP } from '../../domain/starterCategories';
 import type { Category, CategoryGroup } from '../../domain/types';
 import { Button } from '../../ui/components';
 import { switchColors } from '../../ui/switchColors';
 import { theme } from '../../ui/theme';
-import { useServices } from '../data';
+import { useRepo, useServices } from '../data';
 import { groupWords } from '../plan/undoWords';
 import { useAction } from '../shared/useAction';
 import { useRows } from '../shared/useRows';
@@ -17,7 +18,8 @@ import { NameSheet } from './NameSheet';
 import { ScreenHeader } from './ScreenHeader';
 import { Tool } from './Tool';
 
-type Prompt = { kind: 'group' } | { kind: 'rename'; group: CategoryGroup } | { kind: 'person'; group: CategoryGroup } | null;
+/** `attempt`: the tries to save what this sheet adds. */
+type Prompt = { kind: 'group'; attempt: Tries } | { kind: 'rename'; group: CategoryGroup } | { kind: 'person'; group: CategoryGroup; attempt: Tries } | null;
 
 const LIST_END = theme.space(12);
 const KEPT_GROUPS = [SYSTEM_GROUP, MONEY_OWED_GROUP, FEES_GROUP];
@@ -25,6 +27,7 @@ const KEPT_GROUPS = [SYSTEM_GROUP, MONEY_OWED_GROUP, FEES_GROUP];
 export function CategoryListScreen() {
   const router = useRouter();
   const services = useServices();
+  const repo = useRepo();
   const groups = useRows<CategoryGroup>('category_groups');
   const categories = useRows<Category>('categories');
   const [showHidden, setShowHidden] = useState(false);
@@ -68,9 +71,9 @@ export function CategoryListScreen() {
   const sortedCats = (g: CategoryGroup) => categories.filter((c) => c.groupId === g.id).sort((a, b) => a.sort - b.sort);
 
   const submit = async (name: string) => {
-    if (prompt?.kind === 'group') await services.createGroup(name);
+    if (prompt?.kind === 'group') await prompt.attempt(() => services.createGroup(name));
     else if (prompt?.kind === 'rename') await services.updateGroup(prompt.group.id, { name });
-    else if (prompt?.kind === 'person') await services.createCategory({ groupId: prompt.group.id, name: `${LENT_PREFIX}${name}` });
+    else if (prompt?.kind === 'person') await prompt.attempt(() => services.createCategory({ groupId: prompt.group.id, name: `${LENT_PREFIX}${name}` }));
   };
 
   return (
@@ -122,7 +125,7 @@ export function CategoryListScreen() {
               ))}
               <View style={styles.add}>
                 {person ? (
-                  <Button variant="chip" label="Add person" onPress={() => setPrompt({ kind: 'person', group: g })} />
+                  <Button variant="chip" label="Add person" onPress={() => setPrompt({ kind: 'person', group: g, attempt: createTries(repo) })} />
                 ) : (
                   <Button
                     variant="chip"
@@ -135,7 +138,7 @@ export function CategoryListScreen() {
           );
         })}
         <View style={styles.add}>
-          <Button label="New group" onPress={() => setPrompt({ kind: 'group' })} />
+          <Button label="New group" onPress={() => setPrompt({ kind: 'group', attempt: createTries(repo) })} />
         </View>
       </ScrollView>
 

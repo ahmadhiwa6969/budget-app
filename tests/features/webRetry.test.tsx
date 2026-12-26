@@ -7,6 +7,7 @@ import type { Repository } from '../../src/data/repository';
 import { createServices, type Services } from '../../src/data/services';
 import type { Account, Category, Payee, ScheduledTransaction, Subtransaction, Transaction } from '../../src/domain/types';
 import { AccountsScreen } from '../../src/features/accounts/AccountsScreen';
+import { CategoryListScreen } from '../../src/features/categories/CategoryListScreen';
 import { DataProvider, useDataReady } from '../../src/features/data';
 import { SessionProvider } from '../../src/features/session';
 import { testDeviceDb } from '../support/sessionFakes';
@@ -190,18 +191,21 @@ test('its favourite is there once', async () => {
   expect(await amounts()).toEqual([-5000]);
 });
 
-const Ready = () => (useDataReady() ? <AccountsScreen /> : null);
-test('an account with a starting balance, and the balance put right: one account with the right money', async () => {
+const Ready = ({ children }: { children: React.ReactNode }) => (useDataReady() ? <>{children}</> : null);
+const show = async (screenOf: React.ReactNode) => {
   web = webStore();
   store = web.store;
   await createServices(store, () => 1_500_000).seedBudget('Home', []);
   await render(
     <SessionProvider client={null} deviceDb={testDeviceDb({ 'budget.id': 'b1' })}>
       <DataProvider repoFactory={() => web.repo}>
-        <Ready />
+        <Ready>{screenOf}</Ready>
       </DataProvider>
     </SessionProvider>,
   );
+};
+test('an account with a starting balance, and the balance put right: one account with the right money', async () => {
+  await show(<AccountsScreen />);
   await fireEvent.press(await screen.findByRole('button', { name: 'Add account' }));
   await fireEvent.changeText(screen.getByLabelText('Account name'), 'Bank');
   const key = (k: string) => fireEvent.press(within(screen.getByTestId('add-account-sheet')).getByText(k));
@@ -212,6 +216,24 @@ test('an account with a starting balance, and the balance put right: one account
   await waitFor(() => expect(screen.queryByTestId('add-account-sheet')).toBeNull());
   expect((await store.list<Account>('accounts')).map((a) => a.name)).toEqual(['Bank']);
   expect((await store.list<Transaction>('transactions')).map((t) => t.amount)).toEqual([50]);
+});
+
+test('a group whose name is put right after a lost answer: there is one, and the next group is another', async () => {
+  await show(<CategoryListScreen />);
+  const groups = async () => (await store.list<Category>('category_groups')).map((g) => g.name).filter((n) => /^Trip|^Gifts/.test(n)).sort();
+  await fireEvent.press(await screen.findByRole('button', { name: 'New group' }));
+  await fireEvent.changeText(screen.getByLabelText('Name'), 'Trip');
+  await loseAnswer('Save');
+  expect(await groups()).toEqual(['Trip']);
+  await fireEvent.changeText(screen.getByLabelText('Name'), 'Trips');
+  await press('Save');
+  await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull());
+  expect(await groups()).toEqual(['Trips']);
+  await press('New group');
+  await fireEvent.changeText(screen.getByLabelText('Name'), 'Gifts');
+  await press('Save');
+  await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull());
+  expect(await groups()).toEqual(['Gifts', 'Trips']);
 });
 
 test.each([1, 2])('dollars with Repeat are a payment and then a schedule; the answer to the %i. is lost, and the amount put right', async (at) => {
