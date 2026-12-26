@@ -6,7 +6,7 @@ from pathlib import Path
 
 from chaos import adds_up
 from everyday import OFFER_MS, figures
-from phone import APP, Failed, Phone
+from phone import APP, Failed, Node, Phone
 from steps import START, enter_split, equal, make_budget, money, tab
 
 FILE = "many.csv"
@@ -159,7 +159,8 @@ def imported(p: Phone) -> None:
 
 def chosen_by_hand(p: Phone) -> None:
     """A long press starts with its row; marks outlast scrolling, and TalkBack is told of them."""
-    first = p.see(ROW)
+    p.see(ROW)
+    first = rows(p)[0]
     if first.checked:
         raise Failed("A row is chosen before anything was")
     x, y = first.center
@@ -169,7 +170,7 @@ def chosen_by_hand(p: Phone) -> None:
     row = p.see(first.desc)
     equal("The row that was held", (row.kind, row.checked), ("CheckBox", True))
     p.shot("held")
-    other = [n for n in p.find(ROW) if n.desc != first.desc][0]
+    other = rows(p)[1]
     p.never("Mark uncleared")
     p.tap(other)
     p.see("2 selected")
@@ -177,7 +178,7 @@ def chosen_by_hand(p: Phone) -> None:
     for _ in range(3):
         p.sh(f"input swipe 40 {top + 900} 40 {top + 100} 300")
     p.gone(first.desc)
-    far = p.find(ROW)[2]
+    far = rows(p)[1]
     if far.checked:
         raise Failed(f"Nobody chose {far.desc}")
     p.tap(far)
@@ -186,6 +187,11 @@ def chosen_by_hand(p: Phone) -> None:
     p.scroll_back()
     equal("The first row after scrolling", p.see(first.desc).checked, True)
     equal("The second", p.see(other.desc).checked, True)
+
+
+def rows(p: Phone) -> list[Node]:
+    """Not the texts in them, which have the same name."""
+    return [n for n in p.find(ROW) if n.desc]
 
 
 def act(p: Phone, name: str) -> None:
