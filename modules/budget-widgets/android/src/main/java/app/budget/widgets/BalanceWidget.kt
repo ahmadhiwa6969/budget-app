@@ -48,6 +48,7 @@ internal object Balance {
 
   // Sizes in dp, as in widget_balance.xml and balance_widget_info.xml.
   private const val AMOUNT_TEXT_SP = 20f
+  private const val AMOUNT_TEXT_LEAST = 14
   private const val BESIDE_AMOUNT = 16 + 8 + 40 + 1 // the padding, +, and 1 for what the launcher rounds
   private const val LEAST_WIDTH = 110
 
@@ -110,7 +111,7 @@ internal object Balance {
     val v = RemoteViews(context.packageName, R.layout.widget_balance)
     v.setTextViewText(R.id.bal_name, account?.name ?: RTA_NAME)
     val room = (QuickAddRenderer.leastWidth(options, LEAST_WIDTH) - BESIDE_AMOUNT) * context.resources.displayMetrics.density
-    val amount = QuickAddRenderer.amountFit(context, AMOUNT_TEXT_SP).amount(account?.balanceText ?: snap.rtaText, room)
+    val amount = QuickAddRenderer.amountFit(context, AMOUNT_TEXT_SP, AMOUNT_TEXT_LEAST).amount(account?.balanceText ?: snap.rtaText, room)
     v.setTextViewText(R.id.bal_amount, amount.text)
     v.setTextViewTextSize(R.id.bal_amount, TypedValue.COMPLEX_UNIT_PX, amount.size)
     val hours = Stale.hoursAgo(snap.writtenAt, System.currentTimeMillis())

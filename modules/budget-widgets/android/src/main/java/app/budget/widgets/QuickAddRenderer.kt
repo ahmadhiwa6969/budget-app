@@ -65,7 +65,7 @@ internal object QuickAddRenderer {
   private const val TAB_TEXT_SP = 13f
   private const val TAB_PADDING = 6 // so that the names don't touch each other
   private const val PICK_TEXT_SP = 12f
-  private const val PICK_TEXT_LEAST = 11
+  private const val PICK_TEXT_LEAST = 10
   private const val AROUND_PICK = 12 + 4 + 1 // its padding and margin, and 1 for what the launcher rounds
   private const val AMOUNT_MARGIN = 6 + 1 // and 1 for what the launcher rounds
   private const val AMOUNT_USUAL = 70 // "IQD 250,000" at its least size; a longer one takes more from the names
@@ -76,13 +76,16 @@ internal object QuickAddRenderer {
   private fun textPaint(context: Context, sp: Float) =
     Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics) }
 
-  /** For an amount in bold, [sp] large at most. Android 7 can't fit a text by itself, so the size is always sent; later ones ignore it. */
-  internal fun amountFit(context: Context, sp: Float): AmountFit {
+  /**
+   * For an amount in bold, [sp] large at most; below [least] dp the currency code goes. Android 7 can't fit a text by itself, so the size
+   * is always sent; later versions ignore it and do the same themselves.
+   */
+  internal fun amountFit(context: Context, sp: Float, least: Int): AmountFit {
     val paint = textPaint(context, sp).apply {
       typeface = Typeface.DEFAULT_BOLD
       fontFeatureSettings = "tnum"
     }
-    return AmountFit(paint.textSize, minOf(paint.textSize, dp(context, AMOUNT_TEXT_LEAST).toFloat())) { paint.measureText(it) }
+    return AmountFit(paint.textSize, minOf(paint.textSize, dp(context, least).toFloat())) { paint.measureText(it) }
   }
 
   /** The narrowest a widget is on this phone, in dp; else [least], the least it can be made. */
@@ -155,7 +158,7 @@ internal object QuickAddRenderer {
   /** The texts of the amount and the [picks] beside it: a longer amount takes its room from the names. */
   private fun setAmountRow(v: RemoteViews, context: Context, state: WidgetState, snap: Snapshot, picks: List<ChipFit.Pick>, width: Int) {
     val paint = textPaint(context, PICK_TEXT_SP)
-    val row = amountFit(context, AMOUNT_TEXT_SP).row(
+    val row = amountFit(context, AMOUNT_TEXT_SP, AMOUNT_TEXT_LEAST).row(
       amountText(state, snap),
       dp(context, width - PADDING - AMOUNT_MARGIN).toFloat(),
       dp(context, AMOUNT_USUAL).toFloat(),
