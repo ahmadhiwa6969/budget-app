@@ -39,6 +39,8 @@ reviews → APK → merge to main after tests pass.
 - 4g What the virtual phone found: the app's own icon and start screen; a swipe that starts on a right or centred field scrolls the form; the
   widget's chips and the tabs break no word; the step in onboarding isn't cut while typing; no permission to draw over other apps.
 - 4h With large text the widgets show amounts, tabs and names whole (at 1.3 the balance said `IQD 487,5…`), and `100%` in Reports stays on one line.
+- 4h An amount on a widget never loses a digit: it gets smaller, the names beside it give way, and at last the currency code goes. Android 7, which
+  can't fit a text by itself, gets the measured size. Kurdish and Arabic category names show both words on the chips.
 - 4h After a transfer, Add and the widget start with the account the money left, so the next amount doesn't turn into dollars after an exchange.
 
 ## Next, in order
@@ -48,6 +50,8 @@ reviews → APK → merge to main after tests pass.
 - 4h: a deleted payment can't be brought back (the question says so); only a removed photo has Undo.
 - 4h: reminders aren't exact: Android may bring the one for nine o'clock up to an hour later.
 - 4h: Payment capture's page doesn't change while it is open: a message that comes meanwhile is counted after leaving and coming back.
+- 4h: only a fraction of a second after coming back to the app, Back leaves it instead of going back a page: the lock isn't decided yet.
+- 4h: the widgets were never seen on Android 7 (nor 8 to 14): the virtual phone has Android 15.
 - 4h: an amount of more than about ten digits is cut at the left edge of the form.
 - 4h widget, large system text: the row of chips keeps its height, so their text grows only by about a sixth; with three choices beside the
   amount (Loan, Paid back) all of them are small.
@@ -240,10 +244,11 @@ emulators, with the driver in `tests/device/`. Everything it makes is public: in
   cover, Back and PIN; the quick add widget; Add and Edit at 720x1280 with large text. Each journey was seen to fail on a build with a fault in it.
 - **Covers since 4h:** `update`: the version of APK 17, built from its commit, with payments, a split, a photo, a placed widget and an unfinished
   payment, updated by installing over it. `capture`: Android's own page, a new wording that asks, a taught one to approve, a login code and another
-  app's message that leave no trace, turning off; the payment app is a small one of the tests (`pay-app/`). `chaos`: 7,200 random events on
+  app's message that leave no trace (each is on the phone first), turning off; the payment app is a small one of the tests (`pay-app/`). `chaos`: 7,200 random events on
   three seeds, the app sent away and killed; no crash, and every balance is the sum of its payments. `everyday`: a transfer with a fee, dinars to
-  dollars, a loan and its return, a favourite, an edit and a delete. `bill`: Android's question, reminders the day before and on the day (the
-  phone's clock is moved), a tap opens the bill, entered once. `looks`: dark, gesture navigation, text at 1.3, both widgets.
+  dollars, the next payment from the account the money left, a loan and its return, a favourite, an edit and a delete. `bill`: Android's question, reminders the day before and on the day (the
+  phone's clock is moved), a tap opens the bill, entered once. `looks`: dark, gesture navigation, text at 1.3, both widgets; the texts on them
+  are whole at both ends, also the narrowest balance, twelve digits and a Kurdish category.
 - `chaos` found something: its seed stands in the message, and `monkey-….txt`, the database (`after-…`) and the log are in the results.
 - **Can't:** sign-in, sync and anything else with the server (the phone is offline); real payment apps, and Android's "Restricted setting";
   fingerprint; a maker's own Android (battery rules, launcher, camera); speed; TalkBack. The exported file is taken from the app's own folder, since
