@@ -19,6 +19,7 @@ from everyday import bill, everyday
 from looks import looks
 from many import many
 from phone import APP, Failed, Phone
+from plan import offered_look, plan
 from steps import (
     ACCOUNT, START, chips, choose_and_ask, enter_split, equal, is_orange, labels, leave_register, make_budget, money, names, new_payment, payments, pick_category, place_widget,
     push_receipt, tab,
@@ -372,6 +373,7 @@ def small_phone(p: Phone) -> None:
     """The short run on a small screen with large text: what has to be reached can be."""
     make_budget(p, shots=True)
     labels(p, "Plan", "Accounts", "Reports", "More")
+    offered_look(p, "Registration & insurance", "123456789", "IQD 123,456,789 assigned to Registration & insurance")
     new_payment(p, "47250")
     p.shot("keypad")
     labels(p, "Expense", "Income", "Transfer", "Loan")
@@ -438,7 +440,7 @@ def small_phone(p: Phone) -> None:
 JOURNEYS = {
     f.__name__: f
     for f in (
-        first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, update, capture, chaos, everyday, bill, many, looks,
+        first_start, split_with_rest, unfinished_payment, photos, backup, permissions, app_lock, widget, small_phone, update, capture, chaos, everyday, bill, many, plan, looks,
     )
 }
 
