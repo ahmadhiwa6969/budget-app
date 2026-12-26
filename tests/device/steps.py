@@ -177,7 +177,8 @@ def place_widget(p: Phone, name: str, shows: str | None = None, shots: bool = Fa
         p.shot("account-chooser")
         p.tap(shows)
         p.until(lambda: p.front() != APP, "The account chooser stays open")
-    p.home()
+    # No press on Home: the launcher goes to the widget's page by itself, and Home at that moment sends it back to the first one.
+    p.left()
 
 
 def chips(p: Phone) -> None:
