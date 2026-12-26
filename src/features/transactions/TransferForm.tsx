@@ -149,7 +149,7 @@ export function TransferForm({ common }: { common: FormCommon }) {
             await attempt(scheduleInput ? ['schedule'] : feeMinor ? ['payment', 'peer', 'fee'] : ['payment', 'peer'], (isAgain) =>
               common.keeper.save(async (also) => {
                 if (scheduleInput) await services.createSchedule({ ...scheduleInput, id: ids.schedule, isAgain }, undefined, also);
-                else await services.addTransfer({ ...input, id: ids.payment, peerId: ids.peer, feeId: ids.fee, fee: feeMinor || undefined }, also);
+                else await services.addTransfer({ ...input, id: ids.payment, peerId: ids.peer, feeId: ids.fee, fee: undefined }, also);
               }),
             );
             added.current = true;

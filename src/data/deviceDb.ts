@@ -4,7 +4,7 @@ import { deleteDatabaseAsync, openDatabaseSync } from 'expo-sqlite';
 import migrations from '../../drizzle/migrations';
 import { type Db, exclusive } from './sqliteRepository';
 
-const DB_NAME = 'budget.db';
+const DB_NAME = 'budget2.db';
 
 export async function openDeviceDatabase() {
   const client = openDatabaseSync(DB_NAME);
