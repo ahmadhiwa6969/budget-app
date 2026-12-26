@@ -196,8 +196,9 @@ def undone(p: Phone, row: re.Pattern[str], left: int, amount: int) -> None:
     p.tap("Delete")
     p.tap("Delete transaction")
     p.see("Payment deleted")
+    p.gone(row)
+    p.scroll_back()  # the list stays where it was, with the balance out of sight
     p.see(re.compile(re.escape(money(left + amount))), id="register-balance")
-    p.never(row)
     p.shot("offered")
     p.tap("Undo")
     p.gone("Payment deleted")
