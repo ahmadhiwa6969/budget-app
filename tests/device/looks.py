@@ -114,9 +114,9 @@ def looks(p: Phone) -> None:
 
 
 def is_dark(p: Phone, widget: str) -> None:
-    """Its own ground, at the left edge half way down, where nothing stands."""
+    """Its own ground, at the left edge, above the handle that the launcher may show there."""
     left, top, _, bottom = p.see(id=widget).box
-    ground = p.colour(left + 15, (top + bottom) // 2)
+    ground = p.colour(left + 15, top + (bottom - top) // 3)
     p.expect(sum(ground) < 200, f"{widget} isn't dark: {ground}")
 
 

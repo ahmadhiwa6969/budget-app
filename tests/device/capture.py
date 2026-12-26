@@ -7,13 +7,14 @@ from phone import APP, Phone
 from steps import START, equal, make_budget, names, payments, pick_category, tab
 
 PAY = "app.budget.testpay"
+OTHER = "app.budget.testother"  # the same app under another name, which nobody chooses
 CODE = "482913"
 SHOP = "Corner Shop"
 
 
-def post(p: Phone, text: str) -> None:
+def post(p: Phone, text: str, by: str = PAY) -> None:
     """A notification of the payment app."""
-    p.sh(f"am broadcast --include-stopped-packages -n {PAY}/.Post --es text {shlex.quote(text)}")
+    p.sh(f"am broadcast --include-stopped-packages -n {by}/{PAY}.Post --es text {shlex.quote(text)}")
     shown(p, text)
 
 
@@ -24,8 +25,9 @@ def shown(p: Phone, text: str) -> None:
 
 def capture(p: Phone) -> None:
     """A new wording asks, a taught one waits for approval, a login code and other apps' messages leave no trace, and turning off ends it."""
-    p.adb("install", "-r", str(p.apk.with_name("pay.apk")))
-    p.sh(f"pm grant {PAY} android.permission.POST_NOTIFICATIONS")
+    for file, package in (("pay.apk", PAY), ("other.apk", OTHER)):
+        p.adb("install", "-r", str(p.apk.with_name(file)))
+        p.sh(f"pm grant {package} android.permission.POST_NOTIFICATIONS")
     make_budget(p)
     open_settings(p)
     p.tap("Set up")
@@ -56,8 +58,7 @@ def capture(p: Phone) -> None:
 
     # Another app's payment, which nobody chose, and a login code of the chosen one.
     p.home()
-    p.sh("cmd notification post -t Bank other " + shlex.quote("You paid IQD 77,000 at Elsewhere"))
-    shown(p, "You paid IQD 77,000 at Elsewhere")
+    post(p, "You paid IQD 77,000 at Elsewhere", by=OTHER)
     post(p, f"Your login code is {CODE}. Don't share it.")
     post(p, f"You paid IQD 12,500 at {SHOP}")
     heard(p, "12,500")

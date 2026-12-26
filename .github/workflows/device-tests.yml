@@ -142,7 +142,9 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: The app that stands for a payment app
         if: contains(matrix.journeys, 'capture')
-        run: tests/device/build-pay-app.sh pay.apk
+        run: |
+          tests/device/build-pay-app.sh pay.apk
+          tests/device/build-pay-app.sh other.apk app.budget.testother
       - name: Start the phone
         run: tests/device/start-emulator.sh ${{ matrix.screen }}
       - name: Journeys

@@ -322,9 +322,8 @@ class Phone:
     def reads_whole(self, node: Node, box: Box | None = None, is_full: bool = False) -> None:
         """Its text has no line break within a word, and doesn't start or end in dots. uiautomator gives the text as the app set it, so the
         picture decides. `is_full`: the box is of a fixed height, which could cut a line."""
-        name = " ".join(node.text.split())
-        for fault in faults(self.pixels(), box or node.box, name, is_full):
-            self.expect(False, f"{name!r} {fault}")
+        for fault in faults(self.pixels(), box or node.box, node.text, is_full):
+            self.expect(False, f"{' '.join(node.text.split())!r} {fault}")
 
 
 def faults(at, box: Box, name: str, is_full: bool = False) -> list[str]:
@@ -339,6 +338,9 @@ def faults(at, box: Box, name: str, is_full: bool = False) -> list[str]:
     rows = sorted({y for _, y in ink})
     if is_full and (rows[0] <= top + 1 or rows[-1] >= bottom - 2):
         found.append("is cut at its upper or lower edge")
+    # Android leaves out a line that has no room.
+    if "\n" in name and not (rows[0] < top + (bottom - top) * 0.4 and rows[-1] > top + (bottom - top) * 0.6):
+        found.append("doesn't show both of its lines")
     if re.search("[\u0600-\u06ff]", name):
         return found + ["ends in dots"] * ("…" in name)  # its letters have dots of their own, at any height
     # The dot of an i is nearer to its stem than one line is to the next.
