@@ -38,7 +38,9 @@ table or column, a missing expectation, `anon`. The web stand-in goes, or is onl
   `p_expected` also has `sets`: each list as a filter, with the count of its live rows and the sum of their times. Times only grow, so any change shows.
 - **Knowing a call again** by its times alone is wrong: two devices that change a row whose time lies ahead gave it the same next time, and the second
   call counted as a repeat. A call is known by at least one row that is still exactly as it was sent, while no row is older. The web also adds a chance
-  of 1 to 1,000 ms to the next time of such a row, so that two devices doing the very same thing differ.
+  of 1 to 1,000 ms to the next time of such a row, so that two devices doing the very same thing differ. And every call has three random
+  digits of microseconds in its times, for two devices that do the same in the same millisecond. Only the server keeps them; every device reads and
+  compares times in milliseconds.
 - **A second code.** `W0001`: not as read, and never done. `W0002`: the same, but every row has been changed since, so nobody can tell. The web runs
   again after both, unless it had sent the call before; then the Undo leaves everything as it is and says so.
 - **Single rows** go up with only the columns that change, so nothing that wasn't meant is written.
@@ -47,3 +49,7 @@ table or column, a missing expectation, `anon`. The web stand-in goes, or is onl
 - **Imports** are the one thing in several transactions (500 payments each), for the server's time limit; their ids make starting again safe.
 - **What is left:** the phones' uploads don't wait for the function, so one that is stored within the milliseconds of its check can still slip in.
   The row-level "last write wins" and the unique index then decide, as between two phones.
+- **Waiting.** The function waits 0.9 seconds for a lock (`lock_timeout`), then ends with 55P03, and the web runs again as after a conflict. More than
+  1,000 lists in one call are refused; deleting a category uses the most of all actions, 7, however many payments it has.
+- **"Enter now" and "Skip"** say which occurrence the owner saw. On a screen that is old by then they say "This was entered or skipped already. Please
+  look again." instead of taking the next one. That is so on the phone too.

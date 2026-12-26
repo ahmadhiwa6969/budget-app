@@ -67,8 +67,8 @@ reviews → APK → merge to main after tests pass.
   changed meanwhile it starts again from what is there, three times at most. When nobody answers, the bar says `may be …`, and Undo first asks the server.
   **Apply 0005 before the web update**: until then the new web app can't save anything. It changes no table, and the released apps go on as before.
 - 4k, web only: two limits are left. A phone's upload that is being stored in the very milliseconds of the check isn't seen by it: two devices can then
-  each make the row of one category and month, and the second is refused, or a payment can join a category that goes. And a row whose time lies ahead
-  can get the same time from two devices that do exactly the same to it, once in about 1,000 such cases: then one of the two counts.
+  each make the row of one category and month, and the second is refused, or a payment can join a category that goes. And two devices that do
+  exactly the same to a row in the same millisecond can still draw the same three digits, once in 1,000 such cases: then one of the two counts.
 - 4k, web only: an import is several transactions of 500 payments each. One that stops goes on when it is started again, without doubles.
 - Seen in 4k, older than it: on a small phone with text at 1.5, a long category name beside a nine-digit amount breaks within a word on the Plan (`Registr|ation`).
 - 4k: a category's deletion and its Undo count as a change of its payments, so they are the last changed ones.
