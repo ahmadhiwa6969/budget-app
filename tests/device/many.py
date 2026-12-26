@@ -13,6 +13,8 @@ FILE = "many.csv"
 SPENT = sum(range(1, 501)) * 1_000
 LUNCHES = sum(i + 1 for i in range(500) if i % 5 >= 3) * 1_000
 ROW = re.compile("^(Ride|Lunch) ")
+# Seconds for an action on 500 rows. The shared emulator needed 0.5 to 2.1 in three runs, so this is no accident, and somebody would wait.
+LIMIT = 5
 
 
 def csv() -> str:
@@ -203,16 +205,15 @@ def same(p: Phone, before: list[str], when: str) -> None:
 
 
 def timed(p: Phone, what: str, start, text: str | None) -> str:
-    """How long until the undo's bar is there (`text`), or gone (None), by pictures one after the other. Never less than it took."""
+    """How long until the undo's bar is there (`text`), or gone (None), by pictures one after the other. Never less than it took.
+    Longer than LIMIT fails."""
     bar = None if text else p.see(id="undo-bar").box
     start()
     began = time.monotonic()
     frames = []
-    while time.monotonic() - began < 6:
+    while time.monotonic() - began < LIMIT + 2:
         at = p.pixels()
         frames.append((time.monotonic() - began, at))
-        if len(frames) > 14:
-            break
     if text:
         p.see(text)
         bar = p.see(id="undo-bar").box
@@ -222,4 +223,6 @@ def timed(p: Phone, what: str, start, text: str | None) -> str:
     x, y = bar[0] + 15, (bar[1] + bar[3]) // 2
     last = p.colour(x, y)
     took = next((t for i, (t, _) in enumerate(frames) if all(at(x, y) == last for _, at in frames[i:])), None)
-    return f"{what}: {f'{took:.1f} s at most' if took else 'longer than was watched'}"
+    if took is None or took > LIMIT:
+        raise Failed(f"{what} took {f'{took:.1f} s' if took else 'longer than was watched'}, and {LIMIT} s is too long")
+    return f"{what}: {took:.1f} s at most"
